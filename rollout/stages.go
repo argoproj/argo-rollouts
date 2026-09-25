@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/kubernetes/pkg/controller"
 
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 )
@@ -161,7 +163,15 @@ func canaryStagePingPongService(c *rolloutContext) stageResult {
 		}
 		return stageResult{outcome: stageContinue}
 	}
-	if err != nil {
+	var cleanupErr error
+	if c.haltProgress() == "" {
+		// Free capacity for stable pods without touching replicas still selected by a service.
+		unreferencedRSs := controller.FilterReplicaSets(c.otherRSs, func(rs *appsv1.ReplicaSet) bool {
+			return !c.isReplicaSetReferenced(rs)
+		})
+		_, cleanupErr = c.scaleDownOldReplicaSetsForCanary(unreferencedRSs)
+	}
+	if err = errors.Join(err, cleanupErr); err != nil {
 		// stageStop drops the stage error, so sync status here and return both.
 		return stageResult{outcome: stageStopNoStatus, err: errors.Join(err, c.syncRolloutStatusCanary())}
 	}
