@@ -1,6 +1,7 @@
 package rollout
 
 import (
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -153,10 +154,18 @@ func canaryStageRevisionHistory(c *rolloutContext) stageResult {
 }
 
 func canaryStagePingPongService(c *rolloutContext) stageResult {
-	if err := c.reconcilePingAndPongService(); err != nil {
-		return stageResult{outcome: stageStopNoStatus, err: err}
+	err := c.reconcilePingAndPongService()
+	if !c.pingPongServicePending {
+		if err != nil {
+			return stageResult{outcome: stageStopNoStatus, err: err}
+		}
+		return stageResult{outcome: stageContinue}
 	}
-	return stageResult{outcome: stageContinue}
+	if err != nil {
+		// stageStop drops the stage error, so sync status here and return both.
+		return stageResult{outcome: stageStopNoStatus, err: errors.Join(err, c.syncRolloutStatusCanary())}
+	}
+	return stageResult{outcome: stageStop}
 }
 
 func canaryStageStableCanaryService(c *rolloutContext) stageResult {
