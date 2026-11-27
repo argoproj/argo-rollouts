@@ -45,6 +45,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/appmesh"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
 	"github.com/argoproj/argo-rollouts/utils/annotations"
+	"github.com/argoproj/argo-rollouts/utils/defaults"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 	unstructuredutil "github.com/argoproj/argo-rollouts/utils/unstructured"
@@ -658,9 +659,9 @@ func (c *Common) GetApisixRoute() *unstructured.Unstructured {
 
 func (c *Common) GetApisixSetHeaderRoute() *unstructured.Unstructured {
 	ctx := context.TODO()
-	rollout, err := c.rolloutClient.ArgoprojV1alpha1().Rollouts(c.Rollout().GetNamespace()).Get(ctx, c.Rollout().GetName(), metav1.GetOptions{})
+	rollout, err := c.rolloutClient.ArgoprojV1alpha1().Rollouts(c.namespace).Get(ctx, c.Rollout().GetName(), metav1.GetOptions{})
 	c.CheckError(err)
-	dyClient := a6util.NewDynamicClient(c.dynamicClient, c.Rollout().GetNamespace())
+	dyClient := a6util.NewDynamicClient(c.dynamicClient, c.namespace)
 	index := *rollout.Status.CurrentStepIndex
 	if step := rollout.Spec.Strategy.Canary.Steps[index]; step.SetHeaderRoute != nil {
 		name := step.SetHeaderRoute.Name
@@ -752,8 +753,11 @@ func (c *Common) GetRolloutEventReasons() []string {
 	return reasons
 }
 
+// GetControllerConfig returns the controller's ConfigMap, or nil when there is
+// none. It is read from the namespace the controller reads it from, which is
+// not the namespace the test runs in.
 func (c *Common) GetControllerConfig() *corev1.ConfigMap {
-	configMap, err := c.kubeClient.CoreV1().ConfigMaps(c.namespace).Get(c.Context, "argo-rollouts-config", metav1.GetOptions{})
+	configMap, err := c.kubeClient.CoreV1().ConfigMaps(defaults.Namespace()).Get(c.Context, "argo-rollouts-config", metav1.GetOptions{})
 	if err != nil {
 		if k8errors.IsNotFound(err) {
 			return nil
