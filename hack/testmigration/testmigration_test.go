@@ -409,6 +409,33 @@ func TestCompareJUnit(t *testing.T) {
 	})
 }
 
+func TestCompareJUnitAddedTests(t *testing.T) {
+	head := inv(t, baseSrc+`
+func TestBrandNew(t *testing.T) {}
+func TestKnownFailure(t *testing.T) {}
+func TestNeverRan(t *testing.T) {}
+`)
+	m := mapTests(inv(t, baseSrc), head, nil)
+	baseResults, err := parseJUnit([]byte(baseJUnit))
+	require.NoError(t, err)
+	newResults := map[string]result{}
+	for name, r := range baseResults {
+		newResults[name] = r
+	}
+	newResults["TestBrandNew"] = result{Status: statusFail}
+	newResults["TestKnownFailure"] = result{Status: statusSkip}
+
+	rep := compareJUnit(m, baseResults, newResults, []string{"TestBlueGreenSuite/*", "TestKnownFailure"}, nil)
+	assert.Equal(t, []string{"TestBrandNew"}, rep.Regressions)
+	assert.Equal(t, []string{"TestNeverRan"}, rep.NotRun)
+	assert.Empty(t, rep.UnexpectedSkips)
+	assert.Empty(t, rep.StaleExpectedSkips)
+	assert.Equal(t, 7, rep.Compared)
+
+	rep = compareJUnit(m, baseResults, newResults, []string{"TestBlueGreenSuite/*"}, nil)
+	assert.Equal(t, []string{"TestKnownFailure"}, rep.UnexpectedSkips)
+}
+
 func TestLoadPatterns(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "skips.txt")
 	require.NoError(t, os.WriteFile(file, []byte("# comment\n\nTestA  # needs AWS\nTestBSuite/*\n"), 0o644))
@@ -546,9 +573,9 @@ func TestCanaryEphemeralMetadata(t *testing.T) {
 }
 
 func TestConvertSuiteRefusals(t *testing.T) {
-	t.Run("helper method", func(t *testing.T) {
-		_, err := convertSuite("x_test.go", []byte(suiteSrc+"\nfunc (s *CanarySuite) helper() {}\n"), "CanarySuite", nil)
-		assert.ErrorContains(t, err, "has method helper")
+	t.Run("suite hook other than SetupSuite", func(t *testing.T) {
+		_, err := convertSuite("x_test.go", []byte(suiteSrc+"\nfunc (s *CanarySuite) TearDownSuite() {}\n"), "CanarySuite", nil)
+		assert.ErrorContains(t, err, "suite hook TearDownSuite")
 	})
 	t.Run("unknown suite", func(t *testing.T) {
 		_, err := convertSuite("x_test.go", []byte(suiteSrc), "OtherSuite", nil)
@@ -559,4 +586,263 @@ func TestConvertSuiteRefusals(t *testing.T) {
 		_, err := convertSuite("x_test.go", []byte(src), "CanarySuite", nil)
 		assert.ErrorContains(t, err, "does not start with")
 	})
+}
+
+const helperSuiteSrc = `package e2e
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/argoproj/argo-rollouts/test/fixtures"
+)
+
+type APISIXSuite struct {
+	fixtures.E2ESuite
+}
+
+func TestAPISIXSuite(t *testing.T) {
+	suite.Run(t, new(APISIXSuite))
+}
+
+func (a *APISIXSuite) SetupSuite() {
+	a.E2ESuite.SetupSuite()
+	if !a.ApisixEnabled {
+		a.T().SkipNow()
+	}
+}
+
+func (s *APISIXSuite) TestSetWeight() {
+	s.Given().Then().Assert(func(t *fixtures.Then) {
+		s.check(t, 5)
+		assertRoute(s, "stable")
+	})
+}
+
+// check compares weights.
+func (s *APISIXSuite) check(t *fixtures.Then, weight int64) {
+	_ = weight
+}
+
+func assertRoute(s *APISIXSuite, name string) {
+	_ = name
+}
+`
+
+func TestConvertSuiteWithHelpers(t *testing.T) {
+	out, err := convertSuite("test/e2e/x_test.go", []byte(helperSuiteSrc), "APISIXSuite", nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, `package e2e
+
+import (
+	"testing"
+
+	"github.com/argoproj/argo-rollouts/test/fixtures"
+)
+
+// apisixTest is the environment of one test, with the helpers APISIXSuite had.
+type apisixTest struct {
+	*fixtures.Test
+}
+
+// newAPISIXTest sets up one test. It does what APISIXSuite.SetupSuite did once for the whole suite.
+func newAPISIXTest(t *testing.T) *apisixTest {
+	a := &apisixTest{fixtures.New(t)}
+	if !a.ApisixEnabled {
+		a.T().SkipNow()
+	}
+	return a
+}
+
+func TestSetWeight(t *testing.T) {
+	s := newAPISIXTest(t)
+	s.Given().Then().Assert(func(t *fixtures.Then) {
+		s.check(t, 5)
+		assertRoute(s, "stable")
+	})
+}
+
+// check compares weights.
+func (s *apisixTest) check(t *fixtures.Then, weight int64) {
+	_ = weight
+}
+
+func assertRoute(s *apisixTest, name string) {
+	_ = name
+}
+`, string(out))
+
+	base := inv(t, helperSuiteSrc)
+	head, err := buildInventory([]sourceFile{{Path: "test/e2e/x_test.go", Src: out}})
+	require.NoError(t, err)
+	m := mapTests(base, head, nil)
+	assert.True(t, m.ok())
+	findings, _ := compareBodies(m, nil)
+	assert.Empty(t, findings)
+}
+
+func TestConvertSuiteHelperFuncOnly(t *testing.T) {
+	// A suite with no SetupSuite and no helper methods, only a helper function
+	// that takes the suite: the function takes *fixtures.Test afterwards.
+	src := `package e2e
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/argoproj/argo-rollouts/test/fixtures"
+)
+
+type AWSSuite struct {
+	fixtures.E2ESuite
+}
+
+func TestAWSSuite(t *testing.T) {
+	suite.Run(t, new(AWSSuite))
+}
+
+func (s *AWSSuite) TestALB() {
+	assertWeights(s, 1)
+}
+
+func assertWeights(s *AWSSuite, w int64) {}
+`
+	out, err := convertSuite("test/e2e/x_test.go", []byte(src), "AWSSuite", nil)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "// newAWSTest sets up one test.\nfunc newAWSTest(t *testing.T) *fixtures.Test {\n\ts := fixtures.New(t)\n\treturn s\n}")
+	assert.Contains(t, string(out), "func assertWeights(s *fixtures.Test, w int64) {}")
+	assert.NotContains(t, string(out), "AWSSuite")
+}
+
+func TestLowerCamel(t *testing.T) {
+	assert.Equal(t, "blueGreen", lowerCamel("BlueGreen"))
+	assert.Equal(t, "apisix", lowerCamel("APISIX"))
+	assert.Equal(t, "aws", lowerCamel("AWS"))
+	assert.Equal(t, "appMesh", lowerCamel("AppMesh"))
+	assert.Equal(t, "smiIngress", lowerCamel("SMIIngress"))
+	assert.Equal(t, "canary", lowerCamel("Canary"))
+}
+
+func TestConvertSuiteAcrossFiles(t *testing.T) {
+	// One of the suite's tests, and a helper function that takes the suite,
+	// live in a second file.
+	other := `package e2e
+
+import "github.com/argoproj/argo-rollouts/test/fixtures"
+
+func (s *CanarySuite) TestElsewhere() {
+	s.T().Log("elsewhere")
+	assertSomething(s)
+}
+
+func assertSomething(s *CanarySuite) {}
+
+func (s *OtherSuite) TestUntouched() {}
+`
+	files := []sourceFile{
+		{Path: "test/e2e/canary_test.go", Src: []byte(suiteSrc)},
+		{Path: "test/e2e/other_test.go", Src: []byte(other)},
+		{Path: "test/e2e/unrelated_test.go", Src: []byte("package e2e\n\nfunc TestPlainAlready(t *testing.T) {}\n")},
+	}
+	out, err := convertSuiteFiles(files, "CanarySuite", nil)
+	require.NoError(t, err)
+
+	assert.Len(t, out, 2, "the unrelated file is not rewritten")
+	assert.Contains(t, string(out["test/e2e/canary_test.go"]), "func newCanaryTest(t *testing.T) *fixtures.Test {")
+	assert.Equal(t, `package e2e
+
+import "github.com/argoproj/argo-rollouts/test/fixtures"
+
+func TestElsewhere(t *testing.T) {
+	s := newCanaryTest(t)
+	s.T().Log("elsewhere")
+	assertSomething(s)
+}
+
+func assertSomething(s *fixtures.Test) {}
+
+func (s *OtherSuite) TestUntouched() {}
+`, string(out["test/e2e/other_test.go"]))
+}
+
+func TestConvertSuiteKeepsFormattingOfUntouchedCode(t *testing.T) {
+	// The file is not gofmt-clean: the body has an operator spacing and an
+	// indentation that gofmt would change. The conversion must leave both.
+	src := `package e2e
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/suite"
+
+	"github.com/argoproj/argo-rollouts/test/fixtures"
+)
+
+type DurationSuite struct {
+	fixtures.E2ESuite
+}
+
+func (s *DurationSuite) TestWait() {
+	s.Given().
+		  Sleep(1 * time.Second).
+		Then()
+}
+
+func TestDurationSuite(t *testing.T) {
+	suite.Run(t, new(DurationSuite))
+}
+`
+	out, err := convertSuite("test/e2e/duration_test.go", []byte(src), "DurationSuite", nil)
+	require.NoError(t, err)
+	assert.Equal(t, `package e2e
+
+import (
+	"testing"
+	"time"
+
+	"github.com/argoproj/argo-rollouts/test/fixtures"
+)
+
+// newDurationTest sets up one test.
+func newDurationTest(t *testing.T) *fixtures.Test {
+	s := fixtures.New(t)
+	return s
+}
+
+func TestWait(t *testing.T) {
+	s := newDurationTest(t)
+	s.Given().
+		  Sleep(1 * time.Second).
+		Then()
+}
+`, string(out))
+}
+
+func TestDropImport(t *testing.T) {
+	const drop = "github.com/stretchr/testify/suite"
+	cases := map[string][2]string{
+		"alone in its group": {
+			"import (\n\t\"testing\"\n\n\t\"" + drop + "\"\n\n\t\"example.com/x\"\n)\n",
+			"import (\n\t\"testing\"\n\n\t\"example.com/x\"\n)\n",
+		},
+		"last in the block": {
+			"import (\n\t\"testing\"\n\n\t\"" + drop + "\"\n)\n",
+			"import (\n\t\"testing\"\n)\n",
+		},
+		"inside a group": {
+			"import (\n\t\"example.com/a\"\n\t\"" + drop + "\"\n\t\"example.com/z\"\n)\n",
+			"import (\n\t\"example.com/a\"\n\t\"example.com/z\"\n)\n",
+		},
+		"not imported": {
+			"import (\n\t\"testing\"\n)\n",
+			"import (\n\t\"testing\"\n)\n",
+		},
+	}
+	for name, c := range cases {
+		assert.Equal(t, c[1], dropImport(c[0], drop), name)
+	}
 }
