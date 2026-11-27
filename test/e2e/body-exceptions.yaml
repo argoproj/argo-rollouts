@@ -1,0 +1,9 @@
+# Test name -> reason its body is allowed to differ from the baseline.
+# Read by `go run ./hack/testmigration bodydiff`. An entry whose test no longer
+# differs is reported as stale.
+TestExperimentSuite/TestRolloutWithExperimentAndAnalysis: >-
+  Removed s.T().Parallel(). Testify suites share one T between methods, so a
+  parallel suite method resumes with another test's T once -parallel is above 1.
+TestCanarySuite/TestCanarySetCanaryScale: >-
+  Removed s.T().Parallel(), for the same reason. The harness constructor marks
+  the converted test parallel, and Go panics if Parallel is called twice.
