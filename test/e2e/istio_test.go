@@ -13,9 +13,17 @@ import (
 	"github.com/argoproj/argo-rollouts/test/fixtures"
 )
 
+// destinationRuleSerial is why the tests that use a DestinationRule run one at
+// a time, before the parallel tests start. When the Rollout that manages a
+// DestinationRule is deleted, the controller can crash on an update conflict,
+// and it did so in 2 of 17 runs with these tests in parallel. With the
+// controller idle, as in the serial suite these tests come from, it did not in
+// 68 runs. Remove the option once the controller is fixed.
+const destinationRuleSerial = "a controller defect makes deleting a rollout with a DestinationRule unsafe under load; see test/migration-reports/fix-plans/istio-destinationrule-sync-error-crashes-controller.md"
+
 // newIstioTest sets up one test. It does what IstioSuite.SetupSuite did once for the whole suite.
-func newIstioTest(t *testing.T) *fixtures.Test {
-	s := fixtures.New(t)
+func newIstioTest(t *testing.T, opts ...fixtures.Option) *fixtures.Test {
+	s := fixtures.New(t, opts...)
 	if !s.IstioEnabled {
 		s.T().SkipNow()
 	}
@@ -170,7 +178,7 @@ func TestIstioHostSplitOnlyTls(t *testing.T) {
 }
 
 func TestIstioSubsetSplit(t *testing.T) {
-	s := newIstioTest(t)
+	s := newIstioTest(t, fixtures.Serial(destinationRuleSerial))
 	s.Given().
 		RolloutObjects("@istio/istio-subset-split.yaml").
 		When().
@@ -241,7 +249,7 @@ spec:
 }
 
 func TestIstioSubsetSplitSingleRoute(t *testing.T) {
-	s := newIstioTest(t)
+	s := newIstioTest(t, fixtures.Serial(destinationRuleSerial))
 	s.Given().
 		RolloutObjects("@istio/istio-subset-split-single-route.yaml").
 		When().
@@ -435,7 +443,7 @@ func TestIstioHostSplitExperimentStep(t *testing.T) {
 }
 
 func TestIstioSubsetSplitExperimentStep(t *testing.T) {
-	s := newIstioTest(t)
+	s := newIstioTest(t, fixtures.Serial(destinationRuleSerial))
 	s.Given().
 		RolloutObjects("@istio/istio-subset-split-experiment-step.yaml").
 		When().
@@ -549,7 +557,7 @@ func TestIstioPingPongUpdate(t *testing.T) {
 }
 
 func TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort(t *testing.T) {
-	s := newIstioTest(t)
+	s := newIstioTest(t, fixtures.Serial(destinationRuleSerial))
 	s.Given().
 		RolloutObjects("@istio/istio-subset-split-in-stable-downscale-after-canary-abort.yaml").
 		When().
