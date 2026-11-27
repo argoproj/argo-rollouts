@@ -1,7 +1,7 @@
 # Test name -> reason its body is allowed to differ from the baseline.
 # Read by `go run ./hack/testmigration bodydiff`. An entry whose test no longer
 # differs is reported as stale.
-TestExperimentSuite/TestRolloutWithExperimentAndAnalysis: >-
+TestRolloutWithExperimentAndAnalysis: >-
   Removed s.T().Parallel(). Testify suites share one T between methods, so a
   parallel suite method resumes with another test's T once -parallel is above 1.
 TestCanarySetCanaryScale: >-
@@ -19,3 +19,21 @@ TestRolloutWithMaxSurgeScalingDuringUpdate: >-
   counts exist only while no new pod is ready; with a working update that
   lasted a second or two, and the test failed in 14 of 60 runs at parallelism
   4, 8 and 16. The asserted counts are unchanged.
+TestKubectlWaitForPaused: >-
+  The two direct kubectl wait calls now pass -n with the rollout's namespace.
+  Without it kubectl looks in the kubeconfig's default namespace, and the test
+  now runs in a namespace of its own. The conditions waited for are unchanged.
+TestKubectlWaitForCompleted: >-
+  The two direct kubectl wait calls now pass -n with the rollout's namespace,
+  for the same reason. The conditions waited for are unchanged.
+TestIstioHostSplit: >-
+  s.TearDownSuite() at the end of each case became s.DeleteResources(), the
+  same cleanup under the name the per-test harness also has.
+TestIstioHostSplitOnlyTls: >-
+  s.TearDownSuite() at the end of each case became s.DeleteResources().
+TestIstioHostSplitExperimentStep: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
+TestIstioSubsetSplitExperimentStep: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
+TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
