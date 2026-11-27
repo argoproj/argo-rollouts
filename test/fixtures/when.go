@@ -512,6 +512,14 @@ func (w *When) WaitForRolloutReplicas(count int32, timeout ...time.Duration) *Wh
 	return w.WaitForRolloutCondition(checkStatus, fmt.Sprintf("status.replicas=%d", count), timeout...)
 }
 
+// WaitForRolloutCanaryWeight waits until the rollout reports the given canary traffic weight.
+func (w *When) WaitForRolloutCanaryWeight(weight int32, timeout ...time.Duration) *When {
+	checkStatus := func(ro *rov1.Rollout) bool {
+		return ro.Status.Canary.Weights != nil && ro.Status.Canary.Weights.Canary.Weight == weight
+	}
+	return w.WaitForRolloutCondition(checkStatus, fmt.Sprintf("status.canary.weights.canary.weight=%d", weight), timeout...)
+}
+
 func (w *When) WaitForActiveRevision(revision string, timeout ...time.Duration) *When {
 	rs := w.GetReplicaSetByRevision(revision)
 	checkStatus := func(ro *rov1.Rollout) bool {

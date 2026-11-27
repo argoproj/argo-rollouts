@@ -4,6 +4,18 @@
 TestExperimentSuite/TestRolloutWithExperimentAndAnalysis: >-
   Removed s.T().Parallel(). Testify suites share one T between methods, so a
   parallel suite method resumes with another test's T once -parallel is above 1.
-TestCanarySuite/TestCanarySetCanaryScale: >-
+TestCanarySetCanaryScale: >-
   Removed s.T().Parallel(), for the same reason. The harness constructor marks
   the converted test parallel, and Go panics if Parallel is called twice.
+TestCanaryDynamicStableScaleAbortScaleDownDelay: >-
+  Added WaitForRolloutCanaryWeight(0) in front of the Sleep(2s) that precedes
+  the final assertions. The canary weight was still 25 after the sleep alone in
+  2 of 20 runs at parallelism 8. The sleep stays: it is what shows the canary
+  keeps its pods for a while after traffic is back on stable. The assertions
+  are unchanged.
+TestRolloutWithMaxSurgeScalingDuringUpdate: >-
+  The update now sets command: [/bad-command] instead of changing the CPU
+  request, as TestRolloutScalingDuringUpdate already does. The asserted pod
+  counts exist only while no new pod is ready; with a working update that
+  lasted a second or two, and the test failed in 14 of 60 runs at parallelism
+  4, 8 and 16. The asserted counts are unchanged.
