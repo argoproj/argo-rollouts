@@ -29,27 +29,36 @@ func TestIstioDestinationRuleCleanupConflict(t *testing.T) {
 	fixtures.RequireInProcessController(t)
 	s := newIstioTest(t)
 
-	var conflicts *fixtures.InjectedFault
-	s.Given().
+	w := s.Given().
 		RolloutObjects("@istio/istio-subset-split.yaml").
 		When().
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy").
-		Then().
-		Assert(func(t *fixtures.Then) {
-			destrule := t.GetDestinationRule()
-			assert.Contains(s.T(), destrule.Annotations, v1alpha1.ManagedByRolloutsKey)
-			assert.Contains(s.T(), destrule.Spec.Subsets[0].Labels, v1alpha1.DefaultRolloutUniqueLabelKey)
-
-			conflicts = s.FailControllerCalls(fixtures.Fault{
-				Verb:     "update",
-				Resource: "destinationrules",
-				Status:   http.StatusConflict,
-				Times:    2,
-			})
+		// The controller writes the hash of the stable ReplicaSet into the
+		// DestinationRule in the reconcile after the one that makes the
+		// Rollout healthy. Wait for it, and for the controller to be done,
+		// so that the only updates of the rule from here on are the clean-up.
+		WaitFor("the DestinationRule to carry the Rollout's labels", func(w *fixtures.When) bool {
+			destrule := w.GetDestinationRule()
+			if _, managed := destrule.Annotations[v1alpha1.ManagedByRolloutsKey]; !managed {
+				return false
+			}
+			for _, subset := range destrule.Spec.Subsets {
+				if _, labelled := subset.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]; !labelled {
+					return false
+				}
+			}
+			return len(destrule.Spec.Subsets) > 0
 		}).
-		When().
-		DeleteRollout().
+		WaitForControllerQuiet(2 * time.Second)
+
+	conflicts := s.FailControllerCalls(fixtures.Fault{
+		Verb:     "update",
+		Resource: "destinationrules",
+		Status:   http.StatusConflict,
+		Times:    2,
+	})
+	w.DeleteRollout().
 		WaitFor("the DestinationRule to be cleaned", func(w *fixtures.When) bool {
 			_, managed := w.GetDestinationRule().Annotations[v1alpha1.ManagedByRolloutsKey]
 			return !managed
@@ -73,30 +82,39 @@ func TestHealthyRolloutControllerQuiet(t *testing.T) {
 	fixtures.RequireInProcessController(t)
 	s := fixtures.New(t)
 
-	s.Given().
+	then := s.Given().
 		HealthyRollout("@functional/rollout-basic.yaml").
 		When().
-		Then().
-		ExpectControllerQuiet(10 * time.Second)
+		Then()
+	// The controller created a ReplicaSet at least. If no write of it was
+	// seen, seeing none below would mean nothing.
+	if !assert.NotEmpty(t, s.ControllerWrites(), "none of the controller's writes was recorded") {
+		return
+	}
+	then.ExpectControllerQuiet(10 * time.Second)
 }
 
-// TestScaleDownOnSuccessUpdateConflict is TestScaleDownOnSuccess with one
-// difference: the controller's first update of the Deployment fails with a
-// conflict, as it does when the Deployment's status is written at the same
-// moment. The controller has to try again.
+// TestScaleDownOnSuccessUpdateConflict is TestScaleDownOnSuccess, except that
+// the controller's updates of the Deployment fail with a conflict for a
+// while, as one does when the Deployment's status is written at the same
+// moment. Once they no longer fail, the controller has to scale the
+// Deployment down.
+//
+// One failed update is not enough to show the defect: when a change event for
+// the Rollout is still waiting, the controller syncs once more and succeeds.
+// So the updates fail until the controller has nothing left to do on its own.
 func TestScaleDownOnSuccessUpdateConflict(t *testing.T) {
 	fixtures.KnownFailure(t, "a blue-green Rollout does not retry a failed scale-down of its workloadRef Deployment: "+
 		"test/migration-reports/fix-plans/workloadref-scaledown-conflict-ignored.md")
 	fixtures.RequireInProcessController(t)
 	s := newFunctionalTest(t)
 
-	conflict := s.FailControllerCalls(fixtures.Fault{
+	conflicts := s.FailControllerCalls(fixtures.Fault{
 		Verb:     "update",
 		Resource: "deployments",
 		Status:   http.StatusConflict,
-		Times:    1,
 	})
-	s.Given().
+	w := s.Given().
 		RolloutObjects(`
 kind: Service
 apiVersion: v1
@@ -146,9 +164,14 @@ spec:
 		When().
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy").
-		Then().
-		ExpectDeploymentReplicasCount("The deployment has been scaled to 0 replicas", "rollout-ref-deployment", 0)
+		WaitFor("the controller to try to scale the Deployment down", func(w *fixtures.When) bool {
+			return conflicts.Hits() > 0
+		}).
+		// What the controller does after this, it does because the scale-down
+		// failed, not because the Rollout gave it something else to do.
+		WaitForControllerQuiet(3 * time.Second)
 
-	// Without the conflict the test would have shown nothing.
-	assert.Equal(t, 1, conflict.Hits())
+	conflicts.Remove()
+	w.Then().
+		ExpectDeploymentReplicasCount("The deployment has been scaled to 0 replicas", "rollout-ref-deployment", 0)
 }

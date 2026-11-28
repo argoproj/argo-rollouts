@@ -557,34 +557,28 @@ func (t *Then) ExpectDeploymentReplicasCount(expectation string, deploymentName 
 }
 
 // controllerSettleTime is how long the controller has to go without a write
-// before ExpectControllerQuiet starts to count.
-const controllerSettleTime = 2 * time.Second
+// before ExpectControllerQuiet starts to count. Events are writes too, and the
+// controller sends them from a queue of their own, through the same rate
+// limiter as its other writes: one can arrive a while after the write it
+// belongs to.
+const controllerSettleTime = 5 * time.Second
 
 // ExpectControllerQuiet fails the test if the controller writes anything to
 // the API server in the test's namespace for the given time. Before the time
 // starts, it lets the controller finish what it is doing: it waits until the
-// controller has made no write for two seconds, and fails the test if that
+// controller has made no write for five seconds, and fails the test if that
 // does not happen within E2E_WAIT_TIMEOUT.
+//
+// It cannot tell a quiet controller from one whose writes are not seen. A
+// test should first make sure that ControllerWrites is not empty.
 //
 // It needs the controller inside the test binary and skips the test without.
 func (t *Then) ExpectControllerQuiet(d time.Duration) *Then {
 	t.t.Helper()
 	RequireInProcessController(t.t)
+	t.waitForControllerQuiet(controllerSettleTime)
+
 	calls := inProcess.calls
-
-	start := time.Now()
-	for {
-		writes := calls.writesIn(t.namespace)
-		if len(writes) == 0 || time.Since(writes[len(writes)-1].Time) >= controllerSettleTime {
-			break
-		}
-		if time.Since(start) > E2EWaitTimeout {
-			t.t.Fatalf("the controller did not stop writing in %s within %v. Its writes so far: %s",
-				t.namespace, E2EWaitTimeout, summarizeWrites(writes))
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-
 	before := len(calls.writesIn(t.namespace))
 	t.log.Infof("Expecting no writes by the controller for %v", d)
 	time.Sleep(d)
