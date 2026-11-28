@@ -11,6 +11,19 @@ changes. Unit tests with a fake clock:
 `utils/controller/controller_test.go`. The rest of this file is the plan as it
 was written before the fix.
 
+**Validated** in fork run 46189254527 (commit `c55ff419`, Kubernetes 1.37, 30 runs of the e2e tests at parallelism 8 with reruns off, controller inside the test binary), against the 30 runs before the fix (fork run
+46113140366, commit `1e198b70`, same settings):
+
+- `TestIstioSubsetSplitExperimentStep` passed in all 30 runs.
+- The time from `Rollout step 1/2 completed` to `Created Experiment` in the
+  controller log of that test, per run: before the fix up to 8 seconds, 2
+  seconds or more in 13 of 30 runs; after the fix 1 second at most in all 30.
+- The count that "How to validate the fix" below asks for does not show
+  this, and should not be used: it was 31 before the fix and is 37 after.
+  It counts every pause of 8 seconds or more that follows a streak of
+  errors, and a rollout that has done its next step 100 ms after the streak
+  and is then waiting for an experiment or a pause is such a pause.
+
 ## The defect
 
 After the sync of a Rollout has failed several times in a row and then

@@ -1,0 +1,219 @@
+# What becomes of each unit test of a package whose tests are being moved off
+# the fake clientset. `go run ./hack/testmigration ledger-check` reads it: every
+# test that was in the package at the baseline has a row, and every test a row
+# names exists.
+#
+# A row either drops the test, with the reason, or names what asserts its
+# behaviour now:
+#   scenario  tests on a real cluster, written for this
+#   unit      unit tests without a fake clientset
+#   covered   tests that were there before and already assert it
+# The targets are <directory>:<TestName>.
+#
+# The reasoning per test is in test/migration-reports/<package>/.
+
+experiments:
+  # experiments/analysisrun_test.go
+  TestDontStartAnalysisRunIfNotAvailable:
+    scenario: test/e2e:TestExperimentTemplateNeverAvailable
+  TestCreateAnalysisRunWhenAvailable:
+    scenario: test/e2e:TestExperimentAnalysisRun
+  TestAnalysisRunMissingFromCacheFallsBackToAPI:
+    scenario: test/e2e:TestExperimentAnalysisRunMissingFromCache
+  TestCreateAnalysisRunWithInstanceID:
+    scenario: test/e2e:TestExperimentAnalysisRun
+    unit: experiments:TestNewAnalysisRunCarriesTheExperiment
+  TestAnalysisTemplateNotExists:
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
+  TestClusterAnalysisTemplateNotExists:
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
+  TestCreateAnalysisRunWithArg:
+    scenario: test/e2e:TestExperimentAnalysisRun
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+    note: The old test set an argument and did not look for it on the run. Both of these do.
+  TestCreateAnalysisRunWithClusterTemplate:
+    scenario: test/e2e:TestExperimentClusterAnalysisTemplate
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+  TestAnalysisRunFailToResolveArg:
+    unit: experiments:TestResolveAnalysisRunArgs
+    note: >-
+      The unit test asserts the error. That an error of the creation ends up in
+      the status of the analysis and of the Experiment is asserted, for other
+      errors, by TestExperimentAnalysisRunCreateError and
+      TestExperimentAnalysisTemplateMissing.
+  TestAnalysisRunCreateError:
+    scenario: test/e2e:TestExperimentAnalysisRunCreateError
+  TestAnalysisRunCreateCollisionSemanticallyEqual:
+    scenario: test/e2e:TestExperimentAdoptsAnalysisRun
+  TestAnalysisRunSuccessful:
+    scenario: test/e2e:TestExperimentAnalysisRun
+  TestAssessAnalysisRunStatusesAfterTemplateSuccess:
+    unit: experiments:TestCalculateStatusPhase
+  TestFailExperimentWhenAnalysisFails:
+    unit: experiments:TestCalculateStatusPhase
+    scenario: test/e2e:TestExperimentFailedAnalysis
+  TestCompleteExperimentOnSuccessfulRequiredAnalysisRun:
+    unit: experiments:TestCalculateStatusPhase
+    scenario: test/e2e:TestExperimentAnalysisRun
+  TestDoNotCompleteExperimentWithRemainingRequiredAnalysisRun:
+    unit: experiments:TestCalculateStatusPhase
+    note: The old test asserted only that the phase is not Successful. The table says which phase it is.
+  TestCompleteExperimentWithNoRequiredAnalysis:
+    unit: experiments:TestCalculateStatusPhase
+    covered: test/e2e:TestExperimentWithMeasurementRetentionMetrics
+  TestTerminateAnalysisRuns:
+    scenario: test/e2e:TestExperimentTerminate
+  TestCreateAnalysisRunWithMetadataAndDryRun:
+    scenario: test/e2e:TestExperimentAnalysisRun
+    unit: experiments:TestNewAnalysisRunCarriesTheExperiment
+  TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope:
+    scenario: test/e2e:TestExperimentClusterAnalysisTemplate
+    unit: experiments:TestNewAnalysisRunCarriesTheExperiment
+
+  # experiments/conditions_test.go
+  TestUpdateProgressingLastUpdateTime:
+    unit: experiments:TestCalculateExperimentConditions
+    note: >-
+      The old test compared the conditions of the patch with themselves
+      (validatePatch reads the expected list twice), so it asserted the number
+      of conditions only. The unit test asserts the two times.
+  TestEnterTimeoutDegradedState:
+    scenario: test/e2e:TestExperimentTemplateNeverAvailable
+
+  # experiments/controller_test.go
+  TestNoReconcileForDeletedExperiment:
+    scenario: test/e2e:TestExperimentControllerQuiet
+    note: >-
+      The old test never reached the check for a deletion timestamp: its
+      Experiment was not in the fake clientset, so the reconcile ended at "not
+      found". The scenario has an Experiment that is marked for deletion and
+      held by a finalizer.
+  TestAddInvalidSpec:
+    scenario: test/e2e:TestExperimentInvalidSpec
+  TestKeepInvalidSpec:
+    scenario: test/e2e:TestExperimentControllerQuiet
+  TestUpdateInvalidSpec:
+    scenario: test/e2e:TestExperimentInvalidSpec
+  TestRemoveInvalidSpec:
+    scenario: test/e2e:TestExperimentInvalidSpec
+    unit: experiments:TestCalculateExperimentConditions
+  TestRun:
+    dropped: >-
+      It asserts nothing: it starts Controller.Run and shuts the queue down.
+      Every test on a cluster runs the controller.
+
+  # experiments/experiment_test.go
+  TestSetExperimentToPending:
+    scenario: test/e2e:TestExperimentTemplateNeverAvailable
+    unit: experiments:TestCalculateStatusPhase, experiments:TestCalculateExperimentConditions
+  TestAddScaleDownDelayToRS:
+    scenario: test/e2e:TestExperimentScaleDownDelay
+  TestRemoveScaleDownDelayFromRS:
+    scenario: test/e2e:TestExperimentScaleDownDelay
+  TestScaleDownRSAfterFinish:
+    scenario: test/e2e:TestExperimentScaleDownDelay
+    covered: test/e2e:TestExperimentWithServiceAndScaleDownDelay
+  TestScaleDownRSWhenSvcNotDeleted:
+    scenario: test/e2e:TestExperimentScaleDownDelay, test/e2e:TestExperimentTerminate
+    note: >-
+      The old test read "the Service is not deleted while the ReplicaSet has
+      pods" off the list of API calls of one reconcile. The first scenario
+      looks for the Service while the ReplicaSet still runs and after it is
+      scaled down; the second is the spec.terminate that the old test set.
+  TestSetAvailableAt:
+    unit: experiments:TestCalculateStatusPhase
+    scenario: test/e2e:TestExperimentServices
+  TestNoPatch:
+    scenario: test/e2e:TestExperimentControllerQuiet
+  TestSuccessAfterDurationPasses:
+    unit: experiments:TestCalculateStatusPhase, experiments:TestCalculateExperimentConditions
+    covered: test/e2e:TestExperimentWithServiceAndScaleDownDelay
+  TestDontRequeueWithoutDuration:
+    unit: experiments:TestCalculateEnqueueDuration
+  TestRequeueAfterDuration:
+    unit: experiments:TestCalculateEnqueueDuration
+  TestRequeueAfterProgressDeadlineSeconds:
+    unit: experiments:TestCalculateEnqueueDuration
+  TestFailReplicaSetCreation:
+    scenario: test/e2e:TestExperimentReplicaSetCreateError
+    note: >-
+      The old test failed the second of two creations. A fault on a cluster
+      cannot pick one of two, so the scenario has one template.
+  TestFailServiceCreation:
+    scenario: test/e2e:TestExperimentServiceCreateError
+  TestFailAddScaleDownDelay:
+    scenario: test/e2e:TestExperimentScaleDownError
+    note: >-
+      Despite its name the old test never reached the patch it made fail. What
+      it ran was a failing update at scale-down, which is what the scenario
+      does.
+  TestFailAddScaleDownDelayIsConflict:
+    scenario: test/e2e:TestExperimentScaleUpConflict
+  TestDeleteOutdatedService:
+    dropped: >-
+      It hands createTemplateService a Service that the controller would not
+      have taken for the template (no owner, no annotations), and nothing is
+      deleted in it. What it then asserts, that a Service named after the
+      ReplicaSet is created and recorded, is asserted by
+      TestExperimentServices; the hand-built starting point is not reproduced.
+  TestDeleteServiceIfServiceFieldNil:
+    scenario: test/e2e:TestExperimentServices
+  TestServiceInheritPortsFromRS:
+    scenario: test/e2e:TestExperimentServices
+  TestServiceNameSet:
+    scenario: test/e2e:TestExperimentServices
+    covered: test/e2e:TestExperimentWithServiceNameAndScaleDownDelay
+  TestServiceRecordedFromExistingService:
+    unit: experiments:TestServiceRecordedFromExistingService
+    note: Kept as it is, in the file that stays. It never used a clientset.
+  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates:
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+    scenario: test/e2e:TestExperimentClusterAnalysisTemplate
+  TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot:
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+  TestAnalysisTemplateNotFoundShouldFailTheExperiment:
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
+    note: >-
+      The old test had the template missing after the Experiment was available.
+      On a cluster the check before availability finds it first; the scenario
+      asserts that, and the unit test the error of the later path.
+  TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment:
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
+    note: As the row above.
+  TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment:
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment:
+    unit: experiments:TestNewAnalysisRunResolvesTemplates
+
+  # experiments/replicaset_test.go
+  TestCreateMultipleRS:
+    scenario: test/e2e:TestExperimentServices, test/e2e:TestExperimentInvalidSpec
+    unit: experiments:TestNewReplicaSetFromTemplateFields
+  TestCreateMissingRS:
+    scenario: test/e2e:TestExperimentReplicaSetRecreated
+  TestTemplateHasMultipleRS:
+    unit: experiments:TestReplicaSetsByTemplate
+  TestNameCollision:
+    unit: experiments:TestReplicaSetSemanticallyEqual
+    scenario: test/e2e:TestExperimentReplicaSetNameCollision
+    note: >-
+      The old test expected the collision count to be written and, in the same
+      reconcile, written away again. The unit test asserts the decision that a
+      ReplicaSet is not the experiment's own; the scenario asks for the
+      collision to be resolved.
+  TestNameCollisionWithEquivalentPodTemplateAndControllerUID:
+    unit: experiments:TestReplicaSetSemanticallyEqual
+  TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI:
+    scenario: test/e2e:TestExperimentReplicaSetMissingFromCache
+  TestReplicaSetAlreadyExistsListerNonNotFoundError:
+    dropped: >-
+      It gives the controller a lister, written for the test, that answers with
+      an error other than "not found". The lister the controller has reads a
+      local cache and answers with the object or "not found".
+  TestReplicaSetAlreadyExistsAPIGetFailure:
+    scenario: test/e2e:TestExperimentReplicaSetMissingFromCacheGetError
+  TestNewReplicaSetFromTemplate:
+    unit: experiments:TestNewReplicaSetFromTemplateFields

@@ -264,12 +264,14 @@ func (c *InProcessController) watchNamespace(namespace string) {
 	c.calls.watch(namespace)
 }
 
-// releaseNamespace returns what was kept for a namespace and stops keeping
-// it. Faults injected for the namespace end here too.
-func (c *InProcessController) releaseNamespace(namespace string) (logLines []string, writes []APICall) {
+// releaseNamespace returns what was kept for a namespace, and how many panics
+// the controller recovered from while it worked on an object in it, and stops
+// keeping it. Faults injected for the namespace end here too.
+func (c *InProcessController) releaseNamespace(namespace string) (logLines []string, writes []APICall, panics int) {
 	writes = c.calls.writesIn(namespace)
 	c.calls.forget(namespace)
-	return c.hook.release(namespace), writes
+	panics = c.hook.panicsIn(namespace)
+	return c.hook.release(namespace), writes, panics
 }
 
 // controllerLogHook sees every entry that is logged through the shared logrus
@@ -292,13 +294,17 @@ type controllerLogHook struct {
 	mu          sync.Mutex
 	panics      []string
 	byNamespace map[string][]string
+	// panicsByNamespace counts the recovered panics per namespace of a
+	// running test.
+	panicsByNamespace map[string]int
 }
 
 func newControllerLogHook(failuresPath string) *controllerLogHook {
 	return &controllerLogHook{
-		started:      make(chan struct{}),
-		failuresPath: failuresPath,
-		byNamespace:  map[string][]string{},
+		started:           make(chan struct{}),
+		failuresPath:      failuresPath,
+		byNamespace:       map[string][]string{},
+		panicsByNamespace: map[string]int{},
 	}
 }
 
@@ -327,10 +333,13 @@ func (h *controllerLogHook) Fire(entry *log.Entry) error {
 	case entry.Message == controllerStartedMessage:
 		h.startOnce.Do(func() { close(h.started) })
 	case strings.HasPrefix(entry.Message, "Recovered from panic"):
+		namespace, _ := entry.Data[logutil.NamespaceKey].(string)
 		h.mu.Lock()
 		h.panics = append(h.panics, entry.Message)
+		if _, watched := h.byNamespace[namespace]; watched {
+			h.panicsByNamespace[namespace]++
+		}
 		h.mu.Unlock()
-		namespace, _ := entry.Data[logutil.NamespaceKey].(string)
 		h.noteFailure(fmt.Sprintf("the controller recovered from a panic in namespace %q: %s", namespace, entry.Message))
 	}
 
@@ -366,7 +375,16 @@ func (h *controllerLogHook) release(namespace string) []string {
 	defer h.mu.Unlock()
 	lines := h.byNamespace[namespace]
 	delete(h.byNamespace, namespace)
+	delete(h.panicsByNamespace, namespace)
 	return lines
+}
+
+// panicsIn returns how many panics the controller has recovered from while
+// it worked on an object in the namespace, since capture.
+func (h *controllerLogHook) panicsIn(namespace string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.panicsByNamespace[namespace]
 }
 
 func (h *controllerLogHook) recoveredPanics() []string {

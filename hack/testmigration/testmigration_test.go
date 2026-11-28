@@ -906,3 +906,153 @@ func TestCheckSkips(t *testing.T) {
 	assert.Equal(t, []string{"TestMixed/skipped_case", "TestSurprise"}, unexpected)
 	assert.Equal(t, []string{"TestStepPlugin*"}, unused)
 }
+
+func TestParseCoverProfile(t *testing.T) {
+	profile := `mode: set
+example.com/m/pkg/a.go:10.2,12.16 3 1
+example.com/m/pkg/a.go:12.16,14.3 1 0
+example.com/m/pkg/a.go:20.2,20.30 1 0
+example.com/m/pkg/a.go:20.2,20.30 1 1
+
+example.com/m/a dir/b.go:5.1,6.2 2 1
+`
+	statements, covered, err := parseCoverProfile(strings.NewReader(profile))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{
+		"example.com/m/pkg/a.go:10.2,12.16": 3,
+		"example.com/m/pkg/a.go:12.16,14.3": 1,
+		"example.com/m/pkg/a.go:20.2,20.30": 1,
+		"example.com/m/a dir/b.go:5.1,6.2":  2,
+	}, statements)
+	assert.Equal(t, map[string]bool{
+		"example.com/m/pkg/a.go:10.2,12.16": true,
+		// Listed twice, once with a count: covered.
+		"example.com/m/pkg/a.go:20.2,20.30": true,
+		"example.com/m/a dir/b.go:5.1,6.2":  true,
+	}, covered)
+
+	_, _, err = parseCoverProfile(strings.NewReader("mode: set\nnot a profile line\n"))
+	assert.Error(t, err)
+
+	assert.Equal(t, "example.com/m/pkg/a.go", blockFile("example.com/m/pkg/a.go:10.2,12.16"))
+	start, end := blockLines("example.com/m/pkg/a.go:10.2,12.16")
+	assert.Equal(t, 10, start)
+	assert.Equal(t, 12, end)
+}
+
+func TestFindCoverGaps(t *testing.T) {
+	old := perTestCoverage{
+		Statements: map[string]int{
+			"m/pkg/a.go:10.2,12.16": 3,
+			"m/pkg/a.go:30.2,31.5":  2,
+			"m/pkg/a.go:5.2,6.5":    1,
+			"m/util/u.go:7.1,8.2":   4,
+		},
+		Tests: map[string][]string{
+			"TestOne": {"m/pkg/a.go:10.2,12.16", "m/pkg/a.go:30.2,31.5", "m/util/u.go:7.1,8.2"},
+			"TestTwo": {"m/pkg/a.go:10.2,12.16", "m/pkg/a.go:5.2,6.5"},
+		},
+	}
+	replacements := map[string]bool{"m/pkg/a.go:10.2,12.16": true}
+
+	report := findCoverGaps(old, replacements, nil, nil)
+	assert.Equal(t, 4, report.OldBlocks)
+	assert.Equal(t, 10, report.OldStatements)
+	// Sorted by file, then by line: line 5 comes before line 30.
+	assert.Equal(t, []coverGap{
+		{Block: "m/pkg/a.go:5.2,6.5", Statements: 1, Tests: []string{"TestTwo"}},
+		{Block: "m/pkg/a.go:30.2,31.5", Statements: 2, Tests: []string{"TestOne"}},
+		{Block: "m/util/u.go:7.1,8.2", Statements: 4, Tests: []string{"TestOne"}},
+	}, report.Gaps)
+	assert.Equal(t, 7, report.gapStatements())
+
+	// Only one file.
+	report = findCoverGaps(old, replacements, regexp.MustCompile(`/pkg/`), nil)
+	assert.Equal(t, 3, report.OldBlocks)
+	assert.Len(t, report.Gaps, 2)
+
+	// Only the tests that are to be deleted now.
+	report = findCoverGaps(old, replacements, nil, map[string]bool{"TestTwo": true})
+	assert.Equal(t, 2, report.OldBlocks)
+	assert.Equal(t, []coverGap{{Block: "m/pkg/a.go:5.2,6.5", Statements: 1, Tests: []string{"TestTwo"}}}, report.Gaps)
+
+	// Everything covered: no gaps.
+	all := map[string]bool{}
+	for block := range old.Statements {
+		all[block] = true
+	}
+	assert.Empty(t, findCoverGaps(old, all, nil, nil).Gaps)
+}
+
+func TestCheckLedger(t *testing.T) {
+	base := map[string]bool{"TestA": true, "TestB": true, "TestC": true, "TestD": true, "TestKept": true}
+	head := map[string]bool{"TestB": true, "TestKept": true, "TestPure": true}
+	now := map[string]bool{
+		"pkg:TestB": true, "pkg:TestKept": true, "pkg:TestPure": true,
+		"test/e2e:TestScenario": true, "test/e2e:TestOld": true,
+	}
+	exists := func(target string) bool { return now[target] }
+
+	good := map[string]ledgerRow{
+		"TestA":    {Scenario: "test/e2e:TestScenario"},
+		"TestB":    {Unit: "pkg:TestPure"},
+		"TestC":    {Covered: "test/e2e:TestOld, test/e2e:TestScenario"},
+		"TestD":    {Dropped: "asserts only the order of two calls"},
+		"TestKept": {Unit: "pkg:TestKept"},
+	}
+	report := checkLedger("pkg", good, base, head, exists)
+	assert.Empty(t, report.Problems)
+	assert.True(t, report.ok())
+	assert.Equal(t, map[string]int{"scenario": 1, "unit": 2, "covered": 1, "dropped": 1}, report.Counts)
+	// TestB still exists although its row replaces it; TestKept names itself.
+	assert.Equal(t, []string{"pkg:TestB"}, report.Pending)
+
+	problems := func(change func(rows map[string]ledgerRow), head map[string]bool) []string {
+		rows := map[string]ledgerRow{}
+		for name, row := range good {
+			rows[name] = row
+		}
+		change(rows)
+		return checkLedger("pkg", rows, base, head, exists).Problems
+	}
+	contains := func(problems []string, text string) {
+		t.Helper()
+		assert.Contains(t, strings.Join(problems, "\n"), text)
+	}
+
+	contains(problems(func(rows map[string]ledgerRow) { delete(rows, "TestA") }, head),
+		"pkg:TestA was a test at the baseline and has no row")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestTypo"] = ledgerRow{Dropped: "x"} }, head),
+		"pkg:TestTypo has a row but is a test neither at the baseline nor now")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestA"] = ledgerRow{} }, head),
+		"this one has none of them")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestA"] = ledgerRow{Note: "only a note"} }, head),
+		"this one has none of them")
+	contains(problems(func(rows map[string]ledgerRow) {
+		rows["TestA"] = ledgerRow{Scenario: "test/e2e:TestScenario", Dropped: "and dropped"}
+	}, head), "a test is either dropped or replaced; this row has dropped, scenario")
+
+	// A test can be replaced by tests of more than one kind. Each is checked.
+	both := map[string]ledgerRow{}
+	for name, row := range good {
+		both[name] = row
+	}
+	both["TestA"] = ledgerRow{Scenario: "test/e2e:TestScenario", Unit: "pkg:TestPure", Covered: "test/e2e:TestOld"}
+	report = checkLedger("pkg", both, base, head, exists)
+	assert.Empty(t, report.Problems)
+	assert.Equal(t, map[string]int{"scenario": 1, "unit": 3, "covered": 2, "dropped": 1}, report.Counts)
+	contains(problems(func(rows map[string]ledgerRow) {
+		rows["TestA"] = ledgerRow{Scenario: "test/e2e:TestScenario", Unit: "pkg:TestGone"}
+	}, head), "pkg:TestA: pkg:TestGone does not exist")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestA"] = ledgerRow{Scenario: "test/e2e:TestGone"} }, head),
+		"pkg:TestA: test/e2e:TestGone does not exist")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestA"] = ledgerRow{Scenario: "TestScenario"} }, head),
+		"is not of the form <dir>:<TestName>")
+	contains(problems(func(rows map[string]ledgerRow) { rows["TestKept"] = ledgerRow{Covered: "pkg:TestKept"} }, head),
+		"only a unit row can name the test itself")
+
+	// A test that is new, has no row and replaces nothing.
+	withStray := map[string]bool{"TestB": true, "TestKept": true, "TestPure": true, "TestStray": true}
+	contains(problems(func(rows map[string]ledgerRow) {}, withStray),
+		"pkg:TestStray is a test now, has no row, and no row names it as a replacement")
+}

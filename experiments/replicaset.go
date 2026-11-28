@@ -43,6 +43,15 @@ func (c *Controller) getReplicaSetsForExperiment(experiment *v1alpha1.Experiment
 	if err != nil {
 		return nil, err
 	}
+	return replicaSetsByTemplate(experiment, rsList)
+}
+
+// replicaSetsByTemplate returns, per template name, the ReplicaSet of rsList
+// that belongs to that template of the experiment: the experiment controls
+// it and it is annotated with the experiment's name and with the name of a
+// template the experiment has. It is an error when two belong to the same
+// template.
+func replicaSetsByTemplate(experiment *v1alpha1.Experiment, rsList []*appsv1.ReplicaSet) (map[string]*appsv1.ReplicaSet, error) {
 	templateDefined := func(name string) bool {
 		for _, tmpl := range experiment.Spec.Templates {
 			if tmpl.Name == name {

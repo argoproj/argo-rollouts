@@ -171,7 +171,15 @@ func (e *Test) dumpOnFailure() {
 	var controllerLog []string
 	var controllerWrites []APICall
 	if inProcess != nil {
-		controllerLog, controllerWrites = inProcess.releaseNamespace(e.namespace)
+		var panics int
+		controllerLog, controllerWrites, panics = inProcess.releaseNamespace(e.namespace)
+		if panics > 0 {
+			// The controller recovers from a panic in a reconcile and tries
+			// again, so the test may well have passed. It is a failure of the
+			// code under test all the same, and this test is the one that
+			// knows what led to it.
+			e.t.Errorf("the controller recovered from a panic %d time(s) while reconciling an object in %s; the stack is in the controller log below", panics, e.namespace)
+		}
 	}
 	if !e.t.Failed() {
 		return

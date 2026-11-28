@@ -19,6 +19,9 @@ go run ./hack/testmigration <command> -base <baseline-ref> [flags]
 | `killmatrix` | a test that failed under a seeded bug in the baseline passes under the same bug now, without a reason recorded in `seeded-bug-exceptions.yaml` next to the baseline directory (or the file given with `-exceptions`) |
 | `skips` | a run skipped a test that is not on the expected-skip list (needs only the run's JUnit file; this is the check CI runs) |
 | `convert` | the suite cannot be converted mechanically (it has a suite hook other than `SetupSuite`, or its `SetupSuite` does not start with the embedded call) |
+| `percover` | a test of the package does not pass when it is run on its own; otherwise it records, per test, the blocks of code the test executes |
+| `covergap` | never; lists the blocks that tests recorded by `percover` executed and that none of the given cover profiles covers |
+| `ledger-check` | a unit test of a package listed in `test/migration-ledger.yaml` has no row, a row neither drops the test nor names its replacements (`scenario`, `unit`, `covered`, one or more of them), a row does both, or a row names a test that does not exist |
 
 `convert -suite <SuiteType>` rewrites one testify suite in `test/e2e` (or
 `-dir`) into plain test functions, in place, in every file that has a part of
@@ -68,3 +71,25 @@ go run ./hack/testmigration junitdiff -base upstream/master \
 go run ./hack/testmigration killmatrix -base upstream/master \
     -base-dir baseline-bugs -new-dir new-bugs -only '^TestCanary'
 ```
+
+## Replacing unit tests (Phase 4)
+
+The unit tests that run a controller against a fake clientset are replaced
+package by package. Three commands keep that reviewable:
+
+```
+# What does each of the old tests execute?
+go run ./hack/testmigration percover -pkg ./experiments -out experiments.percover.json
+
+# Which of that do the replacements not execute? -new takes cover profiles:
+# of the e2e run (go tool covdata textfmt -i=coverage-output-e2e -o e2e.out)
+# and of the unit tests that stay (go test -coverprofile).
+go run ./hack/testmigration covergap -old experiments.percover.json -new e2e.out -new unit.out
+
+# Does every old test have a row that says what became of it?
+go run ./hack/testmigration ledger-check -base upstream/master
+```
+
+`covergap` is a list to read, not a gate: what a run on a real cluster covers
+varies a little from run to run, and a block that is executed is not thereby
+asserted on.

@@ -4,6 +4,9 @@
 proposed below. `TestCanaryAbortSwitchesCanaryServiceOnce` is enabled. The
 rest of this file is the plan as it was written before the fix.
 
+**Validated** in fork run 46189254527 (commit `c55ff419`, Kubernetes 1.37, 30 runs of the e2e tests at parallelism 8 with reruns off, controller inside the test binary): `TestCanaryAbortSwitchesCanaryServiceOnce` and
+`TestCanaryScaleDownOnAbort` passed in all 30 runs.
+
 ## The defect
 
 When a canary rollout that uses traffic routing (without `dynamicStableScale`)

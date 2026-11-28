@@ -85,6 +85,9 @@ func TestRolloutAbortWhenStepFails(t *testing.T) {
 		When().
 		ApplyManifests().WaitForRolloutStatus("Healthy").
 		UpdateSpec().WaitForRolloutStatus("Degraded").
+		WaitFor("the abort of the first step to be recorded", func(w *fixtures.When) bool {
+			return len(w.GetRollout().Status.Canary.StepPluginStatuses) == 3
+		}).
 		Then().
 		ExpectStableRevision("1").
 		Assert(func(t *fixtures.Then) {

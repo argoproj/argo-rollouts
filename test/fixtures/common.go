@@ -571,6 +571,9 @@ func (c *Common) applyObject(obj *unstructured.Unstructured) {
 
 	objBytes, err := json.Marshal(obj)
 	c.CheckError(err)
+	if obj.GetKind() == "ClusterAnalysisTemplate" {
+		c.deleteClusterScopedOnCleanup(obj.GetName())
+	}
 	// The namespace is passed explicitly: with a namespace per test, the
 	// kubeconfig's current namespace is not the one the test owns. An object
 	// that names its own namespace keeps it; kubectl rejects a -n that

@@ -7,6 +7,13 @@ written does not hold the Rollout's status back. The sync is retried either
 way. `TestScaleDownOnSuccessUpdateConflict` is enabled. The rest of this file
 is the plan as it was written before the fix.
 
+**Validated** in fork run 46189254527 (commit `c55ff419`, Kubernetes 1.37, 30 runs of the e2e tests at parallelism 8 with reruns off, controller inside the test binary): `TestScaleDownOnSuccess` passed in all 30 runs (before the
+fix it failed in 2 of 30 runs with the controller as a process of its own and
+in 1 of 30 with the controller inside the test binary), and so did
+`TestScaleDownOnSuccessUpdateConflict`. The real conflict still happens: the
+six controller logs have 94 `Failed to update deployment ... Operation cannot
+be fulfilled` lines outside the test that injects one.
+
 ## The defect
 
 A Rollout that takes its pod template from a Deployment (`spec.workloadRef`)

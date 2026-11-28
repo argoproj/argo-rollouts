@@ -59,3 +59,9 @@ TestALBExperimentStepNoSetWeight: >-
 TestALBExperimentStepNoSetWeightMultiIngress: >-
   Removed the comment "TODO: this test is flaky", for the same reason. No
   statement changed.
+TestRolloutAbortWhenStepFails: >-
+  Added a wait for the third step plugin status in front of the assertions.
+  The controller marks the rollout aborted, which is what makes it Degraded,
+  in one write and records the abort of the first step in its next reconcile,
+  some 50 ms later. The test read the status in between in 3 of 30 runs
+  (fork run 46189254527) and found two statuses. The assertions are unchanged.

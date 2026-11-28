@@ -138,8 +138,10 @@ jobs:
 
   # Checks that the e2e tests are still the tests upstream had before they were
   # converted from testify suites: none lost, and no body changed without a
-  # reason recorded in test/e2e/body-exceptions.yaml. Delete this job, and
-  # hack/testmigration with it, once the conversion has been reviewed and merged.
+  # reason recorded in test/e2e/body-exceptions.yaml. And that no unit test of
+  # a package that is moved off the fake clientset disappears without a row in
+  # test/migration-ledger.yaml. Delete this job, and hack/testmigration with
+  # it, once the migration has been reviewed and merged.
   test-migration:
     name: Check the e2e test migration
     needs: [changes]
@@ -160,6 +162,12 @@ jobs:
         run: go run ./hack/testmigration inventory-diff -base "$BASELINE"
       - name: No test body changed without a recorded reason
         run: go run ./hack/testmigration bodydiff -base "$BASELINE"
+      # For the packages whose unit tests are being replaced: every test the
+      # package had has a row in test/migration-ledger.yaml that says what
+      # asserts its behaviour now, or why nothing does, and the tests the rows
+      # name exist.
+      - name: Every replaced unit test has a row in the ledger
+        run: go run ./hack/testmigration ledger-check -base "$BASELINE"
 
   test-ui:
     name: Run UI unit tests

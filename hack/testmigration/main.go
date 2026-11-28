@@ -98,6 +98,12 @@ func main() {
 		ok, err = cmdSkips(os.Stdout, args)
 	case "convert":
 		ok, err = cmdConvert(os.Stdout, args)
+	case "percover":
+		ok, err = cmdPerCover(os.Stdout, args)
+	case "covergap":
+		ok, err = cmdCoverGap(os.Stdout, args)
+	case "ledger-check":
+		ok, err = cmdLedgerCheck(os.Stdout, args)
 	default:
 		usage()
 		os.Exit(2)
@@ -122,6 +128,9 @@ commands:
   killmatrix      compare which tests catch each seeded bug before and after
   skips           fail if a run skipped a test that is not on the expected-skip list
   convert         rewrite one testify suite into plain test functions
+  percover        record which blocks of code each test of a package executes
+  covergap        list the blocks old tests executed that their replacements do not
+  ledger-check    fail unless every unit test of a migrated package has a row that says what became of it
 
 Run a command with -h for its flags.
 `)

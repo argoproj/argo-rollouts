@@ -65,6 +65,36 @@ func TestControllerLogHookRecoveredPanics(t *testing.T) {
 	assert.Contains(t, panics[0], "goroutine 1")
 }
 
+// A panic the controller recovers from is counted for the namespace of the
+// test whose object it was working on, so that test can fail for it.
+func TestControllerLogHookPanicsPerNamespace(t *testing.T) {
+	logger, hook := newHookedLogger()
+	recoverIn := func(namespace string) {
+		logger.WithField(logutil.NamespaceKey, namespace).WithField("experiment", "ex").
+			Errorf("Recovered from panic: %+v\n%s", "boom", "goroutine 1 [running]:")
+	}
+
+	recoverIn("a") // before the capture: nobody is asking about "a" yet
+	hook.capture("a")
+	hook.capture("b")
+	assert.Equal(t, 0, hook.panicsIn("a"))
+
+	recoverIn("a")
+	recoverIn("a")
+	recoverIn("somewhere-else")
+	assert.Equal(t, 2, hook.panicsIn("a"))
+	assert.Equal(t, 0, hook.panicsIn("b"))
+	assert.Equal(t, 0, hook.panicsIn("somewhere-else"))
+	// All four are still known to the process as a whole.
+	assert.Len(t, hook.recoveredPanics(), 4)
+
+	// The line with the stack is in what a failure dump prints.
+	lines := hook.release("a")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], "goroutine 1")
+	assert.Equal(t, 0, hook.panicsIn("a"))
+}
+
 func TestControllerLogHookCapture(t *testing.T) {
 	logger, hook := newHookedLogger()
 	inNamespace := func(namespace string) *log.Entry {
