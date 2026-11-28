@@ -30,9 +30,25 @@ E2E_PARALLEL ?= 8
 E2E_WAIT_TIMEOUT ?= 90
 # How many times gotestsum reruns a failed e2e test. 0 turns reruns off, which
 # is what you want when measuring how flaky the tests are.
-E2E_RERUN_FAILS ?= 5
+E2E_RERUN_FAILS ?= 2
 # Extra flags for the controller started by start-e2e
 E2E_CONTROLLER_FLAGS ?=
+# The e2e test binary runs the controller itself. E2E_CONTROLLER=external (read
+# by the tests) makes it use a controller started by start-e2e instead, and
+# E2E_CONTROLLER=off none at all.
+#
+# E2E_COVERAGE=true makes the e2e test binary record the coverage of the
+# controller's packages in coverage-output-e2e. It is for the controller in
+# the test binary: one started by start-e2e records its own.
+E2E_COVERAGE ?= false
+E2E_BUILD_FLAGS = --tags e2e
+E2E_COVERAGE_RUN_FLAGS =
+ifeq ($(E2E_COVERAGE),true)
+E2E_BUILD_FLAGS += -cover -coverpkg=$(shell go list -deps ./controller | grep '^github.com/argoproj/argo-rollouts/' | paste -sd, -)
+# go test passes a flag it does not know on to the test binary, and takes
+# nothing after such a flag as a package: this one goes after the package.
+E2E_COVERAGE_RUN_FLAGS = -test.gocoverdir=$(CURDIR)/coverage-output-e2e
+endif
 ifeq ($(E2E_RERUN_FAILS),0)
 E2E_RERUN_ARGS =
 else
@@ -285,9 +301,14 @@ start-e2e: ## start e2e test environment
 	mkdir -p coverage-output-e2e
 	GOCOVERDIR=coverage-output-e2e go run -cover ./cmd/rollouts-controller/main.go --instance-id ${E2E_INSTANCE_ID} --loglevel debug --kloglevel 6 --analysis-shared-secret-namespace argo-rollouts ${E2E_CONTROLLER_FLAGS}
 
+.PHONY: build-e2e
+build-e2e: ## compile the e2e tests without running them
+	go test ${E2E_BUILD_FLAGS} -c -o /dev/null ./test/e2e
+
 .PHONY: test-e2e
 test-e2e: install-devtools-local
-	${DIST_DIR}/gotestsum ${E2E_RERUN_ARGS} --junitfile=junit-e2e-test.xml --format=testname --packages="./test/e2e" -- -timeout 60m -count 1 --tags e2e -p ${E2E_PARALLEL} -parallel ${E2E_PARALLEL} -shuffle=on -v --short ./test/e2e ${E2E_TEST_OPTIONS}
+	@mkdir -p coverage-output-e2e
+	${DIST_DIR}/gotestsum ${E2E_RERUN_ARGS} --junitfile=junit-e2e-test.xml --format=testname --packages="./test/e2e" -- -timeout 60m -count 1 ${E2E_BUILD_FLAGS} -p ${E2E_PARALLEL} -parallel ${E2E_PARALLEL} -shuffle=on -v --short ./test/e2e ${E2E_COVERAGE_RUN_FLAGS} ${E2E_TEST_OPTIONS}
 
 .PHONY: test-unit
  test-unit: install-devtools-local ## run unit tests

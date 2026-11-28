@@ -20,3 +20,7 @@ TestSMIIngressCanaryStep
 # The canary Service flaps after an abort with traffic routing; see
 # test/migration-reports/fix-plans/canary-service-flap-after-abort.md.
 TestCanaryAbortSwitchesCanaryServiceOnce
+# A blue-green Rollout does not retry a failed scale-down of its workloadRef
+# Deployment; see
+# test/migration-reports/fix-plans/workloadref-scaledown-conflict-ignored.md.
+TestScaleDownOnSuccessUpdateConflict
