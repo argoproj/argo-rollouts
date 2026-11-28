@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..0752e896 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -100,7 +100,7 @@ func (ec *experimentContext) reconcile() *v1alpha1.ExperimentStatus {
+ 	}
+ 
+ 	for _, analysis := range ec.ex.Spec.Analyses {
+-		ec.reconcileAnalysisRun(analysis, ec.ex.Spec.DryRun, ec.ex.Spec.MeasurementRetention, &ec.ex.Spec.AnalysisRunMetadata)
++		ec.reconcileAnalysisRun(analysis, nil, ec.ex.Spec.MeasurementRetention, &ec.ex.Spec.AnalysisRunMetadata)
+ 	}
+ 
+ 	newStatus := ec.calculateStatus()

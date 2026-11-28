@@ -36,11 +36,7 @@ experiments:
     unit: experiments:TestNewAnalysisRunResolvesTemplates
   TestAnalysisRunFailToResolveArg:
     unit: experiments:TestResolveAnalysisRunArgs
-    note: >-
-      The unit test asserts the error. That an error of the creation ends up in
-      the status of the analysis and of the Experiment is asserted, for other
-      errors, by TestExperimentAnalysisRunCreateError and
-      TestExperimentAnalysisTemplateMissing.
+    scenario: test/e2e:TestExperimentAnalysisTemplateMissing
   TestAnalysisRunCreateError:
     scenario: test/e2e:TestExperimentAnalysisRunCreateError
   TestAnalysisRunCreateCollisionSemanticallyEqual:
@@ -198,12 +194,13 @@ experiments:
     unit: experiments:TestReplicaSetsByTemplate
   TestNameCollision:
     unit: experiments:TestReplicaSetSemanticallyEqual
-    scenario: test/e2e:TestExperimentReplicaSetNameCollision
+    scenario: test/e2e:TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone, test/e2e:TestExperimentReplicaSetNameCollision
     note: >-
       The old test expected the collision count to be written and, in the same
       reconcile, written away again. The unit test asserts the decision that a
-      ReplicaSet is not the experiment's own; the scenario asks for the
-      collision to be resolved.
+      ReplicaSet is not the experiment's own. The first scenario asserts that
+      the Experiment that had the ReplicaSet keeps it; the second, a known
+      failure today, that the other one comes to rest.
   TestNameCollisionWithEquivalentPodTemplateAndControllerUID:
     unit: experiments:TestReplicaSetSemanticallyEqual
   TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI:

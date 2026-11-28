@@ -1,0 +1,14 @@
+diff --git a/experiments/replicaset.go b/experiments/replicaset.go
+index cd23345f..adc78cf1 100644
+--- a/experiments/replicaset.go
++++ b/experiments/replicaset.go
+@@ -67,9 +67,6 @@ func replicaSetsByTemplate(experiment *v1alpha1.Experiment, rsList []*appsv1.Rep
+ 			continue
+ 		}
+ 		if templateName := rs.Annotations[v1alpha1.ExperimentTemplateNameAnnotationKey]; templateName != "" {
+-			if _, ok := templateToRS[templateName]; ok {
+-				return nil, fmt.Errorf("multiple ReplicaSets match single experiment template: %s", templateName)
+-			}
+ 			if templateDefined(templateName) {
+ 				templateToRS[templateName] = rs
+ 				logCtx := log.WithField(logutil.ExperimentKey, experiment.Name).WithField(logutil.NamespaceKey, experiment.Namespace)

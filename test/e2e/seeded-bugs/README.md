@@ -85,3 +85,64 @@ git apply -R test/e2e/seeded-bugs/02-setcanaryscale-replicas-ignored.patch
 | `46-dry-run-failure-counted-in-run-summary` | `analysis/analysis.go` | A failed dry-run metric is counted in `status.runSummary.failed` instead of `status.dryRunSummary.failed`. |
 | `47-measurement-retention-limit-ignored` | `analysis/analysis.go` | `measurementRetention` limits are looked up by AnalysisRun name instead of metric name, so they never apply and the default of 10 measurements is kept. |
 | `48-worker-loop-requires-metrics-server` | `utils/controller/controller.go` | The shared worker loop reports a sync error to the metrics server without checking that there is one, so the first failed sync of the Istio DestinationRule worker, which has none, ends the controller with a nil-pointer panic. This is the defect fixed in `064b3513`, put back. It breaks the rule above about crashes on purpose: only a failed DestinationRule sync triggers it, which the ordinary tests do not cause (none in 30 runs). `TestIstioDestinationRuleCleanupConflict` causes one, and needs the controller inside the test binary. It has no result in the baseline. With the patch the run ends with the panic (fork run 46113147342): the controller takes the test process with it, so every test that was running or had not started is reported as failed. |
+
+## The patches for the Experiment controller (`exp-*`)
+
+These were written when the unit tests of the `experiments` package, which
+ran its reconcile against a fake clientset, were replaced by unit tests
+without a clientset and by the tests in `test/e2e/experiment_controller_test.go`.
+They are a sample of mistakes in the code those unit tests executed. Each was
+run against the old unit tests, the new unit tests and the e2e tests; the
+table of which caught which is in
+`test/migration-reports/experiments/seeded-bugs.md`. They have no result in
+the `killmatrix` baseline, which is of the e2e suites before their
+conversion.
+
+Some of them the e2e tests cannot catch and are not meant to: a mistake in a
+decision that only a unit test pins down. The table says which.
+
+To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
+and `e2e_test_options` set to `-run ^TestExperiment`.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `exp-01-required-analysis-done-ignored` | `experiments/experiment.go` | An experiment whose templates still run does not end when its required analyses have succeeded. |
+| `exp-02-analysis-failure-ignored-while-running` | `experiments/experiment.go` | A failed, errored or inconclusive analysis does not end an experiment whose templates still run. |
+| `exp-03-available-at-never-set` | `experiments/experiment.go` | status.availableAt is never set, so the duration never starts and no analysis is started. |
+| `exp-04-required-analysis-not-awaited` | `experiments/experiment.go` | When the duration is over, an experiment does not wait for a required analysis that still runs. |
+| `exp-05-failed-template-reported-as-error` | `experiments/experiment.go` | A template that failed puts the experiment in Error instead of Failed. |
+| `exp-06-template-without-status-ignored` | `experiments/experiment.go` | A template that has no status yet does not keep the experiment Pending. |
+| `exp-07-pending-analysis-reported-pending` | `experiments/experiment.go` | A pending analysis makes the experiment Pending instead of Running. |
+| `exp-08-requeue-ignores-duration` | `experiments/experiment.go` | The experiment is not looked at again when its duration is over. |
+| `exp-09-requeue-while-terminating` | `experiments/experiment.go` | A terminating experiment is still requeued for its duration and deadline. |
+| `exp-10-requeue-not-the-earlier` | `experiments/experiment.go` | With a duration and a progress deadline, the experiment is requeued for the duration even when the deadline is earlier. |
+| `exp-11-instance-id-not-on-run` | `experiments/experiment.go` | The AnalysisRun of an experiment does not get the controller's instance ID. |
+| `exp-12-foreign-replicaset-taken-as-own` | `experiments/replicaset.go` | A ReplicaSet of the wanted name that another object controls is taken for the experiment's own. |
+| `exp-13-replicaset-of-other-template-taken` | `experiments/replicaset.go` | A ReplicaSet of the wanted name that is annotated for another template is taken for this template's. |
+| `exp-14-run-before-available` | `experiments/experiment.go` | The AnalysisRun is created before the experiment is available. |
+| `exp-15-progress-deadline-never-fires` | `experiments/experiment.go` | A template whose pods never become available is never marked Failed. |
+| `exp-16-invalid-spec-message-not-replaced` | `experiments/controller.go` | The InvalidSpec condition keeps its first message when the spec becomes invalid for another reason. |
+| `exp-17-deleted-experiment-reconciled` | `experiments/controller.go` | An experiment that is marked for deletion is still reconciled. |
+| `exp-18-terminate-does-not-reach-run` | `experiments/experiment.go` | spec.terminate does not terminate the experiment's AnalysisRuns. |
+| `exp-19-no-scale-down-delay` | `experiments/experiment.go` | The ReplicaSet of a finished experiment gets no scale-down deadline and is scaled down at once. |
+| `exp-20-scale-down-delay-not-removed` | `experiments/replicaset.go` | The scale-down deadline stays on the ReplicaSet when scaleDownDelaySeconds is set to zero. |
+| `exp-21-service-deleted-while-pods-run` | `experiments/experiment.go` | The Service of a template is deleted as soon as the experiment is over, while its pods still run. |
+| `exp-22-service-name-ignored` | `experiments/experiment.go` | The Service is named after the ReplicaSet even when the template asks for a name. |
+| `exp-23-service-port-name-dropped` | `experiments/experiment.go` | The port of the Service does not get the name of the container port. |
+| `exp-24-service-kept-when-no-longer-asked-for` | `experiments/experiment.go` | The Service of a template is not deleted when the template no longer asks for one. |
+| `exp-25-run-missing-from-cache-is-lost` | `experiments/experiment.go` | An AnalysisRun that the cache does not have is reported lost without asking the API server. |
+| `exp-26-replicaset-missing-from-cache-is-error` | `experiments/replicaset.go` | A ReplicaSet that exists and that the cache does not have is an error, without asking the API server. |
+| `exp-27-scale-conflict-is-error` | `experiments/replicaset.go` | A conflict when scaling the ReplicaSet puts the template in Error instead of being retried. |
+| `exp-28-replicaset-create-error-not-recorded` | `experiments/experiment.go` | A refused creation of the ReplicaSet is not recorded in the template's status. |
+| `exp-29-service-create-error-not-recorded` | `experiments/experiment.go` | A refused creation of the Service does not put the template in Error. |
+| `exp-30-run-create-error-not-recorded` | `experiments/experiment.go` | A refused creation of the AnalysisRun leaves the analysis Pending instead of in Error. |
+| `exp-31-run-metadata-swapped` | `experiments/experiment.go` | The labels the experiment asks for on its AnalysisRuns are set with key and value swapped. |
+| `exp-32-dry-run-not-passed` | `experiments/experiment.go` | The dry-run list of the experiment is not passed to its AnalysisRuns. |
+| `exp-33-missing-template-not-checked-early` | `experiments/experiment.go` | A missing AnalysisTemplate is not noticed before the experiment is available. |
+| `exp-34-scale-error-not-recorded` | `experiments/experiment.go` | A refused scaling of the ReplicaSet is not recorded in the template's status. |
+| `exp-35-missing-replicaset-not-recreated` | `experiments/experiment.go` | A ReplicaSet that disappears while the experiment runs is not created again. |
+| `exp-36-existing-run-never-adopted` | `utils/analysis/helpers.go` | An AnalysisRun that already exists under the wanted name is never taken over; a second one is created. |
+| `exp-37-run-status-not-followed` | `experiments/experiment.go` | The phase of a running AnalysisRun is not copied into the experiment's status. |
+| `exp-38-transition-time-always-now` | `experiments/experiment.go` | The transition time of every template is set to now in every reconcile, so the status is written about once a second for ever. |
+| `exp-39-two-replicasets-per-template-accepted` | `experiments/replicaset.go` | Two ReplicaSets for one template are accepted; the last one listed wins. |
+| `exp-40-inner-template-missing-ignored` | `experiments/experiment.go` | A template that refers to a template that does not exist is used without the missing one. |

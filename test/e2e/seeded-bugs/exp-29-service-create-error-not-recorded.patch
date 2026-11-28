@@ -1,0 +1,12 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..2c8baa3a 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -314,7 +314,6 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
+ 		}
+ 		newService, err := ec.CreateService(serviceName, *template, rs.Labels, ports)
+ 		if err != nil {
+-			templateStatus.Status = v1alpha1.TemplateStatusError
+ 			templateStatus.Message = fmt.Sprintf("Failed to create Service %s for template '%s': %v", serviceName, template.Name, err)
+ 		} else {
+ 			ec.templateServices[template.Name] = newService

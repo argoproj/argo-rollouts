@@ -1,0 +1,14 @@
+diff --git a/experiments/replicaset.go b/experiments/replicaset.go
+index cd23345f..34e6a2f4 100644
+--- a/experiments/replicaset.go
++++ b/experiments/replicaset.go
+@@ -222,8 +222,7 @@ func (ec *experimentContext) isReplicaSetSemanticallyEqual(newRS, existingRS *ap
+ 		controllerRef.UID == ec.ex.UID &&
+ 		podTemplatesEqual &&
+ 		existingAnnotations != nil &&
+-		existingAnnotations[v1alpha1.ExperimentNameAnnotationKey] == newAnnotations[v1alpha1.ExperimentNameAnnotationKey] &&
+-		existingAnnotations[v1alpha1.ExperimentTemplateNameAnnotationKey] == newAnnotations[v1alpha1.ExperimentTemplateNameAnnotationKey]
++		existingAnnotations[v1alpha1.ExperimentNameAnnotationKey] == newAnnotations[v1alpha1.ExperimentNameAnnotationKey]
+ }
+ 
+ // addScaleDownDelay injects the `scale-down-deadline` annotation to the ReplicaSet, or if

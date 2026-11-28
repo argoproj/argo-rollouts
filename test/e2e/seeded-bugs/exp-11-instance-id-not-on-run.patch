@@ -1,0 +1,22 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..ba565d34 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -672,7 +672,7 @@ func (ec *experimentContext) newAnalysisRun(analysis v1alpha1.ExperimentAnalysis
+ 		runAnnotations := map[string]string{}
+ 
+ 		instanceID := analysisutil.GetInstanceID(ec.ex)
+-		if instanceID != "" {
++		if instanceID == "" {
+ 			runLabels[v1alpha1.LabelKeyControllerInstanceID] = ec.ex.Labels[v1alpha1.LabelKeyControllerInstanceID]
+ 		}
+ 		if analysisRunMetadata != nil {
+@@ -700,7 +700,7 @@ func (ec *experimentContext) newAnalysisRun(analysis v1alpha1.ExperimentAnalysis
+ 		runLabels := map[string]string{}
+ 		runAnnotations := map[string]string{}
+ 		instanceID := analysisutil.GetInstanceID(ec.ex)
+-		if instanceID != "" {
++		if instanceID == "" {
+ 			runLabels[v1alpha1.LabelKeyControllerInstanceID] = ec.ex.Labels[v1alpha1.LabelKeyControllerInstanceID]
+ 		}
+ 		if analysisRunMetadata != nil {

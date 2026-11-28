@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..c7587746 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -369,7 +369,7 @@ func (ec *experimentContext) deleteTemplateService(svc *corev1.Service, template
+ func calculateEnqueueDuration(ex *v1alpha1.Experiment, newStatus *v1alpha1.ExperimentStatus) *time.Duration {
+ 	ex = ex.DeepCopy()
+ 	ex.Status = *(newStatus.DeepCopy())
+-	if experimentutil.IsTerminating(ex) {
++	if false {
+ 		return nil
+ 	}
+ 	var candidateDuration *time.Duration

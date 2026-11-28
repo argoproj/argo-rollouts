@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..de262ae4 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -179,7 +179,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 		templateStatus.AvailableReplicas = replicasetutil.GetAvailableReplicaCountForReplicaSets([]*appsv1.ReplicaSet{rs})
+ 	}
+ 
+-	if prevStatus.Replicas != templateStatus.Replicas ||
++	if true || prevStatus.Replicas != templateStatus.Replicas ||
+ 		prevStatus.UpdatedReplicas != templateStatus.UpdatedReplicas ||
+ 		prevStatus.ReadyReplicas != templateStatus.ReadyReplicas ||
+ 		prevStatus.AvailableReplicas != templateStatus.AvailableReplicas {

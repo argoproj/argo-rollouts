@@ -1,0 +1,15 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..636b9ab6 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -153,10 +153,6 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 		}
+ 
+ 		// add scaleDownDelaySeconds if replicas will be scaled down
+-		if desiredReplicaCount == 0 {
+-			ec.addScaleDownDelayToTemplateRS(rs, template.Name)
+-			rs = ec.templateRSs[template.Name]
+-		}
+ 
+ 		// Replicaset exists. We ensure it is scaled properly based on termination, or changed replica count
+ 		if *rs.Spec.Replicas != desiredReplicaCount {

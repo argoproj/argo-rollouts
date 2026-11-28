@@ -1,0 +1,12 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..b0e58b45 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -520,7 +520,6 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+ 		return
+ 	}
+ 
+-	newStatus.Phase = run.Status.Phase
+ 	newStatus.Message = run.Status.Message
+ }
+ 

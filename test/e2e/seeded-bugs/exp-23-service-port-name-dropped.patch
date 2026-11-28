@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..5395a645 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -301,7 +301,7 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
+ 				Port:       port.ContainerPort,
+ 				TargetPort: intstr.FromInt(int(port.ContainerPort)),
+ 			}
+-			if port.Name != "" {
++			if port.Name == "" {
+ 				servicePort.Name = port.Name
+ 			}
+ 			ports = append(ports, servicePort)

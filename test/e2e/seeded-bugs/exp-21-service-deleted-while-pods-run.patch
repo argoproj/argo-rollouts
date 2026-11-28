@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..ade75bfd 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -138,7 +138,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 			if desiredReplicaCount != 0 {
+ 				ec.createTemplateService(&template, templateStatus, rs)
+ 			} else {
+-				if rs.Status.AvailableReplicas == 0 {
++				if rs.Status.AvailableReplicas >= 0 {
+ 					// Check if service should be deleted when ReplicaSet has scaled down to 0 available replicas
+ 					svc := ec.templateServices[template.Name]
+ 					ec.deleteTemplateService(svc, templateStatus, template.Name)

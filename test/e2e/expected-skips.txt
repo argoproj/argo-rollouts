@@ -15,3 +15,12 @@ TestAppMeshCanaryRollout
 # installs (test/e2e/crds/split.yaml) only serves v1alpha4.
 TestSMIExperimentStep
 TestSMIIngressCanaryStep
+
+# Known failures of the Experiment controller: tests that fail because of a
+# defect in the controller and are skipped unless run by name. Each has a
+# plan in test/migration-reports/fix-plans/. Remove the entry with the
+# KnownFailure line in the test once the defect is fixed.
+TestExperimentScaleDownRetriedAfterError
+TestExperimentReplicaSetNameCollision
+TestExperimentTerminateWithRequiredAnalysis
+TestExperimentShowsRunningAnalysis

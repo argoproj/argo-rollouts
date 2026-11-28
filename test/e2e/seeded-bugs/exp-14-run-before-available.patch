@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..e66473ef 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -446,7 +446,7 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+ 		experimentutil.SetAnalysisRunStatus(ec.newStatus, *newStatus)
+ 	}()
+ 
+-	if ec.ex.Status.AvailableAt == nil {
++	if false {
+ 		// If we are not available yet, don't start any runs
+ 		if analysis.IsClusterScope() {
+ 			if err := ec.verifyClusterAnalysisTemplate(analysis); err != nil {

@@ -564,9 +564,17 @@ func (w *When) WaitForRolloutCondition(test func(ro *rov1.Rollout) bool, conditi
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// The watch begins with the rollout as it is and then reports its
+	// changes. Now and then a change does not arrive: the rollout is in the
+	// state that is waited for, as the dump after the timeout shows, and the
+	// wait has not seen it. So whenever the watch has been silent for a
+	// while, look at the rollout itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			ro, ok := event.Object.(*rov1.Rollout)
 			if ok {
 				if w.guardBool(func() bool { return test(ro) }) {
@@ -577,10 +585,34 @@ func (w *When) WaitForRolloutCondition(test func(ro *rov1.Rollout) bool, conditi
 			} else {
 				w.t.Fatal("not ok")
 			}
+		case <-quiet.C:
+			if w.rolloutConditionHolds(test) {
+				w.log.Warnf("Condition '%s' holds, and the watch has not reported it: nothing came from the watch for %v", condition, waitQuietCheck)
+				return w
+			}
 		case <-timeoutCh:
 			w.t.Fatalf("timeout after %v waiting for condition %s", timeout, condition)
 		}
 	}
+}
+
+// waitQuietCheck is how long WaitForRolloutCondition lets its watch be silent
+// before it looks at the rollout as it is.
+const waitQuietCheck = 15 * time.Second
+
+// rolloutConditionHolds reports whether the condition holds for the rollout as
+// it is now. It does not hold for a rollout whose controller has not yet seen
+// its latest spec: that status is about the spec before.
+func (w *When) rolloutConditionHolds(test func(ro *rov1.Rollout) bool) bool {
+	ro, err := w.rolloutClient.ArgoprojV1alpha1().Rollouts(w.namespace).Get(w.Context, w.rollout.GetName(), metav1.GetOptions{})
+	if err != nil {
+		w.log.Warnf("could not look at the rollout: %v", err)
+		return false
+	}
+	if ro.Status.ObservedGeneration != strconv.FormatInt(ro.Generation, 10) {
+		return false
+	}
+	return w.guardBool(func() bool { return test(ro) })
 }
 
 // WaitForRolloutConditionToNotExist this function will check for the condition to exist for the given duration, if it is found

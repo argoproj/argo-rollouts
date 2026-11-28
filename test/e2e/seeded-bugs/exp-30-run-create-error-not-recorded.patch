@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..e6dd0805 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -475,7 +475,7 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+ 		run, err := ec.createAnalysisRun(analysis, dryRunMetrics, measurementRetentionMetrics, analysisRunMetadata)
+ 		if err != nil {
+ 			msg := fmt.Sprintf("Failed to create AnalysisRun for analysis '%s': %v", analysis.Name, err.Error())
+-			newStatus.Phase = v1alpha1.AnalysisPhaseError
++			newStatus.Phase = v1alpha1.AnalysisPhasePending
+ 			newStatus.Message = msg
+ 			logCtx.Warn(msg)
+ 		} else {

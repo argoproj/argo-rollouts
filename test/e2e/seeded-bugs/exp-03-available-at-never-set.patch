@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..aa125ba3 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -563,7 +563,7 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
+ 	case v1alpha1.AnalysisPhasePending, v1alpha1.AnalysisPhaseRunning:
+ 		templateStatus, templateMessage := ec.assessTemplates()
+ 		analysesStatus, analysesMessage := ec.assessAnalysisRuns()
+-		if templateStatus == v1alpha1.AnalysisPhaseRunning && ec.newStatus.AvailableAt == nil {
++		if false {
+ 			now := timeutil.MetaNow()
+ 			ec.newStatus.AvailableAt = &now
+ 			ec.log.Infof("Marked AvailableAt: %v", now)

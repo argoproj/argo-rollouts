@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..318ca369 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -282,7 +282,7 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
+ 		rs = updatedRS
+ 	}
+ 	_, _, err := ec.scaleReplicaSetAndRecordEvent(rs, desiredReplicaCount)
+-	if err != nil {
++	if err != nil && rs == nil {
+ 		templateStatus.Status = v1alpha1.TemplateStatusError
+ 		templateStatus.Message = fmt.Sprintf("Unable to scale ReplicaSet for template '%s' to desired replica count '%v': %v", templateStatus.Name, desiredReplicaCount, err)
+ 	}

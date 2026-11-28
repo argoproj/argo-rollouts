@@ -121,6 +121,11 @@ func (w *When) DeleteExperiment(name string) *When {
 // finish deleting.
 func (c *Common) ReleaseExperimentOnCleanup(name string) {
 	c.t.Cleanup(func() {
+		if os.Getenv(EnvVarE2EDebug) == "true" {
+			// The namespace is kept, and with it the Experiment as it is. The
+			// next run takes the finalizer off before it deletes the namespace.
+			return
+		}
 		// The context of the test is cancelled by now.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

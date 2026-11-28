@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..3b786732 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -129,7 +129,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 	rs := ec.templateRSs[template.Name]
+ 
+ 	// Create ReplicaSet if does not exist
+-	if rs == nil {
++	if rs == nil && templateStatus.Status == "" {
+ 		ec.createReplicaSetForTemplate(template, templateStatus, logCtx, now)
+ 		rs = ec.templateRSs[template.Name]
+ 	} else {

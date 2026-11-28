@@ -594,3 +594,31 @@ func (t *Then) ExpectControllerQuiet(d time.Duration) *Then {
 	t.log.Infof("The controller made no writes for %v", d)
 	return t
 }
+
+// ExpectNoControllerWritesSince fails the test if the controller makes, or
+// has made, a write to the API server in the test's namespace after the
+// first count writes that ControllerWrites returned. It watches for d.
+//
+// Take the count, then do what gives the controller a reason to reconcile,
+// then call this: it is the check that a reconcile had nothing to write.
+// ExpectControllerQuiet lets the controller settle first, so it misses a
+// write that is made once and not again.
+//
+// It needs the controller inside the test binary and skips the test without.
+func (t *Then) ExpectNoControllerWritesSince(count int, d time.Duration) *Then {
+	t.t.Helper()
+	RequireInProcessController(t.t)
+	t.log.Infof("Expecting no writes by the controller for %v", d)
+	time.Sleep(d)
+	writes := inProcess.calls.writesIn(t.namespace)
+	if len(writes) > count {
+		lines := make([]string, 0, len(writes)-count)
+		for _, w := range writes[count:] {
+			lines = append(lines, w.String())
+		}
+		t.t.Fatalf("the controller made %d writes in %s although it had nothing to do:\n%s",
+			len(lines), t.namespace, strings.Join(lines, "\n"))
+	}
+	t.log.Infof("The controller made no writes for %v", d)
+	return t
+}

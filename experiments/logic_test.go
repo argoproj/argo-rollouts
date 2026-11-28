@@ -452,6 +452,13 @@ func TestCalculateEnqueueDuration(t *testing.T) {
 			want: nil,
 		},
 		{
+			name: "a template that is finished is not waited for",
+			change: func(ex *v1alpha1.Experiment, status *v1alpha1.ExperimentStatus) {
+				status.TemplateStatuses = []v1alpha1.TemplateStatus{{Name: "a", Status: v1alpha1.TemplateStatusSuccessful, AvailableReplicas: 0, LastTransitionTime: ago(5 * time.Second)}}
+			},
+			want: nil,
+		},
+		{
 			name: "a terminating experiment is not requeued",
 			change: func(ex *v1alpha1.Experiment, status *v1alpha1.ExperimentStatus) {
 				ex.Spec.Terminate = true
@@ -511,6 +518,8 @@ func TestCalculateExperimentConditions(t *testing.T) {
 		assert.Equal(t, corev1.ConditionFalse, cond.Status)
 		assert.Equal(t, conditions.ExperimentCompleteReason, cond.Reason)
 		assert.Equal(t, `Experiment "exp" has successfully ran and completed.`, cond.Message)
+		assert.Equal(t, nowTime, cond.LastTransitionTime)
+		assert.Equal(t, nowTime, cond.LastUpdateTime)
 	})
 
 	t.Run("a template status that is new counts as progress", func(t *testing.T) {
@@ -655,9 +664,14 @@ func refs(names ...string) []v1alpha1.AnalysisTemplateRef {
 	return out
 }
 
-func (l *logicTemplates) add(t *testing.T, name string, metrics []v1alpha1.Metric, templateRefs []v1alpha1.AnalysisTemplateRef) *logicTemplates {
+// add puts a template into the lister: a ClusterAnalysisTemplate if the name
+// says so. argNames are arguments the template declares, without a value.
+func (l *logicTemplates) add(t *testing.T, name string, metrics []v1alpha1.Metric, templateRefs []v1alpha1.AnalysisTemplateRef, argNames ...string) *logicTemplates {
 	t.Helper()
 	spec := v1alpha1.AnalysisTemplateSpec{Metrics: metrics, Templates: templateRefs}
+	for _, arg := range argNames {
+		spec.Args = append(spec.Args, v1alpha1.Argument{Name: arg})
+	}
 	if isClusterName(name) {
 		require.NoError(t, l.clusterTemplates.Add(&v1alpha1.ClusterAnalysisTemplate{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}))
 	} else {
@@ -804,7 +818,7 @@ func TestNewAnalysisRunResolvesTemplates(t *testing.T) {
 func TestNewAnalysisRunCarriesTheExperiment(t *testing.T) {
 	for _, templateName := range []string{"top", "cluster-top"} {
 		t.Run(templateName, func(t *testing.T) {
-			l := newLogicTemplates().add(t, templateName, []v1alpha1.Metric{metric("m1")}, nil)
+			l := newLogicTemplates().add(t, templateName, []v1alpha1.Metric{metric("m1")}, nil, "arg-1")
 			ex := logicExperiment("a")
 			ex.Labels = map[string]string{v1alpha1.LabelKeyControllerInstanceID: "instance-1"}
 			ec := l.context(ex)
@@ -833,9 +847,31 @@ func TestNewAnalysisRunCarriesTheExperiment(t *testing.T) {
 			assert.Equal(t, map[string]string{v1alpha1.LabelKeyControllerInstanceID: "instance-1", "label-1": "x"}, run.Labels)
 			assert.Equal(t, map[string]string{"annotation-1": "y"}, run.Annotations)
 			assert.Equal(t, dryRun, run.Spec.DryRun)
+			assert.Equal(t, args, run.Spec.Args)
 			assert.Equal(t, []string{"m1"}, metricNames(run))
 		})
 	}
+
+	t.Run("an argument the template does not declare is left out", func(t *testing.T) {
+		l := newLogicTemplates().add(t, "top", []v1alpha1.Metric{metric("m1")}, nil)
+		ec := l.context(logicExperiment("a"))
+		value := "value-1"
+
+		run, err := ec.newAnalysisRun(v1alpha1.ExperimentAnalysisTemplateRef{Name: "check", TemplateName: "top"},
+			[]v1alpha1.Argument{{Name: "arg-1", Value: &value}}, nil, nil, nil)
+		require.NoError(t, err)
+
+		assert.Empty(t, run.Spec.Args)
+	})
+
+	t.Run("an argument the template declares and nobody gives a value is an error", func(t *testing.T) {
+		l := newLogicTemplates().add(t, "top", []v1alpha1.Metric{metric("m1")}, nil, "arg-1")
+		ec := l.context(logicExperiment("a"))
+
+		_, err := ec.newAnalysisRun(v1alpha1.ExperimentAnalysisTemplateRef{Name: "check", TemplateName: "top"}, nil, nil, nil, nil)
+
+		assert.Error(t, err)
+	})
 
 	t.Run("without an instance ID and without metadata the run has neither", func(t *testing.T) {
 		l := newLogicTemplates().add(t, "top", []v1alpha1.Metric{metric("m1")}, nil)

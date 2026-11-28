@@ -270,10 +270,15 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
 		ctx := context.TODO()
 		updatedRS, err := ec.kubeclientset.AppsV1().ReplicaSets(ec.ex.Namespace).Get(ctx, rs.Name, metav1.GetOptions{})
 		if err != nil {
-			ec.log.Warnf("Unable to get updated rs '%s'", updatedRS.Name)
-		} else {
-			ec.templateRSs[template.Name] = updatedRS
+			// Without the ReplicaSet as it is now there is nothing to scale:
+			// the client hands back an empty object with the error. Look
+			// again shortly. If the ReplicaSet is gone, the next reconcile
+			// creates it.
+			ec.log.Warnf("Unable to get updated rs '%s': %v", rs.Name, err)
+			ec.enqueueExperimentAfter(ec.ex, time.Second)
+			return
 		}
+		ec.templateRSs[template.Name] = updatedRS
 		rs = updatedRS
 	}
 	_, _, err := ec.scaleReplicaSetAndRecordEvent(rs, desiredReplicaCount)

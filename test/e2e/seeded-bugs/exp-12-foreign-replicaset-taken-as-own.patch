@@ -1,0 +1,12 @@
+diff --git a/experiments/replicaset.go b/experiments/replicaset.go
+index cd23345f..3ae3a6c1 100644
+--- a/experiments/replicaset.go
++++ b/experiments/replicaset.go
+@@ -219,7 +219,6 @@ func (ec *experimentContext) isReplicaSetSemanticallyEqual(newRS, existingRS *ap
+ 	existingAnnotations := existingRS.GetAnnotations()
+ 	newAnnotations := newRS.GetAnnotations()
+ 	return controllerRef != nil &&
+-		controllerRef.UID == ec.ex.UID &&
+ 		podTemplatesEqual &&
+ 		existingAnnotations != nil &&
+ 		existingAnnotations[v1alpha1.ExperimentNameAnnotationKey] == newAnnotations[v1alpha1.ExperimentNameAnnotationKey] &&

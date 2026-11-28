@@ -16,7 +16,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+
+	rov1 "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
 
 const (
@@ -267,8 +270,9 @@ func (e *Test) deleteNamespace() {
 }
 
 // SweepTestNamespaces deletes the namespaces earlier runs left behind, for
-// example after a crash or with E2E_DEBUG=true. It does not wait for the
-// deletions to finish. Call it once before the tests start.
+// example after a crash or with E2E_DEBUG=true, and the ClusterAnalysisTemplates
+// their tests applied. It does not wait for the deletions to finish. Call it
+// once before the tests start.
 //
 // It cannot tell a leftover namespace from one that another test process is
 // using right now, so do not run two test processes against one cluster at
@@ -284,10 +288,49 @@ func SweepTestNamespaces(ctx context.Context) error {
 	}
 	background := metav1.DeletePropagationBackground
 	for _, ns := range list.Items {
-		if ns.DeletionTimestamp != nil || !strings.HasPrefix(ns.Name, namespacePrefix) {
+		if !strings.HasPrefix(ns.Name, namespacePrefix) {
+			continue
+		}
+		// A test that gives an Experiment a finalizer takes it off again when
+		// it ends. If the test process died first, the finalizer is still
+		// there and the namespace cannot finish deleting, whether its deletion
+		// has started or not.
+		if err := releaseExperiments(ctx, sh, ns.Name); err != nil {
+			return err
+		}
+		if ns.DeletionTimestamp != nil {
 			continue
 		}
 		err := sh.kubeClient.CoreV1().Namespaces().Delete(ctx, ns.Name, metav1.DeleteOptions{PropagationPolicy: &background})
+		if err != nil && !k8serrors.IsNotFound(err) {
+			return err
+		}
+	}
+
+	// What tests leave outside their namespaces: ClusterAnalysisTemplates.
+	// Every object a test applies carries the test-name label.
+	err = sh.dynamicClient.Resource(rov1.ClusterAnalysisTemplateGVR).DeleteCollection(ctx,
+		metav1.DeleteOptions{PropagationPolicy: &background}, metav1.ListOptions{LabelSelector: E2ELabelKeyTestName})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// releaseExperiments removes the finalizers of the Experiments in a namespace.
+func releaseExperiments(ctx context.Context, sh *sharedEnv, namespace string) error {
+	experiments, err := sh.rolloutClient.ArgoprojV1alpha1().Experiments(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	for _, ex := range experiments.Items {
+		if len(ex.Finalizers) == 0 {
+			continue
+		}
+		_, err := sh.rolloutClient.ArgoprojV1alpha1().Experiments(namespace).Patch(ctx, ex.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return err
 		}
