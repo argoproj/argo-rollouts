@@ -327,6 +327,46 @@ func TestNewRSNewReplicasWitPreviewReplicaCount(t *testing.T) {
 
 }
 
+func TestCreatedBefore(t *testing.T) {
+	second := metav1.Date(2026, 11, 28, 4, 47, 40, 0, time.UTC)
+	next := metav1.NewTime(second.Add(time.Second))
+	rs := func(created metav1.Time, revision, history string) *appsv1.ReplicaSet {
+		r := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: created, Annotations: map[string]string{}}}
+		if revision != "" {
+			r.Annotations[annotations.RevisionAnnotation] = revision
+		}
+		if history != "" {
+			r.Annotations[annotations.RevisionHistoryAnnotation] = history
+		}
+		return r
+	}
+
+	// Different seconds: the timestamps decide, whatever the revisions say.
+	assert.True(t, CreatedBefore(rs(second, "5", ""), rs(next, "2", "")))
+	assert.False(t, CreatedBefore(rs(next, "2", ""), rs(second, "5", "")))
+
+	// The same second. Revision 1 was created, updated to revision 2 at once,
+	// and is now gone back to: it has revision 3, and 1 in its history.
+	rolledBackTo := rs(second, "3", "1")
+	stable := rs(second, "2", "")
+	assert.True(t, CreatedBefore(rolledBackTo, stable), "the ReplicaSet gone back to is the older one")
+	assert.False(t, CreatedBefore(stable, rolledBackTo))
+
+	// A ReplicaSet that is new in the same second as the stable one is not older.
+	brandNew := rs(second, "3", "")
+	assert.False(t, CreatedBefore(brandNew, stable))
+	assert.True(t, CreatedBefore(stable, brandNew))
+
+	// The first entry of the history is the revision it was created as.
+	assert.True(t, CreatedBefore(rs(second, "9", "1,5"), rs(second, "8", "2,6")))
+
+	// Equal, or not readable: false both ways, as before there was a tie-break.
+	assert.False(t, CreatedBefore(stable, rs(second, "2", "")))
+	assert.False(t, CreatedBefore(rs(second, "", ""), stable))
+	assert.False(t, CreatedBefore(stable, rs(second, "", "")))
+	assert.False(t, CreatedBefore(rs(second, "x", ""), stable))
+}
+
 func TestRevision(t *testing.T) {
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{

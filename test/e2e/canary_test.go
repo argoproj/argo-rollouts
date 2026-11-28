@@ -748,12 +748,11 @@ func TestCanaryDynamicStableScaleAbortScaleDownDelay(t *testing.T) {
 // TestCanaryAbortSwitchesCanaryServiceOnce verifies that aborting a canary which uses traffic
 // routing moves the canary Service back to the stable ReplicaSet once, and leaves it there.
 //
-// It fails today. While the canary ReplicaSet still has an available pod, every reconcile points
+// It used to fail. While the canary ReplicaSet still had an available pod, every reconcile pointed
 // the canary Service at the canary and then back at stable. The manifest never scales the canary
-// down after an abort, so the flapping goes on for as long as the test watches.
+// down after an abort, so the flapping went on for as long as the test watched.
 // See test/migration-reports/fix-plans/canary-service-flap-after-abort.md.
 func TestCanaryAbortSwitchesCanaryServiceOnce(t *testing.T) {
-	fixtures.KnownFailure(t, "after an abort with traffic routing the canary Service flaps between the canary and the stable ReplicaSet; see test/migration-reports/fix-plans/canary-service-flap-after-abort.md")
 	s := newCanaryTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

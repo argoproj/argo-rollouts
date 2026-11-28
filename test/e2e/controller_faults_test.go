@@ -104,8 +104,6 @@ func TestHealthyRolloutControllerQuiet(t *testing.T) {
 // the Rollout is still waiting, the controller syncs once more and succeeds.
 // So the updates fail until the controller has nothing left to do on its own.
 func TestScaleDownOnSuccessUpdateConflict(t *testing.T) {
-	fixtures.KnownFailure(t, "a blue-green Rollout does not retry a failed scale-down of its workloadRef Deployment: "+
-		"test/migration-reports/fix-plans/workloadref-scaledown-conflict-ignored.md")
 	fixtures.RequireInProcessController(t)
 	s := newFunctionalTest(t)
 

@@ -254,8 +254,12 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 	}
 	newStatus.BlueGreen.ActiveSelector = activeSelector
 
+	// promoteStable can only fail in its last step, scaling the workloadRef Deployment down. The
+	// status it computed is saved all the same; the error is returned after that, so that the
+	// rollout is synced again and the scale-down retried.
+	var promoteErr error
 	if reason := c.shouldFullPromote(newStatus); reason != "" {
-		c.promoteStable(&newStatus, reason)
+		promoteErr = c.promoteStable(&newStatus, reason)
 	} else {
 		newStatus.BlueGreen.ScaleUpPreviewCheckPoint = c.calculateScaleUpPreviewCheckPoint(newStatus)
 	}
@@ -275,7 +279,10 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 		// newStatus.ReadyReplicas = replicasetutil.GetReadyReplicaCountForReplicaSets(c.allRSs)
 	}
 
-	return c.persistRolloutStatus(&newStatus)
+	if err := c.persistRolloutStatus(&newStatus); err != nil {
+		return err
+	}
+	return promoteErr
 }
 
 // calculateScaleUpPreviewCheckPoint calculates the correct value of status.blueGreen.scaleUpPreviewCheckPoint

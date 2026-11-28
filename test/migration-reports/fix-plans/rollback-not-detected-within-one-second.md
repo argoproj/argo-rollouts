@@ -1,8 +1,17 @@
 # Fix plan: a rollback is not recognised when two revisions are one second apart or less
 
-**Status:** plan only. No controller code has been changed. Unlike the other
-plans in this directory, this one does not propose a specific change: the
-options below each need a decision.
+**Status:** fixed, in the commit that changed this line, along the first
+option below. The information that orders two ReplicaSets within a second
+exists: the revision each was created as. A ReplicaSet that was gone back to
+keeps its earlier revisions, the first of them first, in the
+`rollout.argoproj.io/revision-history` annotation, and revisions are handed
+out in creation order. `replicasetutil.CreatedBefore` compares timestamps and
+uses that revision only when they are equal; `isRollback` and
+`isRollbackWithinWindow` use it. A ReplicaSet that is new in the same second
+as the stable one has the higher revision and is not taken for a rollback.
+`TestBlueGreenDuration_SupersededRollback` has its original body again,
+without the one-second sleep. The rest of this file is the plan as it was
+written before the fix.
 
 ## The defect
 

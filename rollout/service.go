@@ -261,11 +261,16 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
 		return err
 	}
 
-	if c.pauseContext != nil && c.pauseContext.IsAborted() && c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
-		err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
-		if err != nil {
-			return err
+	if c.pauseContext != nil && c.pauseContext.IsAborted() {
+		if c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
+			// Without traffic routing this is the only place that moves the canary Service back
+			// to stable.
+			return c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
 		}
+		// With traffic routing, reconcileTrafficRouting moves the canary Service back to stable:
+		// at once, or with dynamicStableScale when the abort weight has reached zero. Pointing
+		// it at the canary ReplicaSet here would undo that on every reconcile for as long as the
+		// canary has pods, and the Service would flap between the two.
 		return nil
 	}
 

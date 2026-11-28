@@ -1192,7 +1192,7 @@ func (c *rolloutContext) isRollback() bool {
 	// the stable state via a rollback or via a normal promotion.
 	rollbackToStable := c.rollout.Status.StableRS == newRSHash
 
-	rollbackToPreviousRevision := c.newRS.CreationTimestamp.Before(&c.stableRS.CreationTimestamp)
+	rollbackToPreviousRevision := replicasetutil.CreatedBefore(c.newRS, c.stableRS)
 	return rollbackToStable || rollbackToPreviousRevision
 }
 
@@ -1217,7 +1217,7 @@ func (c *rolloutContext) isRollbackWithinWindow() bool {
 	if c.newRS == nil || c.stableRS == nil {
 		return false
 	}
-	if !c.newRS.CreationTimestamp.Before(&c.stableRS.CreationTimestamp) {
+	if !replicasetutil.CreatedBefore(c.newRS, c.stableRS) {
 		return false
 	}
 	if c.rollout.Spec.RollbackWindow != nil {
@@ -1229,8 +1229,8 @@ func (c *rolloutContext) isRollbackWithinWindow() bool {
 				}
 
 				// is newRS < rs < stableRS ? then it's part of the window
-				if rs.CreationTimestamp.Before(&c.stableRS.CreationTimestamp) &&
-					c.newRS.CreationTimestamp.Before(&rs.CreationTimestamp) {
+				if replicasetutil.CreatedBefore(rs, c.stableRS) &&
+					replicasetutil.CreatedBefore(c.newRS, rs) {
 					windowSize = windowSize + 1
 				}
 			}

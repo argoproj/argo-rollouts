@@ -4,3 +4,4 @@
 # controller inside the test binary.
 TestIstioDestinationRuleCleanupConflict
 TestHealthyRolloutControllerQuiet
+TestScaleDownOnSuccessUpdateConflict

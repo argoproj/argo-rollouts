@@ -1,6 +1,11 @@
 # Fix plan: a blue-green Rollout can leave its workloadRef Deployment scaled up
 
-**Status:** not fixed. Nothing in the controller was changed for this.
+**Status:** fixed, in the commit that changed this line. Not exactly as
+proposed below: the blue-green path first saves the status it computed and
+then returns the error of the scale-down, so that a Deployment that cannot be
+written does not hold the Rollout's status back. The sync is retried either
+way. `TestScaleDownOnSuccessUpdateConflict` is enabled. The rest of this file
+is the plan as it was written before the fix.
 
 ## The defect
 

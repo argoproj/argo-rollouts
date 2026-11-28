@@ -1,7 +1,8 @@
 # Fix plan: the canary Service flaps after an abort with traffic routing
 
-**Status:** plan only. No controller code has been changed, and the proposed
-change below has not been built or run.
+**Status:** fixed, in the commit that changed this line, with the change
+proposed below. `TestCanaryAbortSwitchesCanaryServiceOnce` is enabled. The
+rest of this file is the plan as it was written before the fix.
 
 ## The defect
 

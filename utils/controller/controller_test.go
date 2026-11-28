@@ -9,6 +9,7 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/queue"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -22,6 +23,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubetesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
+	testingclock "k8s.io/utils/clock/testing"
 
 	"k8s.io/client-go/tools/cache"
 
@@ -128,6 +130,66 @@ func TestProcessNextWorkItemSyncErrorWithoutMetricsServer(t *testing.T) {
 		assert.True(t, processNextWorkItem(context.Background(), q, "destinationrule", syncHandler, nil))
 	})
 	assert.Equal(t, 1, q.NumRequeues("default/destination-rule"), "the key is retried")
+}
+
+// TestProcessNextWorkItemLooksAgainAfterARecovery is the case of a Rollout that
+// sat idle for ten seconds: its sync fails thirteen times in a row, then
+// succeeds, and the change event for what that sync wrote arrives while it is
+// still running. The event is added rate-limited, with the back-off of the
+// thirteen failures. The key has to be ready again shortly after the sync
+// all the same.
+func TestProcessNextWorkItemLooksAgainAfterARecovery(t *testing.T) {
+	const key = "default/rollout"
+	const failures = 13
+
+	fakeClock := testingclock.NewFakeClock(time.Now())
+	q := workqueue.NewRateLimitingQueueWithConfig(queue.DefaultArgoRolloutsRateLimiter(), workqueue.RateLimitingQueueConfig{Clock: fakeClock})
+	defer q.ShutDown()
+	ready := func() bool { return q.Len() == 1 }
+
+	calls := 0
+	syncHandler := func(ctx context.Context, key string) error {
+		calls++
+		if calls <= failures {
+			return fmt.Errorf("delaying destination rule switch: ReplicaSet not fully available")
+		}
+		// What the informer does when it sees the status this sync has written.
+		q.AddRateLimited(key)
+		return nil
+	}
+
+	q.Add(key)
+	for i := 0; i < failures; i++ {
+		require.Eventually(t, ready, time.Second, time.Millisecond, "retry %d", i)
+		assert.True(t, processNextWorkItem(context.Background(), q, "rollout", syncHandler, nil))
+		// The retry waits 1ms, 2ms, 4ms and so on.
+		fakeClock.Step(time.Millisecond << i)
+	}
+	require.Eventually(t, ready, time.Second, time.Millisecond)
+	assert.True(t, processNextWorkItem(context.Background(), q, "rollout", syncHandler, nil))
+	require.Equal(t, failures+1, calls, "the sync that succeeds has run")
+	assert.Equal(t, 0, q.NumRequeues(key), "a successful sync resets the back-off")
+
+	// The event's own delay is 2^13 ms, more than eight seconds.
+	fakeClock.Step(2 * RecoveryRequeueDelay)
+	assert.Eventually(t, ready, time.Second, time.Millisecond, "the key is not ready %v after the sync that succeeded", 2*RecoveryRequeueDelay)
+}
+
+// TestProcessNextWorkItemNoExtraSyncWithoutAStreak checks the other side: an
+// ordinary successful sync, with or without an event during it, does not make
+// the worker add the key again by itself.
+func TestProcessNextWorkItemNoExtraSyncWithoutAStreak(t *testing.T) {
+	const key = "default/rollout"
+	fakeClock := testingclock.NewFakeClock(time.Now())
+	q := workqueue.NewRateLimitingQueueWithConfig(queue.DefaultArgoRolloutsRateLimiter(), workqueue.RateLimitingQueueConfig{Clock: fakeClock})
+	defer q.ShutDown()
+
+	syncHandler := func(ctx context.Context, key string) error { return nil }
+	q.Add(key)
+	assert.True(t, processNextWorkItem(context.Background(), q, "rollout", syncHandler, nil))
+
+	fakeClock.Step(time.Minute)
+	assert.Never(t, func() bool { return q.Len() > 0 }, 100*time.Millisecond, 5*time.Millisecond)
 }
 
 func TestEnqueue(t *testing.T) {

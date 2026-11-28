@@ -115,6 +115,18 @@ var StaleCacheError = errors.New("stale cache, requeuing item")
 // hasn't yet observed our previous write.
 const StaleCacheRequeueDelay = 100 * time.Millisecond
 
+const (
+	// requeuesWorthALookAfterRecovery is the number of rate-limited adds of a key from which
+	// on the back-off of the queue is long enough to matter: with the 1ms base delay of the
+	// queues the controllers use, the tenth add in a row waits about a second, and the
+	// fourteenth the maximum of ten.
+	requeuesWorthALookAfterRecovery = 10
+
+	// RecoveryRequeueDelay is how long after such a streak has ended in a successful sync the
+	// key is synced once more.
+	RecoveryRequeueDelay = 100 * time.Millisecond
+)
+
 // processNextWorkItem will read a single work item off the workqueue and
 // attempt to process it, by calling the syncHandler.
 func processNextWorkItem(ctx context.Context, workqueue workqueue.RateLimitingInterface, objType string, syncHandler func(context.Context, string) error, metricsServer metrics.MetricsRecorder) bool {
@@ -189,7 +201,17 @@ func processNextWorkItem(ctx context.Context, workqueue workqueue.RateLimitingIn
 		}
 		// Finally, if no error occurs we Forget this item so it does not
 		// get queued again until another change happens.
+		requeues := workqueue.NumRequeues(key)
 		workqueue.Forget(obj)
+		if requeues >= requeuesWorthALookAfterRecovery {
+			// The sync succeeded after a streak of retries. Change events are added to the
+			// queue rate-limited as well, with the same counter: an event that arrived during
+			// this sync, such as the one for the status it just wrote, was given the back-off
+			// of the streak and is still waiting, up to ten seconds, although Forget has reset
+			// the counter since. Nothing else may come for this key if what happens next is up
+			// to the controller. Look again soon; the queue keeps the earlier of two delays.
+			workqueue.AddAfter(key, RecoveryRequeueDelay)
+		}
 		return nil
 	}(obj)
 

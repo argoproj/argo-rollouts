@@ -1,6 +1,15 @@
 # Fix plan: a rollout can sit idle for up to ten seconds after a streak of sync errors
 
-**Status:** not fixed. Nothing in the controller was changed for this.
+**Status:** fixed, in the commit that changed this line, with option B below,
+narrowed: the worker adds the key again 100 ms after a successful sync only
+when the key had been added rate-limited ten times or more since the last
+success, which is from where the back-off is about a second. Ordinary syncs
+get no extra sync. Options A and C are still open as the more thorough
+changes. Unit tests with a fake clock:
+`TestProcessNextWorkItemLooksAgainAfterARecovery` and
+`TestProcessNextWorkItemNoExtraSyncWithoutAStreak` in
+`utils/controller/controller_test.go`. The rest of this file is the plan as it
+was written before the fix.
 
 ## The defect
 
