@@ -7,6 +7,7 @@ package rollout
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -219,4 +220,228 @@ func TestExperimentOfAStepVariants(t *testing.T) {
 		// The ReplicaSet that was referred to is as it was.
 		assert.Equal(t, stableTemplate, &stableRS.Spec.Template)
 	})
+}
+
+// experimentInPhase is an Experiment of the given name and phase.
+func experimentInPhase(name string, phase v1alpha1.AnalysisPhase, message string) *v1alpha1.Experiment {
+	return &v1alpha1.Experiment{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Status:     v1alpha1.ExperimentStatus{Phase: phase, Message: message},
+	}
+}
+
+// experimentLogicContext is a context for a canary at revision 2 that is at
+// an experiment step, step 0; step 1 is a pause.
+func experimentLogicContext() *rolloutContext {
+	ro, newRS, stableRS := canaryAtStep(v1alpha1.CanaryStep{Experiment: &v1alpha1.RolloutExperimentStep{}})
+	c, _ := canaryLogicContext(ro, newRS, stableRS)
+	return c
+}
+
+// TestExperimentsAction: what a reconcile does about the Experiments of a
+// canary before it looks at any one of them.
+func TestExperimentsAction(t *testing.T) {
+	running := experimentInPhase("current", v1alpha1.AnalysisPhaseRunning, "")
+	tests := []struct {
+		name   string
+		change func(c *rolloutContext)
+		want   experimentsAction
+	}{
+		{name: "at an experiment step, with no Experiment yet", want: createExperiment},
+		{
+			name:   "at an experiment step, with no Experiment and no stable ReplicaSet",
+			change: func(c *rolloutContext) { c.stableRS = nil },
+			want:   leaveExperiments,
+		},
+		{name: "at an experiment step, with its Experiment", change: func(c *rolloutContext) { c.currentEx = running }, want: followExperiments},
+		{
+			name:   "at an experiment step, with an Experiment that has failed",
+			change: func(c *rolloutContext) { c.currentEx = experimentInPhase("current", v1alpha1.AnalysisPhaseFailed, "") },
+			want:   followExperiments,
+		},
+		{
+			name:   "not at an experiment step",
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](1) },
+			want:   followExperiments,
+		},
+		{
+			name: "not at an experiment step, without a stable ReplicaSet",
+			change: func(c *rolloutContext) {
+				c.rollout.Status.CurrentStepIndex = ptr.To[int32](1)
+				c.stableRS = nil
+			},
+			want: followExperiments,
+		},
+		{name: "all steps are done", change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](2) }, want: followExperiments},
+		{name: "no steps", change: func(c *rolloutContext) { c.rollout.Spec.Strategy.Canary.Steps = nil }, want: followExperiments},
+		{name: "aborted", change: func(c *rolloutContext) { c.rollout.Status.Abort = true }, want: cancelAllExperiments},
+		{
+			name: "aborted, with its Experiment",
+			change: func(c *rolloutContext) {
+				c.rollout.Status.Abort = true
+				c.currentEx = running
+			},
+			want: cancelAllExperiments,
+		},
+		{name: "aborted in this pass", change: func(c *rolloutContext) { c.pauseContext.AddAbort("why") }, want: cancelAllExperiments},
+		{name: "a full promotion", change: func(c *rolloutContext) { c.rollout.Status.PromoteFull = true }, want: cancelAllExperiments},
+		{
+			name: "paused for an inconclusive analysis run",
+			change: func(c *rolloutContext) {
+				c.rollout.Status.PauseConditions = pausedSince(v1alpha1.PauseReasonInconclusiveAnalysis, time.Now())
+			},
+			want: leaveExperiments,
+		},
+		{
+			name: "paused for an inconclusive Experiment",
+			change: func(c *rolloutContext) {
+				c.currentEx = experimentInPhase("current", v1alpha1.AnalysisPhaseInconclusive, "")
+				c.rollout.Status.PauseConditions = pausedSince(v1alpha1.PauseReasonInconclusiveExperiment, time.Now())
+			},
+			want: followExperiments,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := experimentLogicContext()
+			if test.change != nil {
+				test.change(c)
+			}
+			assert.Equal(t, test.want, c.experimentsAction())
+			assert.Empty(t, c.pauseContext.addPauseReasons)
+		})
+	}
+}
+
+// TestExperimentOutcome: what the Experiment of the step the canary is at
+// means for the canary: whether the status goes on naming it, and the pause
+// or the abort that is noted.
+func TestExperimentOutcome(t *testing.T) {
+	tests := []struct {
+		name string
+		// phase and message of the Experiment
+		phase   v1alpha1.AnalysisPhase
+		message string
+		change  func(c *rolloutContext)
+		// named is whether the status names the Experiment afterwards
+		named bool
+		pause bool
+		abort string
+	}{
+		{name: "no phase yet", phase: "", named: true},
+		{name: "pending", phase: v1alpha1.AnalysisPhasePending, named: true},
+		{name: "running", phase: v1alpha1.AnalysisPhaseRunning, named: true},
+		{name: "successful", phase: v1alpha1.AnalysisPhaseSuccessful},
+		{name: "inconclusive", phase: v1alpha1.AnalysisPhaseInconclusive, pause: true},
+		{name: "failed", phase: v1alpha1.AnalysisPhaseFailed, abort: "Experiment analysis phase is error/failed"},
+		{name: "error", phase: v1alpha1.AnalysisPhaseError, abort: "Experiment analysis phase is error/failed"},
+		{
+			name: "failed, with a message", phase: v1alpha1.AnalysisPhaseFailed, message: "Template 'baseline' exceeded its progressDeadlineSeconds (600)",
+			abort: "Experiment analysis phase is error/failed: Template 'baseline' exceeded its progressDeadlineSeconds (600)",
+		},
+		{
+			name: "running, when the canary is not at an experiment step", phase: v1alpha1.AnalysisPhaseRunning,
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](1) },
+		},
+		{
+			name: "failed, when the canary is not at an experiment step", phase: v1alpha1.AnalysisPhaseFailed,
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](1) },
+		},
+		{
+			name: "inconclusive, when all steps are done", phase: v1alpha1.AnalysisPhaseInconclusive,
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](2) },
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := experimentLogicContext()
+			if test.change != nil {
+				test.change(c)
+			}
+			ex := experimentInPhase("the-experiment", test.phase, test.message)
+			c.noteExperimentOutcome(ex)
+			if test.named {
+				assert.Equal(t, "the-experiment", c.newStatus.Canary.CurrentExperiment)
+				assert.Same(t, ex, c.currentEx)
+			} else {
+				assert.Empty(t, c.newStatus.Canary.CurrentExperiment)
+				assert.Nil(t, c.currentEx)
+			}
+			if test.pause {
+				assert.Equal(t, []v1alpha1.PauseReason{v1alpha1.PauseReasonInconclusiveExperiment}, c.pauseContext.addPauseReasons)
+			} else {
+				assert.Empty(t, c.pauseContext.addPauseReasons)
+			}
+			assert.Equal(t, test.abort != "", c.pauseContext.addAbort)
+			assert.Equal(t, test.abort, c.pauseContext.abortMessage)
+		})
+	}
+
+	// An Experiment that the status did not name, and that is the one of the
+	// step all the same, is not among the others any more: the others are
+	// told to terminate.
+	t.Run("an Experiment that was counted among the others", func(t *testing.T) {
+		c := experimentLogicContext()
+		ex := experimentInPhase("the-experiment", v1alpha1.AnalysisPhaseRunning, "")
+		other := experimentInPhase("another", v1alpha1.AnalysisPhaseRunning, "")
+		c.otherExs = []*v1alpha1.Experiment{other, ex}
+		c.noteExperimentOutcome(ex)
+		assert.Equal(t, []*v1alpha1.Experiment{other}, c.otherExs)
+		assert.Equal(t, []*v1alpha1.Experiment{other}, c.supersededExperiments(ex))
+	})
+}
+
+// TestSupersededExperiments: the Experiments of a Rollout that are told to
+// terminate because the canary is not at their step.
+func TestSupersededExperiments(t *testing.T) {
+	current := experimentInPhase("current", v1alpha1.AnalysisPhaseRunning, "")
+	other := experimentInPhase("other", v1alpha1.AnalysisPhasePending, "")
+	names := func(exs []*v1alpha1.Experiment) []string {
+		var out []string
+		for _, ex := range exs {
+			out = append(out, ex.Name)
+		}
+		return out
+	}
+	tests := []struct {
+		name    string
+		current *v1alpha1.Experiment
+		change  func(c *rolloutContext)
+		want    []string
+	}{
+		{name: "at an experiment step, with its Experiment", current: current, want: []string{"other"}},
+		{name: "at an experiment step, with no Experiment", want: []string{"other"}},
+		{
+			// What a promotion during an experiment step leaves: the step
+			// index has moved on, the status still names the Experiment.
+			name: "at a step that is no experiment, with the Experiment of an earlier step", current: current,
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](1) },
+			want:   []string{"other", "current"},
+		},
+		{
+			name:   "at a step that is no experiment, with no Experiment named",
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](1) },
+			want:   []string{"other"},
+		},
+		{
+			name: "all steps are done", current: current,
+			change: func(c *rolloutContext) { c.rollout.Status.CurrentStepIndex = ptr.To[int32](2) },
+			want:   []string{"other", "current"},
+		},
+		{
+			name: "no steps", current: current,
+			change: func(c *rolloutContext) { c.rollout.Spec.Strategy.Canary.Steps = nil },
+			want:   []string{"other", "current"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := experimentLogicContext()
+			c.otherExs = []*v1alpha1.Experiment{other}
+			if test.change != nil {
+				test.change(c)
+			}
+			assert.Equal(t, test.want, names(c.supersededExperiments(test.current)))
+		})
+	}
 }

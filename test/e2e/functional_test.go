@@ -240,6 +240,7 @@ spec:
 
 func TestRolloutRestart(t *testing.T) {
 	s := newFunctionalTest(t)
+	fewestReady := int32(4)
 	s.Given().
 		HealthyRollout(`
 ---
@@ -283,9 +284,19 @@ spec:
 		WaitForRolloutStatus("Paused").
 		Sleep(time.Second). // need to sleep so that clock will advanced past pod creationTimestamp
 		RestartRollout().
-		Sleep(2*time.Second).
-		Then().
-		ExpectReplicaCounts(4, 4, 1, 1, 1)
+		// The counts that used to be read two seconds after the restart: all
+		// four pods are there, one of them of the new revision, and one is
+		// ready. New pods take five seconds to get ready, so the state lasts.
+		WaitFor("three pods to be restarting and one to be left ready", func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			if status.ReadyReplicas < fewestReady {
+				fewestReady = status.ReadyReplicas
+			}
+			return status.Replicas == 4 && status.UpdatedReplicas == 1 && status.ReadyReplicas == 1 && status.AvailableReplicas == 1
+		})
+	// A restart that took all four pods at once would also pass through one
+	// ready pod, on its way back up from none.
+	assert.EqualValues(t, 1, fewestReady, "the restart left fewer pods ready than maxUnavailable allows")
 }
 
 // Test which verifies pod restart honors PodDisruptionBudget
@@ -1438,7 +1449,7 @@ metadata:
   name: rollout-canary
 spec:
   replicas: 3
-  progressDeadlineSeconds: 5
+  progressDeadlineSeconds: 20
   selector:
     matchLabels:
       app: rollout-canary

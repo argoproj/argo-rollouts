@@ -30,10 +30,12 @@ func freezeTime(t *testing.T) metav1.Time {
 	return now
 }
 
-// enqueued is one request to reconcile a Rollout again after a delay.
+// enqueued is one request to reconcile a Rollout again: after a delay, or
+// at once.
 type enqueued struct {
 	rollout string
 	after   time.Duration
+	atOnce  bool
 }
 
 // canaryLogicContext returns a context for the Rollout and its ReplicaSets
@@ -45,6 +47,9 @@ func canaryLogicContext(ro *v1alpha1.Rollout, newRS, stableRS *appsv1.ReplicaSet
 	c := &rolloutContext{
 		reconcilerBase: reconcilerBase{
 			resyncPeriod: 30 * time.Minute,
+			enqueueRollout: func(obj any) {
+				requests = append(requests, enqueued{rollout: obj.(*v1alpha1.Rollout).Name, atOnce: true})
+			},
 			enqueueRolloutAfter: func(obj any, after time.Duration) {
 				requests = append(requests, enqueued{rollout: obj.(*v1alpha1.Rollout).Name, after: after})
 			},

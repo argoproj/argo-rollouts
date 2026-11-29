@@ -1,9 +1,9 @@
 diff --git a/rollout/analysis.go b/rollout/analysis.go
-index 3aa39a11..90580f5c 100644
+index 425f4e42..30597ee1 100644
 --- a/rollout/analysis.go
 +++ b/rollout/analysis.go
-@@ -374,8 +374,6 @@ func (c *rolloutContext) reconcileBackgroundAnalysisRun() (*v1alpha1.AnalysisRun
- 		return currentAr, err
+@@ -421,8 +421,6 @@ func (c *rolloutContext) backgroundAnalysisRunAction() analysisRunAction {
+ 		return startAnalysisRun
  	}
  	switch currentAr.Status.Phase {
 -	case v1alpha1.AnalysisPhaseInconclusive:

@@ -65,3 +65,21 @@ TestRolloutAbortWhenStepFails: >-
   in one write and records the abort of the first step in its next reconcile,
   some 50 ms later. The test read the status in between in 3 of 30 runs
   (fork run 46189254527) and found two statuses. The assertions are unchanged.
+TestRolloutRestart: >-
+  The Sleep(2s) and ExpectReplicaCounts(4, 4, 1, 1, 1) after the restart became
+  a wait for the same five counts. Two seconds after the restart the status
+  did not have them yet in two full runs in a row (fork runs 46280774455 and
+  46287773264: "Expected 4 current replicas. Actual: 3", "Expected 1 ready
+  replicas. Actual: 4"); the test passed when run again. The wait alone would
+  also pass for a restart that takes all four pods at once, on its way back
+  up from no ready pod, so the test now also asserts that the fewest ready
+  pods it saw while it waited is one. The sleep of one second before the
+  restart stays: it lets the clock pass the second the pods were created in.
+TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds: >-
+  progressDeadlineSeconds in the manifest went from 5 to 20. The pause of the
+  test is 30 seconds, so it is still longer than the deadline, which is what
+  the test is about. With 5, a pod of the new revision that needed more than
+  five seconds to get ready made the Rollout Degraded for a reason the test is
+  not about, and the test failed on "unexpected status Degraded" in two full
+  runs in a row (fork runs 46280774455 and 46287773264, the pod still Pending
+  after 6 and 7 seconds); it passed when run again.

@@ -1,13 +1,13 @@
 diff --git a/rollout/service.go b/rollout/service.go
-index cf3b9ef0..59b41107 100644
+index 61665ca0..47c1bdff 100644
 --- a/rollout/service.go
 +++ b/rollout/service.go
-@@ -262,7 +262,7 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
- 	}
- 
+@@ -285,7 +285,7 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
+ // the Service is to be left as it is in this pass.
+ func (c *rolloutContext) canaryServiceTarget() *appsv1.ReplicaSet {
  	if c.pauseContext != nil && c.pauseContext.IsAborted() {
 -		if c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
 +		if c.rollout.Spec.Strategy.Canary.TrafficRouting != nil {
  			// Without traffic routing this is the only place that moves the canary Service back
  			// to stable.
- 			return c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
+ 			return c.stableRS

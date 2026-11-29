@@ -61,6 +61,34 @@ no Experiment, no Service and no Ingress. That job was the slowest of the
 four. Whether the two failures have anything to do with the fixes was not
 looked into further than that.
 
+## The suite since
+
+With the fixes, 16 more tests run by default than before: the 14 that were
+known failures and the 2 that came with the fixes. The next full run, at
+`23a4bbb2` (46287773264), passed on all four versions and needed a second
+attempt for four tests, two of them the same two as above:
+
+| Test | Job | First attempt |
+|---|---|---|
+| `TestRolloutRestart` | 1.35 | "Expected 1 ready replicas. Actual: 4", two seconds after the restart |
+| `TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds` | 1.35 | "unexpected status Degraded", the new pod Pending after 6 seconds with a deadline of 5 |
+| `TestCanaryBackgroundAnalysisInvalidImageJob` | 1.34 | "analysisrun count == 2" failed: the background run was inconclusive before the canary pod was ready, so the Rollout paused before the step that starts the second run |
+| `TestBlueGreenDuration_Abort` | 1.34 | a wait of 10 seconds for `Degraded` timed out while the dump taken right after shows the Rollout `Degraded` |
+
+The 1.35 job of that run took 618 seconds with its reruns, which is over
+the ten minutes the suite is meant to stay under.
+
+The first two tests no longer depend on how fast pods start (`d6275b36`,
+reasons in `test/e2e/body-exceptions.yaml`). Two runs at that commit:
+
+| Run | What ran | Result |
+|---|---|---|
+| 46290264466 | the whole suite on Kubernetes 1.34 to 1.37 | passed on all four, no test run twice; 327, 339, 417 and 466 seconds |
+| 46290267480 | the whole suite three times on 1.37, reruns off | all three passes without a failure; 390, 393 and 427 seconds |
+
+The other two tests were not changed. The third has failed a first attempt
+before the fixes too (fork run 46218586136).
+
 ## What the fixes change beside the defect
 
 Each plan says this under its status. Together:
