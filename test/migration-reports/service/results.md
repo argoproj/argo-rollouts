@@ -15,7 +15,7 @@ dropped.
 | Unit tests before | 8 tests in `service/service_test.go`. One calls a function with plain values. The others got their Controller from a function that called `NewController` on two fake clientsets with informers, and read the actions the fake clientsets recorded |
 | Unit tests now | The same 8. The function they call puts a Controller together that has no clientset and no informer, and writes down what the Controller asks of the API server, in the form the tests always read it in. 7 bodies are unchanged; the one that changed has its reason in `body-exceptions.yaml`. Two tests are new, after the review: `TestNewController`, for what the 8 no longer show of `NewController`, and `TestRemovePatches`, which applies the two patches the controller sends to a Service |
 | Production code | The two calls to the API server that a sync makes, the read of a Rollout and the patch of a Service, are functions of the Controller that `NewController` sets to what they were. The index of Rollouts by Service is a function, so that the tests use the one the controller uses. No change in behaviour |
-| Tests on a cluster | 6 new tests in `test/e2e/service_controller_test.go`. 4 run by default, one of which fails calls of the controller and needs it inside the test binary; 2 are skipped as known failures of the controller |
+| Tests on a cluster | 6 new tests in `test/e2e/service_controller_test.go`. 4 ran by default when this was written, one of which fails calls of the controller and needs it inside the test binary, and 2 were skipped as known failures of the controller; since the fixes all 6 run by default (see the section on defects) |
 
 `test/migration-ledger.yaml` has a row per test, and CI checks it: all 8
 stay as unit tests; 4 of the rows also name a cluster test.
@@ -46,6 +46,8 @@ The unit tests do not run the bodies of the two calls to the API server,
 which are functions that the tests replace. The e2e tests run them.
 
 ## Defects of the service controller that the cluster tests show
+
+**All of these are fixed since.** The tests named here run by default now and pass; what was done, and the runs that show it, are in `../e2e/controller-fixes-validation-2.md`. The rest of this section is as it was written when the defects were found.
 
 Each has a test that is skipped as a known failure, and a plan under
 `../fix-plans/`. Nothing in the controller was changed for them.

@@ -1,0 +1,105 @@
+# The thirteen controller fixes: what the runs after them show
+
+The cluster tests written in Phase 4 for the packages `analysis`, `service`,
+`ingress` and `experiments` showed thirteen defects of the controllers. Each
+got a test that was skipped by default as a known failure, and a plan under
+`../fix-plans/`. All thirteen are fixed, each with the smaller option of its
+plan; each plan now starts with what was done and what was not.
+
+No test of `test/e2e` is a known failure any more, and
+`test/e2e/expected-skips.txt` has no entry for one.
+
+| Defect | Commit | Plan | Cluster test, now run by default |
+|---|---|---|---|
+| A Prometheus metric stores its query, with the values of Secrets, in the status of the run | `de63ab07` | `analysisrun-secret-in-metric-metadata.md` | `TestAnalysisRunSecretNotInMetricMetadata` |
+| A completed run is not deleted when its time to live passes | `11a444e6` | `analysisrun-not-deleted-when-ttl-passes.md` | `TestAnalysisRunDeletedWhenTTLPasses` |
+| A run that the controller refuses gets no `completedAt`, so it never expires | `a6ecd2eb` | `analysisrun-refused-run-never-expires.md` | `TestAnalysisRunRefusedExpires` |
+| The wildcard `*` of `dryRun` and `measurementRetention` rules is refused | `3ce19eaf` | `analysisrun-wildcard-rule-refused.md` | `TestAnalysisRunDryRunWildcard` |
+| A run that fails by `consecutiveSuccessLimit` has no message and counts its metric as successful | `7b54a7f6` | `analysisrun-consecutive-success-limit-summary.md` | `TestAnalysisRunConsecutiveSuccessLimitNotReached` |
+| One failed read of a Secret ends a run in Error | `f7c7fc96` | `analysisrun-secret-read-error-ends-run.md` | `TestAnalysisRunSecretReadErrorIsRetried` (in-process) |
+| One failed read of a Rollout strips its Service of the selector hash | `98a558cf` | `service-stripped-when-rollout-read-fails.md` | `TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead` (in-process) |
+| A Service that has lost its selector hash is not repaired | `98a558cf` | `service-without-hash-not-repaired.md` | `TestServiceWithoutHashIsRepaired` |
+| A deleted canary Ingress is not made again | `ffd67bd4` | `ingress-deleted-canary-ingress-not-recreated.md` | `TestIngressCanaryIngressRecreated` |
+| The ALB Ingress of another controller's Rollout is reset | `ffd67bd4` | `ingress-alb-reset-for-rollout-of-another-instance.md` | `TestIngressALBOfAnotherInstanceIsLeftAlone` |
+| The scale-down of a finished Experiment is not tried again after an error | `5b5a523e` | `experiment-scale-down-not-retried-after-error.md` | `TestExperimentScaleDownRetriedAfterError` (in-process) |
+| A ReplicaSet name collision puts the Experiment controller in a loop | `01ca63df` | `experiment-replicaset-name-collision-loop.md` | `TestExperimentReplicaSetNameCollision`, and the new `TestExperimentWaitsForTheReplicaSetOfItsPredecessor` |
+| An Experiment's record of its AnalysisRuns goes stale; with a required analysis a terminated Experiment never ends | `67acff2e` | `experiment-analysis-status-stale.md` | `TestExperimentTerminateWithRequiredAnalysis`, `TestExperimentShowsRunningAnalysis`, and the new `TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns` |
+
+"(in-process)" marks a test that makes calls of the controller fail and so
+needs the controller inside the test binary; it is skipped where the
+controller is a process of its own.
+
+## Before
+
+Each of these tests failed before its fix, in the fork runs its plan names
+under "Evidence" (46207858620 and 46213347174 for the analysis controller,
+46215829798 and 46221593724 for the service controller, 46215691109 and
+46216368130 for the ingress controller, 46193877009 and 46195532654 for the
+Experiment controller). Where a plan says how often its test was run, it
+failed every time, with one exception: `TestExperimentShowsRunningAnalysis`
+passed about two times in three.
+
+## After
+
+Three runs on the fork, Kubernetes 1.37 with the controller inside the test
+binary unless said otherwise.
+
+| Run | Commit | What ran | Result |
+|---|---|---|---|
+| 46278678569 | `f7c7fc96` (the six fixes of the analysis controller) | the 19 cluster tests of the analysis controller, three times, reruns off | all 19 passed all three times; 23 to 29 seconds per run |
+| 46280771566 | `67acff2e` (all thirteen) | the 62 cluster tests of the four controllers (19 analysis, 33 Experiment, 4 ingress, 6 service), three times, reruns off | all 62 passed all three times, none skipped; 63 to 89 seconds per run |
+| 46280774455 | `67acff2e` | the whole suite on Kubernetes 1.34 to 1.37, as CI runs it | passed on all four; 208 tests; 384, 391, 471 and 567 seconds |
+
+In the full run, two tests failed their first attempt in the job of
+Kubernetes 1.34, which is the job with the controller as a process of its
+own, and passed when run again: `TestRolloutRestart` ("Expected 4 current
+replicas. Actual: 3", two seconds after the restart) and
+`TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds` ("unexpected
+status Degraded", with `progressDeadlineSeconds: 5` and a pod that took
+longer). Neither Rollout has anything the thirteen fixes touch: no analysis,
+no Experiment, no Service and no Ingress. That job was the slowest of the
+four. Whether the two failures have anything to do with the fixes was not
+looked into further than that.
+
+## What the fixes change beside the defect
+
+Each plan says this under its status. Together:
+
+- **Secrets in metric metadata.** The values are taken out of the metadata of
+  a metric result and out of the value and the message of a measurement. The
+  metadata of a measurement is left as it is: providers read it back.
+- **A Service with the annotation, no hash and a Rollout that is gone** loses
+  its stale annotation. It used to keep it for ever.
+- **The ingress controller reads Rollouts from the API server**, when an ALB
+  Ingress names a Rollout that is not in its cache. It has a client for
+  Rollouts for that.
+- **A ReplicaSet name that is taken ends the Experiment in Error.** One case
+  waits instead: the ReplicaSet that a deleted Experiment of the same name
+  left behind, which the garbage collector removes. That case is not in the
+  plan; without it, deleting an Experiment and making it again under its
+  name could have ended the new one in Error.
+- **A terminated Experiment with a required analysis ends as that analysis
+  ends**: `Inconclusive` for a Job that is cut short. It used to stay
+  `Running` for ever. Without a required analysis it ends `Successful`, as
+  before.
+- **An Experiment whose required analysis has succeeded while another runs**
+  ends with the worse of its runs' phases, the run it stopped itself
+  included. It used to stay `Running` for ever. Whether a run that the
+  Experiment stopped itself should count is left open; the test for the case
+  does not assert the phase.
+- **The end of a run that an Experiment told to terminate is an event**, on
+  the Experiment and, for an Experiment of a Rollout, on the Rollout.
+- **A failed scaling of an Experiment's ReplicaSet is tried again every ten
+  seconds**, for as long as it fails. The template stays in `Error` after a
+  later scale-down has worked.
+
+## Seeded bugs
+
+Nineteen seeded-bug patches touched lines the fixes changed, and are made
+again as the same mistakes in the new code: `35`, `svc-01`, `svc-02`,
+`svc-07`, `svc-12`, `ing-01`, `ing-12`, `ing-14`, `ing-17`, `ing-18`,
+`exp-34`, `exp-37`, and for the analysis fixes `ana-05`, `ana-07`, `ana-08`,
+`ana-13`, `ana-26`, `ana-28`, `ana-29`. `ing-01` now makes the sync fail for
+a deleted Ingress that is not a canary Ingress only. The tables of which
+test catches which patch, in the `seeded-bugs.md` of each package, are from
+before the fixes and were not made again.

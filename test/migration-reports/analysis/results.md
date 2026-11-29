@@ -16,7 +16,7 @@ dropped.
 | Unit tests before | 70 tests in `analysis/analysis_test.go` and `analysis/controller_test.go`. 22 call functions of the package with plain values. The other 48 used a fixture that built the Controller with `NewController` on two fake clientsets with informers; 44 of them then call the reconcile or one of its parts with a mocked metric provider, and 4 run a sync or the workers |
 | Unit tests now | The same 70. The 48 use a Controller that has no clientset and no informer (`analysis/fixture_test.go`). 54 bodies are unchanged; 16 changed, each with its reason in `body-exceptions.yaml`. One test is new, `TestNewControllerSharedSecretMode`. `go test ./analysis` takes 1 second, where it took 6 |
 | Production code | The three calls to the API server that a sync makes, the read of a Secret, the status patch and the deletion of a run, are functions of the Controller that `NewController` sets to what they were. The normalisation of the shared-secret mode is a function. No change in behaviour |
-| Tests on a cluster | 19 new tests in `test/e2e/analysis_controller_test.go`, of AnalysisRuns that no Rollout and no Experiment made. 13 run by default; 6 are skipped as known failures of the controller. 3 of the 13 fail calls of the controller or look at what it writes or logs, and need the controller inside the test binary. Most measure with a `web` metric against an HTTP server inside the test, so they need no pod: the slowest takes 11 seconds |
+| Tests on a cluster | 19 new tests in `test/e2e/analysis_controller_test.go`, of AnalysisRuns that no Rollout and no Experiment made. 13 ran by default when this was written and 6 were skipped as known failures of the controller; since the fixes all 19 run by default (see the section on defects). 3 of the 13 fail calls of the controller or look at what it writes or logs, and need the controller inside the test binary. Most measure with a `web` metric against an HTTP server inside the test, so they need no pod: the slowest takes 11 seconds |
 
 `test/migration-ledger.yaml` has a row per test, and CI checks it: all 70
 stay as unit tests; 21 of the rows also name a cluster test that asserts the
@@ -65,6 +65,8 @@ Tests that needed a second attempt in the two full runs, all on the 1.34 and
 None is a test of this package, and none was looked into here.
 
 ## Defects of the analysis controller that the cluster tests show
+
+**All of these are fixed since.** The tests named here run by default now and pass; what was done, and the runs that show it, are in `../e2e/controller-fixes-validation-2.md`. The rest of this section is as it was written when the defects were found.
 
 None of these was visible in the unit tests. Each has a test that is skipped
 as a known failure, and a plan under `../fix-plans/`. Nothing in the

@@ -15,7 +15,7 @@ dropped.
 | Unit tests before | 12 tests in `ingress/alb_test.go` and `ingress/ingress_test.go`. All got their Controller from a function that called `NewController` on two fake clientsets with informers, and read the actions the fake clientset recorded |
 | Unit tests now | The same 12, bodies unchanged. The function they call puts a Controller together that has no clientset and no informer. The controller reaches Ingresses through an interface of two methods, which the function now implements itself: it finds an Ingress in a list and writes an update down, and refuses the two kinds of update that the fake clientset refused. One test is new, after the review: `TestNewController`, for what the 12 no longer show of `NewController` |
 | Production code | The index of Rollouts by Ingress is a function, so that the tests use the one the controller uses. Nothing else. No change in behaviour |
-| Tests on a cluster | 4 new tests in `test/e2e/ingress_controller_test.go`. 2 run by default; 2 are skipped as known failures of the controller. None needs an ingress controller of AWS or nginx in the cluster: only the Ingress objects are looked at |
+| Tests on a cluster | 4 new tests in `test/e2e/ingress_controller_test.go`. 2 ran by default when this was written and 2 were skipped as known failures of the controller; since the fixes all 4 run by default (see the section on defects). None needs an ingress controller of AWS or nginx in the cluster: only the Ingress objects are looked at |
 
 `test/migration-ledger.yaml` has a row per test, and CI checks it: all 12
 stay as unit tests; 7 of the rows also name a cluster test.
@@ -57,6 +57,8 @@ must fail, passed three times (fork run 46215691109). Both tests now compare
 with the values they applied, and that test fails as it should.
 
 ## Defects of the ingress controller that the cluster tests show
+
+**All of these are fixed since.** The tests named here run by default now and pass; what was done, and the runs that show it, are in `../e2e/controller-fixes-validation-2.md`. The rest of this section is as it was written when the defects were found.
 
 Each has a test that is skipped as a known failure, and a plan under
 `../fix-plans/`. Nothing in the controller was changed for them.

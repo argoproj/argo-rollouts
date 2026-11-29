@@ -11,7 +11,7 @@ nothing else. No file of the package imports a fake clientset.
 |---|---|
 | Old, deleted | 62 tests in `experiments/{analysisrun,conditions,controller,experiment,replicaset}_test.go`, which ran one reconcile against two fake clientsets and compared the list of API calls and, in places, the patch |
 | New, unit | 10 tests in `experiments/logic_test.go`. They call the package's decisions with plain values: no clientset, no controller |
-| New, cluster | 26 tests in `test/e2e/experiment_controller_test.go`: 22 run by default, 4 are skipped as known failures of the controller. 9 of the 22 fail calls of the controller or look at what it writes, and need the controller inside the test binary |
+| New, cluster | 26 tests in `test/e2e/experiment_controller_test.go`: 22 ran by default when this was written and 4 were skipped as known failures of the controller; since the fixes all run by default, with two more that came with the fixes (see the section on defects). 9 of the 22 fail calls of the controller or look at what it writes, and need the controller inside the test binary |
 | Production code | `replicaSetsByTemplate` is a function of its own, so that it can be tested (no change in behaviour). One defect is fixed, see below |
 
 `test/migration-ledger.yaml` has a row per old test, and CI checks it: 46
@@ -72,16 +72,18 @@ Accepted as dropped by the maintainer, 2026-11-29.
 
 ## Defects of the Experiment controller that the cluster tests found
 
+**All of these are fixed since.** The tests named here run by default now and pass; what was done, and the runs that show it, are in `../e2e/controller-fixes-validation-2.md`. The rest of this section is as it was written when the defects were found.
+
 None of these was visible in the fake-clientset tests. Each has a plan under
 `../fix-plans/`.
 
 | Defect | State | Test |
 |---|---|---|
 | A panic when the read before a scale-up fails. It also happened unprovoked, for an Experiment whose namespace was being deleted | Fixed in `1967f909` | `TestExperimentReplicaSetGetError` |
-| A ReplicaSet name collision is never resolved and the controller loops on it: 1287 status writes in 90 seconds, 1281 entries in the status | Open | `TestExperimentReplicaSetNameCollision` (known failure) |
-| The scale-down of a finished Experiment is not tried again after an error; the pods stay | Open | `TestExperimentScaleDownRetriedAfterError` (known failure) |
-| After `spec.terminate` the Experiment stops following its AnalysisRuns; with a required analysis it never ends | Open | `TestExperimentTerminateWithRequiredAnalysis` (known failure) |
-| The status shows no phase for a run that is running, until something else makes the controller look | Open, same plan as the one above | `TestExperimentShowsRunningAnalysis` (known failure) |
+| A ReplicaSet name collision is never resolved and the controller loops on it: 1287 status writes in 90 seconds, 1281 entries in the status | Fixed in `01ca63df` | `TestExperimentReplicaSetNameCollision` |
+| The scale-down of a finished Experiment is not tried again after an error; the pods stay | Fixed in `5b5a523e` | `TestExperimentScaleDownRetriedAfterError` |
+| After `spec.terminate` the Experiment stops following its AnalysisRuns; with a required analysis it never ends | Fixed in `67acff2e` | `TestExperimentTerminateWithRequiredAnalysis` |
+| The status shows no phase for a run that is running, until something else makes the controller look | Fixed in `67acff2e` | `TestExperimentShowsRunningAnalysis` |
 
 Behaviour that looks questionable and is only written down: section C of
 `behaviour-analysis.md`. Among it: one refused creation ends an Experiment in
