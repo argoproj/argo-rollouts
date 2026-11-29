@@ -2,26 +2,32 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	notificationapi "github.com/argoproj/notifications-engine/pkg/api"
 	notificationcontroller "github.com/argoproj/notifications-engine/pkg/controller"
-	smifake "github.com/servicemeshinterface/smi-sdk-go/pkg/gen/client/split/clientset/versioned/fake"
+	smiclientset "github.com/servicemeshinterface/smi-sdk-go/pkg/gen/client/split/clientset/versioned"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	discoveryfake "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubeinformers "k8s.io/client-go/informers"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	k8srecord "k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-rollouts/analysis"
@@ -29,7 +35,7 @@ import (
 	experimentsController "github.com/argoproj/argo-rollouts/experiments"
 	"github.com/argoproj/argo-rollouts/ingress"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
+	clientset "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned"
 	informers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	rolloutController "github.com/argoproj/argo-rollouts/rollout"
 	"github.com/argoproj/argo-rollouts/service"
@@ -44,21 +50,116 @@ var (
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 )
 
+// fixture gives a test a Manager to run that has no clientset. What Run asks
+// of a cluster outside of the informers and the controllers, the Manager of
+// the fixture asks of the fixture: the lock of the leader election is a
+// record in memory, and there is no Istio.
 type fixture struct {
 	t *testing.T
 
-	client     *fake.Clientset
-	kubeclient *k8sfake.Clientset
+	lock *memoryLock
 }
 
 func newFixture(t *testing.T) *fixture {
 	f := &fixture{}
 	f.t = t
 
-	f.client = fake.NewSimpleClientset()
-	f.kubeclient = k8sfake.NewSimpleClientset()
+	f.lock = &memoryLock{}
 	return f
 }
+
+// newLeaseLock is the Manager's newLeaseLock: it hands out the lock of the
+// fixture and keeps what the Manager asked for.
+func (f *fixture) newLeaseLock(name, namespace, identity string) resourcelock.Interface {
+	f.lock.mu.Lock()
+	defer f.lock.mu.Unlock()
+	f.lock.name, f.lock.namespace, f.lock.identity = name, namespace, identity
+	return f.lock
+}
+
+// noCluster is a client for a cluster that cannot be reached: a real client
+// whose every call fails before it leaves the process. The rollout controller
+// asks its cluster whether it has Istio as soon as it is started, and goes on
+// asking as long as the answer is an error; this is who it asks.
+func (f *fixture) noCluster(t *testing.T) dynamic.Interface {
+	t.Helper()
+	client, err := dynamic.NewForConfig(&rest.Config{
+		Host: "no-cluster.invalid",
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("this test has no cluster")
+		},
+	})
+	require.NoError(t, err)
+	return client
+}
+
+// memoryLock is a lock for the leader election that lives in the test: what
+// the Lease is in a cluster. Whoever asks first gets it and can renew it,
+// unless updateErr says no.
+type memoryLock struct {
+	mu sync.Mutex
+	// What the Manager asked a lock for.
+	name, namespace, identity string
+	record                    *resourcelock.LeaderElectionRecord
+	// updateErr, if set, is asked before every update; an error it returns is
+	// the answer to the update.
+	updateErr func() error
+}
+
+func (l *memoryLock) Get(ctx context.Context) (*resourcelock.LeaderElectionRecord, []byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.record == nil {
+		return nil, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"}, l.name)
+	}
+	record := *l.record
+	raw, err := json.Marshal(record)
+	return &record, raw, err
+}
+
+func (l *memoryLock) Create(ctx context.Context, ler resourcelock.LeaderElectionRecord) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.record != nil {
+		return k8serrors.NewAlreadyExists(schema.GroupResource{Group: "coordination.k8s.io", Resource: "leases"}, l.name)
+	}
+	l.record = &ler
+	return nil
+}
+
+func (l *memoryLock) Update(ctx context.Context, ler resourcelock.LeaderElectionRecord) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.updateErr != nil {
+		if err := l.updateErr(); err != nil {
+			return err
+		}
+	}
+	l.record = &ler
+	return nil
+}
+
+func (l *memoryLock) RecordEvent(string) {}
+
+func (l *memoryLock) Identity() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.identity
+}
+
+func (l *memoryLock) Describe() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.namespace + "/" + l.name
+}
+
+// noEvents is the event recorder of the controllers of the fixture's Manager.
+// They are started and given nothing to do, so there is nothing to record.
+type noEvents struct{}
+
+func (noEvents) Eventf(runtime.Object, record.EventOptions, string, ...any) {}
+func (noEvents) Warnf(runtime.Object, record.EventOptions, string, ...any)  {}
+func (noEvents) K8sRecorder() k8srecord.EventRecorder                       { return nil }
 
 func (f *fixture) newManager(t *testing.T) *Manager {
 	rolloutWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
@@ -87,11 +188,12 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 		ingressWorkqueue:                     ingressWorkqueue,
 		experimentWorkqueue:                  experimentWorkqueue,
 		analysisRunWorkqueue:                 analysisRunWorkqueue,
-		kubeClientSet:                        f.kubeclient,
 		namespace:                            "",
 		namespaced:                           false,
-		notificationSecretInformerFactory:    kubeinformers.NewSharedInformerFactoryWithOptions(f.kubeclient, noResyncPeriodFunc()),
-		notificationConfigMapInformerFactory: kubeinformers.NewSharedInformerFactoryWithOptions(f.kubeclient, noResyncPeriodFunc()),
+		notificationSecretInformerFactory:    kubeinformers.NewSharedInformerFactory(nil, noResyncPeriodFunc()),
+		notificationConfigMapInformerFactory: kubeinformers.NewSharedInformerFactory(nil, noResyncPeriodFunc()),
+		newLeaseLock:                         f.newLeaseLock,
+		istioExists:                          func() bool { return false },
 	}
 
 	metricsAddr := fmt.Sprintf(listenAddr, 8090)
@@ -100,44 +202,27 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 		K8SRequestProvider: &metrics.K8sRequestsCountProvider{},
 	})
 
-	i := informers.NewSharedInformerFactory(f.client, noResyncPeriodFunc())
-	k8sI := kubeinformers.NewSharedInformerFactory(f.kubeclient, noResyncPeriodFunc())
-	tgbGVR := schema.GroupVersionResource{
-		Group:    "elbv2.k8s.aws",
-		Version:  "v1beta1",
-		Resource: "targetgroupbindings",
-	}
-	vsvcGVR := istioutil.GetIstioVirtualServiceGVR()
-	destGVR := istioutil.GetIstioDestinationRuleGVR()
-	scheme := runtime.NewScheme()
-	listMapping := map[schema.GroupVersionResource]string{
-		tgbGVR:  "TargetGroupBindingList",
-		vsvcGVR: vsvcGVR.Resource + "List",
-		destGVR: destGVR.Resource + "List",
-	}
-
-	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listMapping)
-	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
+	// The informers the controllers are built on. No factory here has a client, and none of
+	// these three is started.
+	i := informers.NewSharedInformerFactory(nil, noResyncPeriodFunc())
+	k8sI := kubeinformers.NewSharedInformerFactory(nil, noResyncPeriodFunc())
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
 	istioVirtualServiceInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer()
 	istioDestinationRuleInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer()
 
-	cm.dynamicInformerFactory = dynamicInformerFactory
-	cm.clusterDynamicInformerFactory = dynamicInformerFactory
-	cm.kubeInformerFactory = k8sI
-	cm.jobInformerFactory = k8sI
-	cm.istioPrimaryDynamicClient = dynamicClient
-	cm.istioDynamicInformerFactory = dynamicInformerFactory
+	// The factories the Manager starts when it leads. Nothing was asked of them, so there is
+	// nothing for them to start.
+	cm.dynamicInformerFactory = dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
+	cm.clusterDynamicInformerFactory = dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
+	cm.kubeInformerFactory = kubeinformers.NewSharedInformerFactory(nil, noResyncPeriodFunc())
+	cm.jobInformerFactory = kubeinformers.NewSharedInformerFactory(nil, noResyncPeriodFunc())
+	cm.istioDynamicInformerFactory = dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
 
-	mode, err := ingressutil.DetermineIngressMode("extensions/v1beta1", &discoveryfake.FakeDiscovery{})
-	assert.NoError(t, err)
-	ingressWrapper, err := ingressutil.NewIngressWrapper(mode, f.kubeclient, k8sI)
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, nil, k8sI)
 	assert.NoError(t, err)
 
 	cm.rolloutController = rolloutController.NewController(rolloutController.ControllerConfig{
 		Namespace:                       metav1.NamespaceAll,
-		KubeClientSet:                   f.kubeclient,
-		ArgoProjClientset:               f.client,
-		DynamicClientSet:                dynamicClient,
 		ExperimentInformer:              i.Argoproj().V1alpha1().Experiments(),
 		AnalysisRunInformer:             i.Argoproj().V1alpha1().AnalysisRuns(),
 		AnalysisTemplateInformer:        i.Argoproj().V1alpha1().AnalysisTemplates(),
@@ -146,7 +231,7 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 		ServicesInformer:                k8sI.Core().V1().Services(),
 		IngressWrapper:                  ingressWrapper,
 		RolloutsInformer:                i.Argoproj().V1alpha1().Rollouts(),
-		IstioPrimaryDynamicClient:       dynamicClient,
+		IstioPrimaryDynamicClient:       f.noCluster(t),
 		IstioVirtualServiceInformer:     istioVirtualServiceInformer,
 		IstioDestinationRuleInformer:    istioDestinationRuleInformer,
 		ResyncPeriod:                    noResyncPeriodFunc(),
@@ -154,23 +239,20 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 		ServiceWorkQueue:                serviceWorkqueue,
 		IngressWorkQueue:                ingressWorkqueue,
 		MetricsServer:                   cm.metricsServer,
-		Recorder:                        record.NewFakeEventRecorder(),
+		Recorder:                        noEvents{},
 	})
 
 	cm.analysisController = analysis.NewController(analysis.ControllerConfig{
-		KubeClientSet:        f.kubeclient,
-		ArgoProjClientset:    f.client,
 		AnalysisRunInformer:  i.Argoproj().V1alpha1().AnalysisRuns(),
 		JobInformer:          k8sI.Batch().V1().Jobs(),
 		JobPodsInformer:      k8sI.Core().V1().Pods(),
 		ResyncPeriod:         noResyncPeriodFunc(),
 		AnalysisRunWorkQueue: analysisRunWorkqueue,
 		MetricsServer:        cm.metricsServer,
-		Recorder:             record.NewFakeEventRecorder(),
+		Recorder:             noEvents{},
 	})
 
 	cm.ingressController = ingress.NewController(ingress.ControllerConfig{
-		Client:           f.kubeclient,
 		IngressWrap:      ingressWrapper,
 		IngressWorkQueue: ingressWorkqueue,
 
@@ -182,19 +264,15 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 	})
 
 	cm.serviceController = service.NewController(service.ControllerConfig{
-		Kubeclientset:     f.kubeclient,
-		Argoprojclientset: f.client,
-		RolloutsInformer:  i.Argoproj().V1alpha1().Rollouts(),
-		ServicesInformer:  k8sI.Core().V1().Services(),
-		RolloutWorkqueue:  rolloutWorkqueue,
-		ServiceWorkqueue:  serviceWorkqueue,
-		ResyncPeriod:      0,
-		MetricsServer:     cm.metricsServer,
+		RolloutsInformer: i.Argoproj().V1alpha1().Rollouts(),
+		ServicesInformer: k8sI.Core().V1().Services(),
+		RolloutWorkqueue: rolloutWorkqueue,
+		ServiceWorkqueue: serviceWorkqueue,
+		ResyncPeriod:     0,
+		MetricsServer:    cm.metricsServer,
 	})
 
 	cm.experimentController = experimentsController.NewController(experimentsController.ControllerConfig{
-		KubeClientSet:                   f.kubeclient,
-		ArgoProjClientset:               f.client,
 		ReplicaSetInformer:              k8sI.Apps().V1().ReplicaSets(),
 		ExperimentsInformer:             i.Argoproj().V1alpha1().Experiments(),
 		AnalysisRunInformer:             i.Argoproj().V1alpha1().AnalysisRuns(),
@@ -205,12 +283,13 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 		RolloutWorkQueue:                rolloutWorkqueue,
 		ExperimentWorkQueue:             experimentWorkqueue,
 		MetricsServer:                   cm.metricsServer,
-		Recorder:                        record.NewFakeEventRecorder(),
+		Recorder:                        noEvents{},
 	})
 
 	apiFactory := notificationapi.NewFactory(record.NewAPIFactorySettings(i.Argoproj().V1alpha1().AnalysisRuns()), "default", k8sI.Core().V1().Secrets().Informer(), k8sI.Core().V1().ConfigMaps().Informer())
-	// rolloutsInformer := rolloutinformers.NewRolloutInformer(f.client, "", time.Minute, cache.Indexers{})
-	cm.notificationsController = notificationcontroller.NewController(dynamicClient.Resource(v1alpha1.RolloutGVR), i.Argoproj().V1alpha1().Rollouts().Informer(), apiFactory,
+	// The notifications controller is given no client: its informer is never started, so it
+	// has nothing to send and nothing to write.
+	cm.notificationsController = notificationcontroller.NewController(nil, i.Argoproj().V1alpha1().Rollouts().Informer(), apiFactory,
 		notificationcontroller.WithToUnstructured(func(obj metav1.Object) (*unstructured.Unstructured, error) {
 			return nil, nil
 		}),
@@ -219,37 +298,66 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 	return cm
 }
 
+// apiClients are real clients for an API server that only knows its version
+// and answers that nothing else exists (newTestAPIServer). NewManager and
+// NewAnalysisManager read the controller's ConfigMap when they are called,
+// and end the process when the read fails; "not found" is an answer they go
+// on with.
+type apiClients struct {
+	kube      kubernetes.Interface
+	argoproj  clientset.Interface
+	dynamic   dynamic.Interface
+	smi       smiclientset.Interface
+	discovery discovery.DiscoveryInterface
+}
+
+func newAPIClients(t *testing.T) apiClients {
+	t.Helper()
+	config := &rest.Config{Host: newTestAPIServer(t, "", 0).URL}
+	var c apiClients
+	var err error
+	c.kube, err = kubernetes.NewForConfig(config)
+	require.NoError(t, err)
+	c.argoproj, err = clientset.NewForConfig(config)
+	require.NoError(t, err)
+	c.dynamic, err = dynamic.NewForConfig(config)
+	require.NoError(t, err)
+	c.smi, err = smiclientset.NewForConfig(config)
+	require.NoError(t, err)
+	c.discovery, err = discovery.NewDiscoveryClientForConfig(config)
+	require.NoError(t, err)
+	return c
+}
+
 func TestNewManager(t *testing.T) {
 	// Constructor selection between NewController (global config) and
 	// NewControllerWithNamespaceSupport (per-namespace configs) is driven by
 	// selfServiceNotificationEnabled; both flag values must yield a usable Manager.
 	for _, selfService := range []bool{false, true} {
 		t.Run(fmt.Sprintf("selfService=%v", selfService), func(t *testing.T) {
-			f := newFixture(t)
+			c := newAPIClients(t)
 
-			i := informers.NewSharedInformerFactory(f.client, noResyncPeriodFunc())
-			k8sI := kubeinformers.NewSharedInformerFactory(f.kubeclient, noResyncPeriodFunc())
+			i := informers.NewSharedInformerFactory(c.argoproj, noResyncPeriodFunc())
+			k8sI := kubeinformers.NewSharedInformerFactory(c.kube, noResyncPeriodFunc())
 
-			scheme := runtime.NewScheme()
-			listMapping := map[schema.GroupVersionResource]string{}
-			dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listMapping)
+			dynamicClient := c.dynamic
 			dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
 			istioVirtualServiceInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer()
 			istioDestinationRuleInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer()
 
-			mode, err := ingressutil.DetermineIngressMode("extensions/v1beta1", &discoveryfake.FakeDiscovery{})
+			mode, err := ingressutil.DetermineIngressMode("extensions/v1beta1", c.discovery)
 			assert.NoError(t, err)
-			ingressWrapper, err := ingressutil.NewIngressWrapper(mode, f.kubeclient, k8sI)
+			ingressWrapper, err := ingressutil.NewIngressWrapper(mode, c.kube, k8sI)
 			assert.NoError(t, err)
 
 			k8sRequestProvider := &metrics.K8sRequestsCountProvider{}
 			cm := NewManager(
 				"default",
-				f.kubeclient,
-				f.client,
+				c.kube,
+				c.argoproj,
 				dynamicClient,
-				smifake.NewSimpleClientset(),
-				&discoveryfake.FakeDiscovery{},
+				c.smi,
+				c.discovery,
 				k8sI.Apps().V1().ReplicaSets(),
 				k8sI.Core().V1().Services(),
 				ingressWrapper,
@@ -307,21 +415,18 @@ func TestObjectToUnstructured(t *testing.T) {
 }
 
 func TestNewAnalysisManager(t *testing.T) {
-	f := newFixture(t)
+	c := newAPIClients(t)
 
-	i := informers.NewSharedInformerFactory(f.client, noResyncPeriodFunc())
-	k8sI := kubeinformers.NewSharedInformerFactory(f.kubeclient, noResyncPeriodFunc())
+	i := informers.NewSharedInformerFactory(c.argoproj, noResyncPeriodFunc())
+	k8sI := kubeinformers.NewSharedInformerFactory(c.kube, noResyncPeriodFunc())
 
-	scheme := runtime.NewScheme()
-	listMapping := map[schema.GroupVersionResource]string{}
-	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listMapping)
-	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(c.dynamic, 0)
 
 	k8sRequestProvider := &metrics.K8sRequestsCountProvider{}
 	cm := NewAnalysisManager(
 		"default",
-		f.kubeclient,
-		f.client,
+		c.kube,
+		c.argoproj,
 		k8sI.Batch().V1().Jobs(),
 		k8sI.Core().V1().Pods(),
 		i.Argoproj().V1alpha1().AnalysisRuns(),

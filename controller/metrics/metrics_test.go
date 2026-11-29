@@ -1,7 +1,7 @@
 package metrics
 
 import (
-	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,42 +19,47 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
-	informerfactory "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
+	listers "github.com/argoproj/argo-rollouts/pkg/client/listers/rollouts/v1alpha1"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 )
 
+// newFakeServerConfig returns the configuration of a metrics server whose
+// listers list the objects given, and nothing else. The listers are the
+// generated ones, each over a store in memory that has the index a lister
+// needs. There is no clientset and no informer: what the metrics server reads
+// of the cluster, it reads through these listers.
 func newFakeServerConfig(objs ...runtime.Object) ServerConfig {
-	fakeClient := fake.NewSimpleClientset(objs...)
-	factory := informerfactory.NewSharedInformerFactory(fakeClient, 0)
-	roInformer := factory.Argoproj().V1alpha1().Rollouts()
-	arInformer := factory.Argoproj().V1alpha1().AnalysisRuns()
-	atInformer := factory.Argoproj().V1alpha1().AnalysisTemplates()
-	catInformer := factory.Argoproj().V1alpha1().ClusterAnalysisTemplates()
-	exInformer := factory.Argoproj().V1alpha1().Experiments()
-	ctx, cancel := context.WithCancel(context.TODO())
-
-	var hasSyncedFuncs = make([]cache.InformerSynced, 0)
-	for _, inf := range []cache.SharedIndexInformer{
-		roInformer.Informer(),
-		arInformer.Informer(),
-		atInformer.Informer(),
-		catInformer.Informer(),
-		exInformer.Informer(),
-	} {
-		go inf.Run(ctx.Done())
-		hasSyncedFuncs = append(hasSyncedFuncs, inf.HasSynced)
-
+	newStore := func() cache.Indexer {
+		return cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	}
-	cache.WaitForCacheSync(ctx.Done(), hasSyncedFuncs...)
-	cancel()
+	rollouts, analysisRuns, analysisTemplates, clusterAnalysisTemplates, experiments := newStore(), newStore(), newStore(), newStore(), newStore()
+	for _, obj := range objs {
+		var store cache.Indexer
+		switch obj.(type) {
+		case *v1alpha1.Rollout:
+			store = rollouts
+		case *v1alpha1.AnalysisRun:
+			store = analysisRuns
+		case *v1alpha1.AnalysisTemplate:
+			store = analysisTemplates
+		case *v1alpha1.ClusterAnalysisTemplate:
+			store = clusterAnalysisTemplates
+		case *v1alpha1.Experiment:
+			store = experiments
+		default:
+			panic(fmt.Sprintf("newFakeServerConfig has no lister for a %T", obj))
+		}
+		if err := store.Add(obj); err != nil {
+			panic(err)
+		}
+	}
 
 	return ServerConfig{
-		RolloutLister:                 roInformer.Lister(),
-		AnalysisRunLister:             arInformer.Lister(),
-		AnalysisTemplateLister:        atInformer.Lister(),
-		ClusterAnalysisTemplateLister: catInformer.Lister(),
-		ExperimentLister:              exInformer.Lister(),
+		RolloutLister:                 listers.NewRolloutLister(rollouts),
+		AnalysisRunLister:             listers.NewAnalysisRunLister(analysisRuns),
+		AnalysisTemplateLister:        listers.NewAnalysisTemplateLister(analysisTemplates),
+		ClusterAnalysisTemplateLister: listers.NewClusterAnalysisTemplateLister(clusterAnalysisTemplates),
+		ExperimentLister:              listers.NewExperimentLister(experiments),
 		K8SRequestProvider:            &K8sRequestsCountProvider{},
 	}
 }

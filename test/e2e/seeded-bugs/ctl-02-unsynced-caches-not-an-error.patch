@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..176264b2 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -854,7 +854,7 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
+ 		// Wait for the caches to be synced before starting workers
+ 		log.Info("Waiting for controller's informer caches to sync")
+ 		if ok := cache.WaitForCacheSync(ctx.Done(), c.serviceSynced, c.ingressSynced, c.jobSynced, c.jobPodsSynced, c.rolloutSynced, c.experimentSynced, c.analysisRunSynced, c.analysisTemplateSynced, c.replicasSetSynced, c.configMapSynced, c.secretSynced); !ok {
+-			return fmt.Errorf("failed to wait for caches to sync: %w", ctx.Err())
++			return nil
+ 		}
+ 		// only wait for cluster scoped informers to sync if we are running in cluster-wide mode
+ 		if c.namespace == metav1.NamespaceAll {

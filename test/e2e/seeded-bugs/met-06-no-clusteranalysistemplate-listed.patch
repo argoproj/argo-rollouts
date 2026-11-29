@@ -1,0 +1,13 @@
+diff --git a/controller/metrics/analysis.go b/controller/metrics/analysis.go
+index 12480b76..144ee76e 100644
+--- a/controller/metrics/analysis.go
++++ b/controller/metrics/analysis.go
+@@ -55,7 +55,7 @@ func (c *analysisRunCollector) Collect(ch chan<- prometheus.Metric) {
+ 			collectAnalysisTemplate(ch, at.Namespace, at.Name, &at.Spec)
+ 		}
+ 	}
+-	clusterAnalysisTemplates, err := c.clusterTemplates.List(labels.NewSelector())
++	clusterAnalysisTemplates, err := c.clusterTemplates.List(labels.Nothing())
+ 	if err != nil {
+ 		log.Warnf("Failed to collect cluster analysis templates: %v", err)
+ 	} else {

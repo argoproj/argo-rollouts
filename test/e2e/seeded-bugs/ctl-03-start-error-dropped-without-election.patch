@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..8f9a3431 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -736,7 +736,7 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
+ 	if !electOpts.LeaderElect {
+ 		log.Info("Leader election is turned off. Running in single-instance mode")
+ 		if err := c.startLeading(leadCtx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness); err != nil {
+-			return err
++			log.Error(err)
+ 		}
+ 		<-ctx.Done()
+ 		return nil

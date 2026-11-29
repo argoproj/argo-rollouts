@@ -185,6 +185,24 @@ type Manager struct {
 	istioPrimaryDynamicClient            dynamic.Interface
 
 	onlyAnalysisMode bool
+
+	// The two things that leading asks of the cluster outside of the informers and the
+	// controllers. They are functions so that a test of Run can answer them itself; the
+	// constructors set them to ask the cluster.
+
+	// newLeaseLock returns the lock that leader election is held with.
+	newLeaseLock func(name, namespace, identity string) resourcelock.Interface
+	// istioExists reports whether the cluster has Istio. Not used in analysis-only mode.
+	istioExists func() bool
+}
+
+// clusterLeaseLock is the lock of the controllers that share a cluster: a Lease of that name.
+func (c *Manager) clusterLeaseLock(name, namespace, identity string) resourcelock.Interface {
+	return &resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Client:     c.kubeClientSet.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
+	}
 }
 
 // NewAnalysisManager returns a new manager that only runs the analysis controller. It exits the
@@ -313,6 +331,7 @@ func newAnalysisManager(
 		jobInformerFactory:            jobInformerFactory,
 		onlyAnalysisMode:              true,
 	}
+	cm.newLeaseLock = cm.clusterLeaseLock
 
 	_, err := rolloutsConfig.InitializeConfig(kubeclientset, defaults.DefaultRolloutsConfigMapName)
 	if err != nil {
@@ -623,6 +642,8 @@ func newManager(
 		notificationConfigMapInformerFactory: notificationConfigMapInformerFactory,
 		notificationSecretInformerFactory:    notificationSecretInformerFactory,
 	}
+	cm.newLeaseLock = cm.clusterLeaseLock
+	cm.istioExists = func() bool { return istioutil.DoesIstioExist(cm.istioPrimaryDynamicClient, cm.namespace) }
 
 	_, err := rolloutsConfig.InitializeConfig(kubeclientset, defaults.DefaultRolloutsConfigMapName)
 	if err != nil {
@@ -745,10 +766,7 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
 		leadErr  error
 	)
 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
-		Lock: &resourcelock.LeaseLock{
-			LeaseMeta: metav1.ObjectMeta{Name: lockName, Namespace: electOpts.LeaderElectionNamespace}, Client: c.kubeClientSet.CoordinationV1(),
-			LockConfig: resourcelock.ResourceLockConfig{Identity: id},
-		},
+		Lock:            c.newLeaseLock(lockName, electOpts.LeaderElectionNamespace, id),
 		ReleaseOnCancel: false, // We can not set this to true because our context is sent on sig which means our code
 		// is still running prior to calling cancel. We would need to shut down and then call cancel in order to set this to true.
 		LeaseDuration: electOpts.LeaderElectionLeaseDuration,
@@ -829,7 +847,7 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
 		}
 
 		// Check if Istio installed on cluster before starting dynamicInformerFactory
-		if istioutil.DoesIstioExist(c.istioPrimaryDynamicClient, c.namespace) {
+		if c.istioExists() {
 			c.istioDynamicInformerFactory.Start(ctx.Done())
 		}
 

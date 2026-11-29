@@ -13,12 +13,12 @@ dropped.
 | | |
 |---|---|
 | Unit tests before | 12 tests in `ingress/alb_test.go` and `ingress/ingress_test.go`. All got their Controller from a function that called `NewController` on two fake clientsets with informers, and read the actions the fake clientset recorded |
-| Unit tests now | The same 12, bodies unchanged. The function they call puts a Controller together that has no clientset and no informer. The controller reaches Ingresses through an interface of two methods, which the function now implements itself: it finds an Ingress in a list and writes an update down |
+| Unit tests now | The same 12, bodies unchanged. The function they call puts a Controller together that has no clientset and no informer. The controller reaches Ingresses through an interface of two methods, which the function now implements itself: it finds an Ingress in a list and writes an update down, and refuses the two kinds of update that the fake clientset refused. One test is new, after the review: `TestNewController`, for what the 12 no longer show of `NewController` |
 | Production code | The index of Rollouts by Ingress is a function, so that the tests use the one the controller uses. Nothing else. No change in behaviour |
 | Tests on a cluster | 4 new tests in `test/e2e/ingress_controller_test.go`. 2 run by default; 2 are skipped as known failures of the controller. None needs an ingress controller of AWS or nginx in the cluster: only the Ingress objects are looked at |
 
 `test/migration-ledger.yaml` has a row per test, and CI checks it: all 12
-stay as unit tests; 6 of the rows also name a cluster test.
+stay as unit tests; 7 of the rows also name a cluster test.
 
 ## The evidence
 
@@ -26,20 +26,20 @@ stay as unit tests; 6 of the rows also name a cluster test.
 |---|---|---|
 | Every test accounted for | 12 rows for 12 tests, none dropped | `test/migration-ledger.yaml`, `ledger-check` in CI |
 | No test body changed | 12 identical to upstream | `bodydiff -dir ingress` in CI |
-| Seeded bugs, unit tests before and after | 12 patches. The unit tests catch the same 11, with the same tests, on fake clientsets and now | `seeded-bugs.md` |
-| Seeded bugs, on a cluster | Tests on a cluster catch 7 of the 12, the one that no unit test catches among them. None is caught by nothing | `seeded-bugs.md` |
-| The new cluster tests, repeated | The 4 by name, three times, reruns off: the 2 passed every time, the slower in 5 seconds; the 2 known failures failed every time | fork run 46216368130 |
-| The whole suite | Passes on Kubernetes 1.34 to 1.37 in 330 to 487 seconds per version, 205 tests, with the tests of this package and of `service` in it. One test passed at its second attempt, on 1.34: `TestCanaryBackgroundAnalysisInvalidImageJob`, as in earlier runs | fork run 46218586136 |
-| Independent review | Under way when this was written, for this package and `service` together | |
+| Seeded bugs, unit tests before and after | 20 patches, 8 of them mutants of the independent review. The unit tests catch the same 19, on fake clientsets and now | `seeded-bugs.md` |
+| Seeded bugs, on a cluster | Tests on a cluster catch 16 of the 20, the one that no unit test catches among them. No patch is caught by nothing | `seeded-bugs.md`, fork run 46222007293 |
+| The new cluster tests, repeated | The 4 by name, three times, reruns off: the 2 passed every time, the slower in 10 seconds; the 2 known failures failed every time | fork run 46221593724 |
+| The whole suite | Passes on Kubernetes 1.34 to 1.37 in 326 to 433 seconds per version, 206 tests, with the tests of this package and of `service` in it. One test passed at its second attempt, on 1.34: `TestBlueGreenUpdate` | fork run 46222618627 |
+| Independent review | 10 findings, for this package and `service` together. What was done about each is at the end of the review | `../service-ingress-controller/behaviour-analysis.md` |
 
 Statement coverage of `ingress/`:
 
 | Tests | Statements executed |
 |---|---|
 | Unit tests upstream, on fake clientsets | 106 of 117, 90.6% |
-| Unit tests now | 102 of 118, 86.4% |
+| Unit tests now | 108 of 118, 91.5% |
 | The e2e tests before the new ones (run 46214337360) | 68 of 117, 58.1% |
-| The e2e tests now (run 46218586136) | 110 of 118, 93.2% |
+| The e2e tests now (run 46222618627) | 110 of 118, 93.2% |
 | The e2e tests and the unit tests | 111 of 118, 94.1% |
 
 The unit tests run the controller on `extensions/v1beta1` Ingresses, which
@@ -79,5 +79,6 @@ Ingress alone.
 | File | What |
 |---|---|
 | `../service-ingress-controller/survey.md` | The tests of `service`, `ingress` and `controller`, one row each, before anything was written. By a separate agent |
-| `seeded-bugs.md` | The 12 patches against the unit tests, before and after, and the tests on a cluster |
+| `seeded-bugs.md` | The 20 patches against the unit tests, before and after, and the tests on a cluster |
+| `../service-ingress-controller/behaviour-analysis.md` | The independent review of this package and `service`, as it was written, and what was done about each of its findings |
 | `results.md` | This page |

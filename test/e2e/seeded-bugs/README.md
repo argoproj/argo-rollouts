@@ -208,6 +208,11 @@ against the unit tests as they are now, and against the e2e tests; the table
 of which caught which is in `test/migration-reports/service/seeded-bugs.md`.
 They have no result in the `killmatrix` baseline.
 
+`svc-13` to `svc-24` came later. They are mutants of the independent review
+of this migration (`test/migration-reports/service-ingress-controller/behaviour-analysis.md`),
+which found them caught by the unit tests on the fake clientset and by no
+unit test after; the name in brackets is the review's.
+
 To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
 and `e2e_test_options` set to `-run Service`.
 
@@ -247,6 +252,11 @@ against the unit tests as they are now, and against the e2e tests; the table
 of which caught which is in `test/migration-reports/ingress/seeded-bugs.md`.
 They have no result in the `killmatrix` baseline.
 
+`ing-13` to `ing-20` came later. They are mutants of the independent review
+of this migration (`test/migration-reports/service-ingress-controller/behaviour-analysis.md`),
+which found them caught by the unit tests on the fake clientset and by no
+unit test after; the name in brackets is the review's.
+
 To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
 and `e2e_test_options` set to `-run Ingress`.
 
@@ -272,3 +282,70 @@ and `e2e_test_options` set to `-run Ingress`.
 | `ing-18-ingress-queue-not-set` | `ingress/ingress.go` | [I-W7] NewController leaves the Controller without its queue of Ingresses. |
 | `ing-19-update-in-another-namespace` | `ingress/alb.go` | [I-U1] The reset of an ALB Ingress is sent to another namespace than the Ingress's. |
 | `ing-20-update-without-name` | `ingress/alb.go` | [I-U2] The reset of an ALB Ingress is sent as an Ingress with the spec and the annotations and no name. |
+
+## The patches for the Manager (`ctl-*`)
+
+These were written when the tests of the `controller` package were taken off
+the fake clientsets. They are mistakes in how the Manager runs: leader
+election, the start of the controllers, and what `Run` returns. Each was run
+against the unit tests of the package before that change and after it; the
+table is in `test/migration-reports/controller/seeded-bugs.md`. "Before" is
+commit `2e5844a4` of this branch and not upstream: 5 of the 12 tests, among
+them all that catch one of these patches, and the code that returns errors
+where upstream ends the process, are of this branch. A patch is the mistake
+in the code as it is now; where the change moved the line, the run before
+has the same mistake in the line as it was (`ctl-10`, `ctl-11`, `ctl-12`,
+`ctl-15`, `ctl-19`), since the patch itself does not apply there. They have
+no result in the `killmatrix` baseline.
+
+`ctl-16` to `ctl-20` came later, from the mutants of the independent review
+of the change (`test/migration-reports/controller/behaviour-analysis.md`);
+the name in brackets is the review's. `ctl-16` is not in the Manager's code.
+
+To run them on a cluster, dispatch the workflow with `e2e_seeded_bugs` set to
+their names and `e2e_test_options` set to one quick test. The controller
+inside the test binary runs without leader election; the patches about the
+Lease show only with `e2e_controller` set to `external`.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `ctl-01-empty-lease-namespace-accepted` | `controller/controller.go` | Leader election without a namespace for the Lease is not refused. |
+| `ctl-02-unsynced-caches-not-an-error` | `controller/controller.go` | Caches that are not synced when the context is done are not an error: the manager says it started. |
+| `ctl-03-start-error-dropped-without-election` | `controller/controller.go` | Without leader election the error of starting is dropped. |
+| `ctl-04-failed-leader-keeps-the-lease` | `controller/controller.go` | The line that makes a leader give up the Lease when it cannot start its controllers is gone. Nothing can observe it: the start fails only when its context is done, and then the leader election is over anyway. |
+| `ctl-05-start-not-waited-for` | `controller/controller.go` | With leader election Run does not wait for the start of the controllers to return before it reads its error. |
+| `ctl-06-healthz-server-not-shut-down` | `controller/controller.go` | Run returns without shutting the health server down. |
+| `ctl-07-metrics-server-not-shut-down` | `controller/controller.go` | Run returns without shutting the metrics server down. |
+| `ctl-08-lost-lease-is-an-error` | `controller/controller.go` | Run returns an error when the Lease is lost. |
+| `ctl-09-lock-name-without-instance-id` | `controller/controller.go` | The Lease is the one of a controller without an instance ID, whatever the instance ID. |
+| `ctl-10-lease-in-the-watched-namespace` | `controller/controller.go` | The Lease is looked for in the namespace the controller watches, not in the one of the leader election. |
+| `ctl-11-lease-name-and-namespace-swapped` | `controller/controller.go` | The Lease is asked for with its name as the namespace and its namespace as the name. |
+| `ctl-12-istio-always-there` | `controller/controller.go` | The manager takes every cluster for one with Istio. |
+| `ctl-13-single-instance-returns-at-once` | `controller/controller.go` | Without leader election Run returns as soon as the controllers are started. |
+| `ctl-14-run-drops-its-error` | `controller/controller.go` | Run returns nil whatever kept it from leading. |
+| `ctl-15-lock-holder-is-not-the-identity` | `controller/controller.go` | The Lease is asked for with another holder than the identity the manager made for itself. |
+| `ctl-16-istio-workers-cannot-start` | `rollout/trafficrouting/istio/controller.go` | [X01] The rollout controller panics when it has found Istio and starts its Istio workers. Not a mistake of the Manager: the Manager's tests ran this path on the fake clientsets and do not run it now. |
+| `ctl-17-kube-informers-not-started` | `controller/controller.go` | [S03] The Manager does not start the informers of its kube factory. |
+| `ctl-18-same-identity-for-every-instance` | `controller/controller.go` | [L08] Every Manager asks for the Lease as the same holder, whatever host and process it is. |
+| `ctl-19-istio-never-there` | `controller/controller.go` | [C17] The Manager takes every cluster for one without Istio. |
+| `ctl-20-informers-without-stop-channel` | `controller/controller.go` | [S19] The informers of the kube factory are started with no stop channel: they outlive the run. |
+
+## The patches for the metrics server (`met-*`)
+
+These were written when the tests of `controller/metrics` were taken off the
+fake clientset. Each was run against the tests of the package as they are
+upstream and as they are now; the table is in
+`test/migration-reports/controller/seeded-bugs.md`. They have no result in
+the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `met-01-available-replicas-are-all-replicas` | `controller/metrics/rollouts.go` | The gauge of available replicas of a Rollout shows all its replicas. |
+| `met-02-paused-phase-from-progressing` | `controller/metrics/rollouts.go` | The gauge of the Paused phase of a Rollout is set when the Rollout is Progressing. |
+| `met-03-no-rollout-listed` | `controller/metrics/rollouts.go` | The collector of Rollouts lists none. |
+| `met-04-no-analysisrun-listed` | `controller/metrics/analysis.go` | The collector of AnalysisRuns lists none. |
+| `met-05-no-analysistemplate-listed` | `controller/metrics/analysis.go` | The collector of AnalysisTemplates lists none. |
+| `met-06-no-clusteranalysistemplate-listed` | `controller/metrics/analysis.go` | The collector of ClusterAnalysisTemplates lists none. |
+| `met-07-no-experiment-listed` | `controller/metrics/experiments.go` | The collector of Experiments lists none. |
+| `met-08-failed-phase-from-error` | `controller/metrics/analysis.go` | The gauge of the Failed phase of an AnalysisRun is set when the run is in Error. |
+| `met-09-experiment-info-is-zero` | `controller/metrics/experiments.go` | The info gauge of an Experiment is 0. |

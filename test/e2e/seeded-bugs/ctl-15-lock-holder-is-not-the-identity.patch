@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..50ff3275 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -201,7 +201,7 @@ func (c *Manager) clusterLeaseLock(name, namespace, identity string) resourceloc
+ 	return &resourcelock.LeaseLock{
+ 		LeaseMeta:  metav1.ObjectMeta{Name: name, Namespace: namespace},
+ 		Client:     c.kubeClientSet.CoordinationV1(),
+-		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
++		LockConfig: resourcelock.ResourceLockConfig{Identity: name},
+ 	}
+ }
+ 

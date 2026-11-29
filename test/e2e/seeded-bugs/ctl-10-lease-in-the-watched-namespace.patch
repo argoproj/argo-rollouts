@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..a53fb39f 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -766,7 +766,7 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
+ 		leadErr  error
+ 	)
+ 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+-		Lock:            c.newLeaseLock(lockName, electOpts.LeaderElectionNamespace, id),
++		Lock:            c.newLeaseLock(lockName, c.namespace, id),
+ 		ReleaseOnCancel: false, // We can not set this to true because our context is sent on sig which means our code
+ 		// is still running prior to calling cancel. We would need to shut down and then call cancel in order to set this to true.
+ 		LeaseDuration: electOpts.LeaderElectionLeaseDuration,

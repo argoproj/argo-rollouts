@@ -103,7 +103,9 @@ lookup, and with A that stays saved.
 - **To add with the fix:** unit tests in `service/` for a Service without
   the hash that a Rollout names, with and without the annotation: the
   Rollout is enqueued. No unit test has such a Service today; the seeded bug
-  `svc-01`, which removes the early return, is caught by none.
+  `svc-01`, which removes the early return, is caught by none. On a cluster
+  `TestServicesNobodyManages` catches it (fork run 46221598525), by its
+  Service with the annotation and no hash.
 
 ## How to validate the fix
 

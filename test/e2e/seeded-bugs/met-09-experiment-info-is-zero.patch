@@ -1,0 +1,13 @@
+diff --git a/controller/metrics/experiments.go b/controller/metrics/experiments.go
+index fcb0c5b6..888525b6 100644
+--- a/controller/metrics/experiments.go
++++ b/controller/metrics/experiments.go
+@@ -44,7 +44,7 @@ func collectExperiments(ch chan<- prometheus.Metric, ex *v1alpha1.Experiment) {
+ 	}
+ 	calculatedPhase := ex.Status.Phase
+ 
+-	addGauge(MetricExperimentInfo, 1, string(calculatedPhase))
++	addGauge(MetricExperimentInfo, 0, string(calculatedPhase))
+ 
+ 	// DEPRECATED
+ 	addGauge(MetricExperimentPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhasePending || calculatedPhase == ""), string("Pending"))

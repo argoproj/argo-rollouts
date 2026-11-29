@@ -1,0 +1,12 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..c5653733 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -798,7 +798,6 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
+ 
+ 	// Do returns once a startLeading that had begun has returned, and keeps one that had not
+ 	// begun from beginning now that the leader election is over. leadErr is final after it.
+-	leadOnce.Do(func() {})
+ 	return leadErr
+ }
+ 

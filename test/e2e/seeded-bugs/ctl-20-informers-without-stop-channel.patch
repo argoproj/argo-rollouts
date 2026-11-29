@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..b5f2120a 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -815,7 +815,7 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
+ 	if !c.namespaced {
+ 		c.clusterDynamicInformerFactory.Start(ctx.Done())
+ 	}
+-	c.kubeInformerFactory.Start(ctx.Done())
++	c.kubeInformerFactory.Start(nil)
+ 	if c.replicaSetInformerFactory != nil {
+ 		c.replicaSetInformerFactory.Start(ctx.Done())
+ 	}

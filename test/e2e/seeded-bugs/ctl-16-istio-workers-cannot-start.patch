@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/istio/controller.go b/rollout/trafficrouting/istio/controller.go
+index c85c4bc1..f7bd7b0e 100644
+--- a/rollout/trafficrouting/istio/controller.go
++++ b/rollout/trafficrouting/istio/controller.go
+@@ -140,6 +140,7 @@ func (c *IstioController) Run(ctx context.Context) {
+ 	cache.WaitForCacheSync(ctx.Done(), c.VirtualServiceInformer.HasSynced, c.DestinationRuleInformer.HasSynced)
+ 
+ 	log.Info("Starting istio workers")
++	log.Panic("istio workers cannot be started")
+ 	wg := sync.WaitGroup{}
+ 	for i := 0; i < destinationRuleWorkers; i++ {
+ 		wg.Add(1)

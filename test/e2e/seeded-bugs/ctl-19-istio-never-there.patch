@@ -1,0 +1,13 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..c3f47f85 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -643,7 +643,7 @@ func newManager(
+ 		notificationSecretInformerFactory:    notificationSecretInformerFactory,
+ 	}
+ 	cm.newLeaseLock = cm.clusterLeaseLock
+-	cm.istioExists = func() bool { return istioutil.DoesIstioExist(cm.istioPrimaryDynamicClient, cm.namespace) }
++	cm.istioExists = func() bool { return istioutil.DoesIstioExist(cm.istioPrimaryDynamicClient, cm.namespace) && false }
+ 
+ 	_, err := rolloutsConfig.InitializeConfig(kubeclientset, defaults.DefaultRolloutsConfigMapName)
+ 	if err != nil {

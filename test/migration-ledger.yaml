@@ -528,3 +528,128 @@ ingress:
       The test starts and stops the controller and asserts nothing. While
       its fixture called NewController it failed for a Controller without a
       queue; TestNewController asserts the queue.
+
+# The unit tests of controller/ stay, all 7 that the package has upstream,
+# under their names. Three never used a clientset. The two that run a Manager
+# keep their bodies; the Manager they get from the fixture has no clientset
+# any more. The two that call NewManager and NewAnalysisManager cannot do
+# without something that answers a read: see
+# test/migration-reports/controller/body-exceptions.yaml.
+#
+# The package has more tests, in controller/options_test.go, that were
+# written on this branch with the code they test (NewManagerFromOptions, and
+# a Run that returns its errors). They are not upstream, so they have no row
+# of their own and their bodies are compared with nothing; each is named on
+# the row of the upstream test whose ground it covers. Three of them ran
+# their Manager on the fake clientsets of the old fixture until this change:
+# TestRunReturnsLeaderElectionErrors, TestRunReturnsErrorWhenCachesDoNotSync
+# and TestRunReturnsNilWhenLeaseIsLost. What changed in their bodies is in
+# test/migration-reports/controller/body-exceptions.yaml.
+controller:
+  # controller/controller_test.go
+  TestNewManager:
+    unit: controller:TestNewManager, controller:TestNewManagerFromOptions, controller:TestNewManagerFromOptionsReturnsErrors, controller:TestManagerAsksItsCluster
+    note: >-
+      The test stays, on real clients for a server that only knows its
+      version in place of five fakes. NewManager has no caller but this
+      test: the binary and the harness of the e2e tests build their Manager
+      with NewManagerFromOptions, which the three other tests are about.
+  TestObjectToUnstructured:
+    unit: controller:TestObjectToUnstructured
+  TestNewAnalysisManager:
+    unit: controller:TestNewAnalysisManager, controller:TestNewManagerFromOptions
+    note: >-
+      As TestNewManager. NewAnalysisManager has no caller but this test;
+      TestNewManagerFromOptions builds the analysis-only Manager the way the
+      binary does.
+  TestPrimaryController:
+    unit: controller:TestPrimaryController, controller:TestRunTakesTheLeaseOfItsInstance, controller:TestRunReturnsLeaderElectionErrors, controller:TestRunReturnsNilWhenLeaseIsLost
+    note: >-
+      The test runs a Manager with leader election for five seconds and
+      asserts nothing. The fake clientset was its Lease; now the lock is a
+      record in the test. The three other tests assert what this one only
+      ran: which lock the Manager asks for and as whom, that it becomes its
+      holder and goes on to start its controllers; that leader election
+      that cannot be set up is an error; and that Run returns when the Lease
+      is lost. One thing this test ran and no test of the package runs any
+      more: the rollout controller, started by the Manager, found Istio on
+      the fake dynamic client and started its Istio workers. That path is
+      run by rollout/trafficrouting/istio:TestRun, which stands on fake
+      clientsets itself and has to keep a run of it when it is migrated.
+  TestPrimaryControllerSingleInstanceWithShutdown:
+    unit: controller:TestPrimaryControllerSingleInstanceWithShutdown, controller:TestRunReturnsErrorWhenCachesDoNotSync, controller:TestRunStartsItsInformersAndRunsUntilItsContextIsDone, controller:TestRunStartsTheIstioInformersOnlyWithIstio, controller:TestRunAnalysisOnly
+    note: >-
+      The test runs a Manager without leader election for five seconds and
+      asserts nothing. The other four assert what Run returns when it cannot
+      start; that it starts each of its informer factories once and does not
+      return before its context is done; that the informers for Istio are
+      started when the Manager's answer to "does the cluster have Istio" is
+      yes and not otherwise (the Manager of the old fixture always found
+      Istio, and nothing looked; the answer itself is asserted of a real
+      Manager by TestManagerAsksItsCluster); and that a Manager for the
+      analysis controller alone runs. The same Istio path of the rollout
+      controller as in TestPrimaryController is no longer run by this test.
+      That a Manager starts and stops against a real cluster
+      is checked on every e2e run by the harness, not by a test: it fails
+      the run when the Manager has not started or returns an error when it
+      is stopped (test/fixtures/controller.go).
+  TestLeaseLockName:
+    unit: controller:TestLeaseLockName
+  # controller/healthz_test.go
+  TestHealthzServer:
+    unit: controller:TestHealthzServer
+
+# The unit tests of controller/metrics stay, all 21, with the bodies they
+# have upstream. One function changed under them, newFakeServerConfig: it
+# built the listers of the metrics server on informers of a fake clientset,
+# and now builds the same generated listers over stores in memory. Nothing
+# in the package uses a fake clientset. (bodydiff -dir controller compares
+# these bodies too.)
+controller/metrics:
+  # controller/metrics/analysis_test.go
+  TestCollectAnalysisRuns:
+    unit: controller/metrics:TestCollectAnalysisRuns
+  TestIncAnalysisRunReconcile:
+    unit: controller/metrics:TestIncAnalysisRunReconcile
+  TestAnalysisTemplateDescribe:
+    unit: controller/metrics:TestAnalysisTemplateDescribe
+  # controller/metrics/client_test.go
+  TestIncKubernetesRequest:
+    unit: controller/metrics:TestIncKubernetesRequest
+  # controller/metrics/experiment_test.go
+  TestCollectExperiments:
+    unit: controller/metrics:TestCollectExperiments
+  TestIncExperimentReconcile:
+    unit: controller/metrics:TestIncExperimentReconcile
+  # controller/metrics/metrics_test.go
+  TestIncError:
+    unit: controller/metrics:TestIncError
+  TestVersionInfo:
+    unit: controller/metrics:TestVersionInfo
+  TestRemove:
+    unit: controller/metrics:TestRemove
+  TestEmitRolloutDuration_Promoted:
+    unit: controller/metrics:TestEmitRolloutDuration_Promoted
+  TestEmitRolloutDuration_ManuallyPromoted:
+    unit: controller/metrics:TestEmitRolloutDuration_ManuallyPromoted
+  TestEmitRolloutDuration_Aborted:
+    unit: controller/metrics:TestEmitRolloutDuration_Aborted
+  TestEmitRolloutDuration_Superseded:
+    unit: controller/metrics:TestEmitRolloutDuration_Superseded
+  TestEmitRolloutDuration_WithManualPause:
+    unit: controller/metrics:TestEmitRolloutDuration_WithManualPause
+  TestEmitRolloutDuration_NilDurationStatus:
+    unit: controller/metrics:TestEmitRolloutDuration_NilDurationStatus
+  TestEmitRolloutDuration_NilRolloutStartedAt:
+    unit: controller/metrics:TestEmitRolloutDuration_NilRolloutStartedAt
+  TestEmitRolloutDuration_NilFinishedAt:
+    unit: controller/metrics:TestEmitRolloutDuration_NilFinishedAt
+  # controller/metrics/rollout_test.go
+  TestCollectRollouts:
+    unit: controller/metrics:TestCollectRollouts
+  TestIncRolloutReconcile:
+    unit: controller/metrics:TestIncRolloutReconcile
+  TestGetStrategyAndTrafficRouter:
+    unit: controller/metrics:TestGetStrategyAndTrafficRouter
+  TestIncRolloutEvents:
+    unit: controller/metrics:TestIncRolloutEvents
