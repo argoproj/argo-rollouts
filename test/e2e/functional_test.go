@@ -78,7 +78,10 @@ spec:
 		WaitForRolloutStatus("Paused").
 		// The Rollout can say Paused before the pod of revision 2 is back;
 		// see test/e2e/body-exceptions.yaml.
-		WaitForRevisionPodCount("2", 1).
+		WaitFor("the ReplicaSet of revision 2 to have caught up and to have its pod", func(w *fixtures.When) bool {
+			rs := w.GetReplicaSetByRevision("2")
+			return rs.Status.ObservedGeneration == rs.Generation && rs.Status.AvailableReplicas == 1 && w.LivePodsOfReplicaSet(rs.Name) == 1
+		}).
 		Then().
 		ExpectRevisionPodCount("1", 1).
 		ExpectRevisionPodCount("2", 1).

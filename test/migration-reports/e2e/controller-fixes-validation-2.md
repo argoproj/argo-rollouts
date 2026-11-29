@@ -132,13 +132,35 @@ One more full run, 46304065633 at `83b1fef6`, passed on all four versions
 `TestRolloutAbortRetryPromote` again, on 1.36, with the same failure as in
 the run before.
 
-So all eight runs of the whole suite on four versions that this page lists
-have passed, and six of them needed a second attempt for one to four tests.
-Three tests did so in two runs; the others were different ones each time.
+So the eight runs of the whole suite on four versions that this page lists
+up to here have passed, and six of them needed a second attempt for one to
+four tests. Three tests did so in two runs; the others were different ones
+each time.
 The four tests of the table above were changed after that, each for the
 reason given in `test/e2e/body-exceptions.yaml`, and the list of events is
-now read until its last entries are there (`ExpectRolloutEvents`). The
-change is not run on a cluster at the time of writing. The 1.35 job of 46299310891 took 667 seconds, over the
+now read until its last entries are there (`ExpectRolloutEvents`).
+
+After that change, at `ea6307e6`: a full run (46307514215) passed on all four
+versions (359, 370, 431 and 470 seconds); the four tests passed on the first
+attempt in every job, and `TestCanaryProgressDeadlineExceededWithPause`
+took 48 to 60 seconds where it had taken more than two minutes. One other
+test was run twice, `TestExperimentAnalysisRunMissingFromCache` on 1.34
+(90 seconds were not enough for the Experiment to end; it has done that
+once before, in run 46222821886). Before it, a full run at `2c7e1786`
+(46306329357) had passed on all four versions with two tests run twice on
+1.34, `TestRolloutAbortRetryPromote` a third time and
+`TestCanaryBackgroundAnalysisInvalidImageJob`.
+
+A run of the changed tests on their own, five times with reruns off
+(46308334869, at `e08e7f37`), showed that the wait added to
+`TestRolloutAbortRetryPromote` was not enough: the test failed in 2 of the 5
+passes, the wait having been met by the pod that was about to be deleted.
+The other tests passed 5 of 5. The wait is now for the ReplicaSet to have
+caught up; that one is not run on a cluster at the time of writing. What
+the controller does there, counting a step as done on what a ReplicaSet
+reported before its last change, is written down with the test's reason in
+`test/e2e/body-exceptions.yaml` and has a case in
+`TestCompletedCurrentCanaryStep`. The 1.35 job of 46299310891 took 667 seconds, over the
 ten minutes the suite is meant to stay under, because the test it ran twice
 takes more than two minutes each time.
 

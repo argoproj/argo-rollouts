@@ -247,6 +247,20 @@ func TestCompletedCurrentCanaryStep(t *testing.T) {
 			change: func(c *rolloutContext) { c.newRS.Status.AvailableReplicas = 0 },
 		},
 		{
+			// What the code does, and what TestRolloutAbortRetryPromote ran
+			// into on a cluster: the pods a ReplicaSet reports count although
+			// the report is older than the ReplicaSet's last change. After an
+			// abort that is retried at once, the canary ReplicaSet is back at
+			// its size while it still reports the pod that the abort is
+			// taking away, and the step counts as done.
+			name: "setWeight, with a canary ReplicaSet whose status is behind its last change", step: setWeight,
+			change: func(c *rolloutContext) {
+				c.newRS.Generation = 3
+				c.newRS.Status.ObservedGeneration = 1
+			},
+			want: true,
+		},
+		{
 			name: "setWeight, with the stable ReplicaSet not scaled down yet", step: setWeight,
 			change: func(c *rolloutContext) {
 				c.stableRS.Spec.Replicas = ptr.To[int32](10)

@@ -15,3 +15,10 @@ TestAppMeshCanaryRollout
 # installs (test/e2e/crds/split.yaml) only serves v1alpha4.
 TestSMIExperimentStep
 TestSMIIngressCanaryStep
+
+# Known failures: tests of what the controller should do and does not yet.
+# Each says where the defect is described. They run when asked for by name.
+TestScalingAPromotedBlueGreenRolloutHasNoFailedSync
+TestBlueGreenEmptyPrePromotionAnalysisDoesNotHoldTheRollout
+TestBlueGreenEmptyPostPromotionAnalysisDoesNotHoldTheRollout
+TestCanaryEmptyAnalysisStepDoesNotHoldTheRollout

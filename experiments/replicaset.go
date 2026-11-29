@@ -123,7 +123,6 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
 			// NOTE: we should only get here when the informer cache is stale and we already
 			// succeeded in creating this replicaset
 			createdRS = rs
-			err = nil
 			ec.log.Warnf("Claimed existing ReplicaSet %s with equivalent template spec", createdRS.Name)
 			break
 		}

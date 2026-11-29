@@ -306,6 +306,9 @@ func SweepTestNamespaces(ctx context.Context) error {
 		if err := releaseReplicaSets(ctx, sh, ns.Name); err != nil {
 			return err
 		}
+		if err := releaseRollouts(ctx, sh, ns.Name); err != nil {
+			return err
+		}
 		if ns.DeletionTimestamp != nil {
 			continue
 		}
@@ -348,6 +351,27 @@ func releaseReplicaSets(ctx context.Context, sh *sharedEnv, namespace string) er
 			continue
 		}
 		_, err := sh.kubeClient.AppsV1().ReplicaSets(namespace).Patch(ctx, rs.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
+		if err != nil && !k8serrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// releaseRollouts removes the finalizers of the Rollouts in a namespace.
+func releaseRollouts(ctx context.Context, sh *sharedEnv, namespace string) error {
+	rollouts, err := sh.rolloutClient.ArgoprojV1alpha1().Rollouts(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	for _, ro := range rollouts.Items {
+		if len(ro.Finalizers) == 0 {
+			continue
+		}
+		_, err := sh.rolloutClient.ArgoprojV1alpha1().Rollouts(namespace).Patch(ctx, ro.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return err
 		}

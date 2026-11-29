@@ -98,16 +98,22 @@ TestBlueGreenScaleDownDelay: >-
   expectations are unchanged. A wait can end sooner than the second the sleep
   took, so the expectations after it can come sooner than before.
 TestRolloutAbortRetryPromote: >-
-  After the retry and the wait for Paused, a wait for the pod of revision 2
-  was added before the two pod counts are asserted. In two full runs in a row
-  (fork runs 46299310891 on Kubernetes 1.34 and 46304065633 on 1.36) the
-  Rollout was Paused in the same second in which it was retried, and
-  "revision:2 pod count == 1" failed with 0: the dump shows the Rollout at
-  step 1 of 2 with two available pods while the pod of revision 2, scaled down
-  by the abort a moment before, is terminating. That fits a controller that
-  counted the setWeight step as done on the pods the ReplicaSet still reported
-  from before the abort; it was not looked into further for this change. The
-  test passed when run again. All expectations are unchanged.
+  After the retry and the wait for Paused, a wait was added before the two pod
+  counts are asserted: for the ReplicaSet of revision 2 to report a status
+  that is of its latest change, with one available pod, and to have one pod
+  that is not being deleted. In three full runs in a row (fork runs
+  46299310891, 46304065633 and 46306329357) and in 2 of 5 passes of the test
+  on its own (46308334869) the Rollout was Paused in the same second in which
+  it was retried, and "revision:2 pod count == 1" failed with 0: the Rollout
+  was at step 1 of 2 with two available pods while the pod of revision 2,
+  scaled down by the abort a moment before, was being deleted. A first
+  version of the wait, for one pod of revision 2 that is not being deleted,
+  was met at once by the pod that was about to be deleted, and failed the
+  same way; that is the run of the test on its own. The controller counts a
+  setWeight step as done on the pods a ReplicaSet reports, also when the
+  report is older than the ReplicaSet's last change
+  (TestCompletedCurrentCanaryStep in rollout/canary_logic_test.go has the
+  case). The test passed when run again. All expectations are unchanged.
 TestCanaryProgressDeadlineExceededWithPause: >-
   periodSeconds of the readiness probe in the manifest went from 30 to 5.
   With 30, a pod whose first probe failed was not ready for another half

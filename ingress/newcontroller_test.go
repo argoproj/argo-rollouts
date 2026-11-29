@@ -85,7 +85,7 @@ func TestNewController(t *testing.T) {
 
 	assert.Equal(t, []string{"alb", "alb-internal"}, c.albClasses)
 	assert.Equal(t, []string{"nginx"}, c.nginxClasses)
-	assert.Equal(t, workqueue.RateLimitingInterface(ingressQueue), c.ingressWorkqueue)
+	assert.Equal(t, ingressQueue, c.ingressWorkqueue)
 	assert.Same(t, metricsServer, c.metricServer)
 	assert.True(t, c.argoprojclientset == clientset.Interface(argoprojclientset), "the Controller does not have the argoproj clientset it was given")
 	assert.NotNil(t, c.getRollout)

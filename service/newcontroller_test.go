@@ -83,8 +83,8 @@ func TestNewController(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rollouts)
 
-	assert.Equal(t, workqueue.RateLimitingInterface(serviceQueue), c.serviceWorkqueue)
-	assert.Equal(t, workqueue.RateLimitingInterface(rolloutQueue), c.rolloutWorkqueue)
+	assert.Equal(t, serviceQueue, c.serviceWorkqueue)
+	assert.Equal(t, rolloutQueue, c.rolloutWorkqueue)
 	assert.Same(t, metricsServer, c.metricServer)
 	assert.True(t, c.kubeclientset == kubernetes.Interface(kubeclientset), "the Controller does not have the kube clientset it was given")
 	assert.True(t, c.argoprojclientset == clientset.Interface(argoprojclientset), "the Controller does not have the argoproj clientset it was given")
