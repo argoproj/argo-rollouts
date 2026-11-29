@@ -15,13 +15,17 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
+	k8srecord "k8s.io/client-go/tools/record"
 	corev1defaults "k8s.io/kubernetes/pkg/apis/core/v1"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	rolloutslisters "github.com/argoproj/argo-rollouts/pkg/client/listers/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
+	experimentutil "github.com/argoproj/argo-rollouts/utils/experiment"
+	argorecord "github.com/argoproj/argo-rollouts/utils/record"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
 
@@ -358,6 +362,164 @@ func TestCalculateStatusPhase(t *testing.T) {
 			default:
 				assert.Nil(t, got.AvailableAt, "availableAt is not set")
 			}
+		})
+	}
+}
+
+// noEvents takes the events of a pass and keeps nothing.
+type noEvents struct{}
+
+func (noEvents) Eventf(runtime.Object, argorecord.EventOptions, string, ...any) {}
+func (noEvents) Warnf(runtime.Object, argorecord.EventOptions, string, ...any)  {}
+func (noEvents) K8sRecorder() k8srecord.EventRecorder                           { return nil }
+
+// TestRunsOfAnExperimentThatIsToldToEnd is the table of what the end of an
+// AnalysisRun does to an Experiment that is terminating: its record of the
+// run, and its own phase.
+//
+// The Experiment has one template, which is scaled down, and was Running. A
+// run that is still running here has been told to terminate already, so the
+// pass has nothing to tell it. An analysis whose name starts with "required"
+// is required for completion. A run counts as recorded with the phase in
+// recorded; the runs are what the cache has when the pass begins.
+func TestRunsOfAnExperimentThatIsToldToEnd(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	timeutil.SetNowTimeFunc(func() time.Time { return now })
+	defer timeutil.SetNowTimeFunc(time.Now)
+	earlier := metav1.NewTime(now.Add(-10 * time.Second))
+
+	const (
+		running      = v1alpha1.AnalysisPhaseRunning
+		successful   = v1alpha1.AnalysisPhaseSuccessful
+		inconclusive = v1alpha1.AnalysisPhaseInconclusive
+		failed       = v1alpha1.AnalysisPhaseFailed
+	)
+	type phases = map[string]v1alpha1.AnalysisPhase
+
+	tests := []struct {
+		name string
+		// terminate is spec.terminate. Without it the template is still
+		// running, unless the records make the Experiment terminate.
+		terminate bool
+		analyses  []string
+		recorded  phases
+		runs      phases
+
+		wantRecorded phases
+		wantPhase    v1alpha1.AnalysisPhase
+	}{
+		{
+			// The pass that tells the run to terminate ends the Experiment.
+			name:      "nothing required, the run that was stopped is still running: Successful",
+			terminate: true, analyses: []string{"optional-1"},
+			recorded: phases{"optional-1": running}, runs: phases{"optional-1": running},
+			wantRecorded: phases{"optional-1": running}, wantPhase: successful,
+		},
+		{
+			// A pass that still takes the Experiment for Running after the run
+			// it stopped has ended: its copy is behind the write of the pass
+			// above, or that write failed. The Experiment ends as it did above.
+			name:      "nothing required, the run that was stopped has ended Inconclusive: recorded, and Successful all the same",
+			terminate: true, analyses: []string{"optional-1"},
+			recorded: phases{"optional-1": running}, runs: phases{"optional-1": inconclusive},
+			wantRecorded: phases{"optional-1": inconclusive}, wantPhase: successful,
+		},
+		{
+			name:      "nothing required, two runs that were stopped ended Failed and Successful: recorded, and Successful",
+			terminate: true, analyses: []string{"optional-1", "optional-2"},
+			recorded: phases{"optional-1": running, "optional-2": running}, runs: phases{"optional-1": failed, "optional-2": successful},
+			wantRecorded: phases{"optional-1": failed, "optional-2": successful}, wantPhase: successful,
+		},
+		{
+			// A run that ended by itself was recorded by the pass that saw it,
+			// and that record counts.
+			name:      "nothing required, a run had failed before the Experiment was told to end: Failed",
+			terminate: true, analyses: []string{"optional-1", "optional-2"},
+			recorded: phases{"optional-1": failed, "optional-2": running}, runs: phases{"optional-1": failed, "optional-2": inconclusive},
+			wantRecorded: phases{"optional-1": failed, "optional-2": inconclusive}, wantPhase: failed,
+		},
+		{
+			// An Experiment that is not terminating: the template runs, and a
+			// run that ends badly ends the Experiment.
+			name:     "nothing required, not told to end, a run ends Inconclusive by itself: Inconclusive",
+			analyses: []string{"optional-1"},
+			recorded: phases{"optional-1": running}, runs: phases{"optional-1": inconclusive},
+			wantRecorded: phases{"optional-1": inconclusive}, wantPhase: inconclusive,
+		},
+		{
+			name:      "a required run that was stopped is still running: the Experiment waits for it",
+			terminate: true, analyses: []string{"required-1"},
+			recorded: phases{"required-1": running}, runs: phases{"required-1": running},
+			wantRecorded: phases{"required-1": running}, wantPhase: running,
+		},
+		{
+			name:      "a required run that was stopped has ended Inconclusive: the Experiment ends as it did",
+			terminate: true, analyses: []string{"required-1"},
+			recorded: phases{"required-1": running}, runs: phases{"required-1": inconclusive},
+			wantRecorded: phases{"required-1": inconclusive}, wantPhase: inconclusive,
+		},
+		{
+			// With a required analysis every run counts as it ends, also one
+			// that is not required: the Experiment waits for all of them.
+			name:      "a required run and another, both stopped, ended Successful and Inconclusive: Inconclusive",
+			terminate: true, analyses: []string{"required-1", "optional-1"},
+			recorded: phases{"required-1": running, "optional-1": running}, runs: phases{"required-1": successful, "optional-1": inconclusive},
+			wantRecorded: phases{"required-1": successful, "optional-1": inconclusive}, wantPhase: inconclusive,
+		},
+		{
+			// The Experiment terminates because its required analysis is done.
+			// What the code does; whether the run it stops should count is the
+			// question the fix plan leaves open.
+			name:     "the required run had succeeded, the other was stopped and has ended Inconclusive: Inconclusive",
+			analyses: []string{"required-1", "optional-1"},
+			recorded: phases{"required-1": successful, "optional-1": running}, runs: phases{"required-1": successful, "optional-1": inconclusive},
+			wantRecorded: phases{"required-1": successful, "optional-1": inconclusive}, wantPhase: inconclusive,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ex := withAnalyses(logicExperiment("a"), tt.analyses...)
+			ex.Spec.Terminate = tt.terminate
+			ex.Status = v1alpha1.ExperimentStatus{
+				Phase:        running,
+				AvailableAt:  earlier.DeepCopy(),
+				AnalysisRuns: runStatuses(tt.recorded),
+			}
+			runs := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+			for name, phase := range tt.runs {
+				require.NoError(t, runs.Add(&v1alpha1.AnalysisRun{
+					ObjectMeta: metav1.ObjectMeta{Name: "exp-" + name, Namespace: ex.Namespace},
+					Spec:       v1alpha1.AnalysisRunSpec{Terminate: true},
+					Status:     v1alpha1.AnalysisRunStatus{Phase: phase, Message: "run message of " + name},
+				}))
+			}
+			ec := &experimentContext{
+				ex:                ex,
+				newStatus:         ex.Status.DeepCopy(),
+				isTerminating:     experimentutil.IsTerminating(ex),
+				analysisRunLister: rolloutslisters.NewAnalysisRunLister(runs),
+				recorder:          noEvents{},
+				log:               log.NewEntry(log.New()),
+			}
+			// What reconcileTemplate leaves behind: the ReplicaSet of a
+			// terminating Experiment is scaled down, and the template is done.
+			templateStatus := v1alpha1.TemplateStatusRunning
+			if ec.isTerminating {
+				templateStatus = v1alpha1.TemplateStatusSuccessful
+			}
+			ec.newStatus.TemplateStatuses = templateStatuses(map[string]v1alpha1.TemplateStatusCode{"a": templateStatus})
+
+			for _, analysis := range ex.Spec.Analyses {
+				ec.reconcileAnalysisRun(analysis, nil, nil, nil)
+			}
+			got := ec.calculateStatus()
+
+			recorded := phases{}
+			for _, record := range got.AnalysisRuns {
+				recorded[record.Name] = record.Phase
+			}
+			assert.Equal(t, tt.wantRecorded, recorded)
+			assert.Equal(t, tt.wantPhase, got.Phase)
 		})
 	}
 }

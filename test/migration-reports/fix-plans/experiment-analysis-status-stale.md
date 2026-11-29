@@ -33,6 +33,54 @@ What this decides, and what it leaves open (see "Risks" below):
   for an Experiment of a Rollout the same event on the Rollout. That now
   includes the end of a run that was told to terminate.
 
+## A correction to the fix
+
+The first point above did not hold in every order of events. The fix let
+the record follow a run after the Experiment had stopped it, and the phase
+of the Experiment is worked out from the record. An Experiment without a
+required analysis is given its final phase in the pass that stops its runs,
+while they are still running, so the end of those runs comes too late to
+count. Unless a later pass takes the Experiment for still running: then it
+works the phase out again, finds the run it stopped ended `Inconclusive`,
+and writes `Inconclusive` over `Successful`. A pass does that when its copy
+of the Experiment is behind the controller's own write, or when that write
+failed.
+
+**Seen:** `TestExperimentTerminate` failed on its assertion that the
+Experiment stays `Successful` in fork run 46323719219 (1 of 20 passes of the
+Experiment tests on four Kubernetes versions, commit `a630ed7d`) and in the
+full run 46323618150 (once, commit `ce034d91`). The controller's log of the
+first:
+
+| Time | Log |
+|---|---|
+| 23:38:49.364 | `Scaled down ReplicaSet terminate-pod from 1 to 0`, `Terminating check (terminate-check)` |
+| 23:38:49.416 | analysis controller: `Metric 'long' transitioned from Running -> Inconclusive` |
+| 23:38:49.454 | `Patch status successfully`, `Experiment transitioned from Running -> Successful` |
+| 23:38:49.454 | `Started syncing Experiment`, `Template 'pod' transitioned from Running -> Successful`: the same pass again, from a copy that does not have the write of the line above |
+| 23:38:49.454 | `AnalysisRun 'check' transitioned from Running -> Inconclusive` |
+| 23:38:49.471 | `Patch status successfully`, `Experiment transitioned from Running -> Inconclusive` |
+
+Before the fix the record of a stopped run was never read again, so this
+could not happen.
+
+**The correction:** in a pass in which an Experiment without a required
+analysis is terminating, each analysis counts for the phase of the
+Experiment as it was recorded before the pass; the record itself goes on
+following the run (`countsAs` in `experiments/experiment.go`). For the phase
+that is what the controller did before the fix. Nothing changes for an
+Experiment with a required analysis, which waits for its runs: the second
+and third point above stand.
+
+**Tests:** `TestRunsOfAnExperimentThatIsToldToEnd` in
+`experiments/logic_test.go`, nine cases of one pass, which catches six of
+six one-line mistakes written into the correction; and
+`TestExperimentTerminateWhileItsStatusCannotBeWritten` in
+`test/e2e/experiment_controller_test.go`, which makes the controller's
+write of the Experiment fail until the stopped run has ended, so that the
+pass in question happens every time. The seeded bug
+`exp-41-stopped-run-decides-the-experiment` takes the correction back.
+
 What follows describes the controller as it was.
 
 ## The defect

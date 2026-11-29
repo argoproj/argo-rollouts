@@ -146,6 +146,7 @@ and `e2e_test_options` set to `-run ^TestExperiment`.
 | `exp-38-transition-time-always-now` | `experiments/experiment.go` | The transition time of every template is set to now in every reconcile, so the status is written about once a second for ever. |
 | `exp-39-two-replicasets-per-template-accepted` | `experiments/replicaset.go` | Two ReplicaSets for one template are accepted; the last one listed wins. |
 | `exp-40-inner-template-missing-ignored` | `experiments/experiment.go` | A template that refers to a template that does not exist is used without the missing one. |
+| `exp-41-stopped-run-decides-the-experiment` | `experiments/experiment.go` | An Experiment without a required analysis that is told to end takes the end of a run it has stopped for its own result, when a pass sees that end before the Experiment's phase is written. It takes back a correction; see `test/migration-reports/fix-plans/experiment-analysis-status-stale.md`. |
 
 ## The patches for the analysis controller (`ana-*`)
 

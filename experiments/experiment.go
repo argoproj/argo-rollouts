@@ -55,6 +55,9 @@ type experimentContext struct {
 	// if isTerminating is true, will not create any analysis runs or replicasets, will scale down
 	// all existing replicasets, and terminate all analysis runs
 	isTerminating bool
+	// countsAs has, for an analysis whose run no longer decides how the Experiment ends, the record that
+	// does: the one from before this pass. reconcileAnalysisRun says when that is.
+	countsAs map[string]v1alpha1.ExperimentAnalysisRunStatus
 }
 
 func newExperimentContext(
@@ -532,6 +535,20 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 	// not for the run, before it ends.
 	newStatus.Phase = run.Status.Phase
 	newStatus.Message = run.Status.Message
+
+	// An Experiment without an analysis that is required for completion does not wait for its runs. It
+	// ends when its templates are done or when it is told to, and tells the runs that are still running
+	// to terminate. How such a run ends is recorded, and does not decide how the Experiment ends: for
+	// that, the run counts as it was recorded before this pass. Otherwise a pass that takes the
+	// Experiment for still running, because its copy is behind the controller's own write or because
+	// that write failed, would take the end of a run the Experiment has stopped (Inconclusive, for a Job
+	// that is cut short) for the result of the Experiment, and write it over the phase it ended with.
+	if ec.isTerminating && !experimentutil.HasRequiredAnalysisRuns(ec.ex) {
+		if ec.countsAs == nil {
+			ec.countsAs = map[string]v1alpha1.ExperimentAnalysisRunStatus{}
+		}
+		ec.countsAs[analysis.Name] = *prevStatus
+	}
 }
 
 // createAnalysisRun creates the analysis run. If an existing runs exists with same name, is
@@ -653,6 +670,9 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
 
 	for _, a := range ec.ex.Spec.Analyses {
 		as := experimentutil.GetAnalysisRunStatus(*ec.newStatus, a.Name)
+		if before, ok := ec.countsAs[a.Name]; ok {
+			as = &before
+		}
 		if analysisutil.IsWorse(worstStatus, as.Phase) {
 			worstStatus = as.Phase
 			message = as.Message

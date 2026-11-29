@@ -59,8 +59,8 @@ experiments:
     unit: experiments:TestCalculateStatusPhase
     covered: test/e2e:TestExperimentWithMeasurementRetentionMetrics
   TestTerminateAnalysisRuns:
-    scenario: test/e2e:TestExperimentTerminate, test/e2e:TestExperimentTerminateWithRequiredAnalysis, test/e2e:TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns, test/e2e:TestExperimentShowsRunningAnalysis
-    unit: experiments:TestAnalysisRunUpdateConcernsExperiment
+    scenario: test/e2e:TestExperimentTerminate, test/e2e:TestExperimentTerminateWithRequiredAnalysis, test/e2e:TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns, test/e2e:TestExperimentShowsRunningAnalysis, test/e2e:TestExperimentTerminateWhileItsStatusCannotBeWritten
+    unit: experiments:TestAnalysisRunUpdateConcernsExperiment, experiments:TestRunsOfAnExperimentThatIsToldToEnd
     note: >-
       The old test asserted that the runs of a terminated Experiment are told
       to terminate, which the first scenario asserts. The other scenarios and

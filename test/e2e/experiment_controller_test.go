@@ -933,6 +933,51 @@ func TestExperimentTerminate(t *testing.T) {
 	assert.Equal(t, rov1.AnalysisPhaseSuccessful, s.GetExperimentByName(name).Status.Phase)
 }
 
+// TestExperimentTerminateWhileItsStatusCannotBeWritten: an Experiment without
+// an analysis that is required for completion is told to end while the
+// controller cannot write its status. By the time a write goes through, the
+// run the Experiment stopped has ended, Inconclusive for a Job that is cut
+// short. The Experiment ends Successful all the same, as it does when its
+// status is written at once, and shows how the run ended.
+//
+// It is the order of events in which TestExperimentTerminate failed now and
+// then: a pass that takes the Experiment for still running sees the end of
+// the run it has stopped. There the controller's cache was behind its own
+// write; here the write fails, which gives the same pass every time.
+func TestExperimentTerminateWhileItsStatusCannotBeWritten(t *testing.T) {
+	s := newExperimentTest(t)
+	const name = "terminate-late"
+	g := s.Given()
+	g.ApplyManifests(
+		jobTemplate("AnalysisTemplate", "long", "long", "sleep 600", "") +
+			experiment(name, `
+scaleDownDelaySeconds: 0
+analyses:
+- name: check
+  templateName: long`,
+				experimentTemplate(name, "pod", "", "")))
+	w := g.When()
+	run := waitForRunningAnalysisRun(s, w, name, "check")
+
+	late := s.FailControllerCalls(fixtures.Fault{Verb: "patch", Resource: "experiments", Name: name, Status: http.StatusInternalServerError})
+	w.PatchExperiment(name, `{"spec":{"terminate":true}}`).
+		WaitFor("the AnalysisRun the Experiment stopped to have ended, and a write of the status to have failed", func(w *fixtures.When) bool {
+			return late.Hits() >= 1 && w.GetAnalysisRunByName(run.Name).Status.Phase.Completed()
+		})
+	require.Equal(t, rov1.AnalysisPhaseInconclusive, w.GetAnalysisRunByName(run.Name).Status.Phase, "a Job that is cut short ends Inconclusive")
+	require.Equal(t, rov1.AnalysisPhaseRunning, s.GetExperimentByName(name).Status.Phase, "the status of the Experiment was written although the fault is in place")
+	late.Remove()
+
+	w.WaitForExperiment(name, "a final phase", func(ex *rov1.Experiment) bool {
+		return ex.Status.Phase.Completed()
+	})
+	assert.Equal(t, rov1.AnalysisPhaseSuccessful, s.GetExperimentByName(name).Status.Phase)
+	w.WaitFor("the Experiment to show how its AnalysisRun ended", experimentShowsItsRunEnded(s, name, "check"))
+	ex := s.GetExperimentByName(name)
+	assert.Equal(t, rov1.AnalysisPhaseSuccessful, ex.Status.Phase)
+	assert.Equal(t, rov1.AnalysisPhaseInconclusive, analysisRunStatus(ex, "check").Phase)
+}
+
 // experimentShowsItsRunEnded is true once the one AnalysisRun of the
 // Experiment has ended and the Experiment's status has the phase it ended
 // in.

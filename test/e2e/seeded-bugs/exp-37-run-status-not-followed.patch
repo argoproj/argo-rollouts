@@ -1,12 +1,12 @@
 diff --git a/experiments/experiment.go b/experiments/experiment.go
-index 39c6a863..533a8b59 100644
+index 930f5a95..58d34d4b 100644
 --- a/experiments/experiment.go
 +++ b/experiments/experiment.go
-@@ -530,7 +530,6 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+@@ -533,7 +533,6 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
  	// The record follows the run for as long as the run is not over, also while the Experiment is
  	// terminating: an Experiment with an analysis that is required for completion waits for this record,
  	// not for the run, before it ends.
 -	newStatus.Phase = run.Status.Phase
  	newStatus.Message = run.Status.Message
- }
  
+ 	// An Experiment without an analysis that is required for completion does not wait for its runs. It

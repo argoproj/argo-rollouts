@@ -1,0 +1,14 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index 930f5a95..4f781567 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -670,9 +670,6 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
+ 
+ 	for _, a := range ec.ex.Spec.Analyses {
+ 		as := experimentutil.GetAnalysisRunStatus(*ec.newStatus, a.Name)
+-		if before, ok := ec.countsAs[a.Name]; ok {
+-			as = &before
+-		}
+ 		if analysisutil.IsWorse(worstStatus, as.Phase) {
+ 			worstStatus = as.Phase
+ 			message = as.Message
