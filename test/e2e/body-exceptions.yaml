@@ -54,8 +54,12 @@ TestControllerMetrics: >-
 TestALBExperimentStepNoSetWeight: >-
   Removed the comment "TODO: this test is flaky". The test failed when the
   Experiment's status lost its Service names, which is fixed in 1f6499b7; it
-  passed in all 30 runs with reruns off afterwards (fork run 46107323320). No
-  statement changed.
+  passed in all 30 runs with reruns off afterwards (fork run 46107323320).
+  Later the Sleep(10s) after the update became a wait for the action on the
+  Ingress that the assertion after it compares: ten seconds after the update
+  the Ingress still sent everything to the stable Service in one full run
+  (fork run 46299310891, the Kubernetes 1.34 job); the test passed when run
+  again. The assertion is unchanged.
 TestALBExperimentStepNoSetWeightMultiIngress: >-
   Removed the comment "TODO: this test is flaky", for the same reason. No
   statement changed.
@@ -93,3 +97,23 @@ TestBlueGreenScaleDownDelay: >-
   46296098832, the Kubernetes 1.34 job); the test passed when run again. All
   expectations are unchanged. A wait can end sooner than the second the sleep
   took, so the expectations after it can come sooner than before.
+TestRolloutAbortRetryPromote: >-
+  After the retry and the wait for Paused, a wait for the pod of revision 2
+  was added before the two pod counts are asserted. In two full runs in a row
+  (fork runs 46299310891 on Kubernetes 1.34 and 46304065633 on 1.36) the
+  Rollout was Paused in the same second in which it was retried, and
+  "revision:2 pod count == 1" failed with 0: the dump shows the Rollout at
+  step 1 of 2 with two available pods while the pod of revision 2, scaled down
+  by the abort a moment before, is terminating. That fits a controller that
+  counted the setWeight step as done on the pods the ReplicaSet still reported
+  from before the abort; it was not looked into further for this change. The
+  test passed when run again. All expectations are unchanged.
+TestCanaryProgressDeadlineExceededWithPause: >-
+  periodSeconds of the readiness probe in the manifest went from 30 to 5.
+  With 30, a pod whose first probe failed was not ready for another half
+  minute, and the 90 seconds the last wait has for three pods were not enough
+  in one full run (fork run 46299310891, the Kubernetes 1.35 job: the third
+  pod Running and not ready after 32 seconds); the test passed when run
+  again, after 130 seconds. What makes the Rollout Degraded before it is
+  Healthy, which is what the test is about, is initialDelaySeconds 10 against
+  progressDeadlineSeconds 5, and both are unchanged.

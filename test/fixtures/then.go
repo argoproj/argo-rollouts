@@ -501,9 +501,19 @@ func (t *Then) ExpectExperimentByRevisionPhase(revision string, phase string) *T
 	)
 }
 
+// ExpectRolloutEvents asserts the reasons of the events of the Rollout, in
+// their order. The controller writes an event after the change it is about,
+// and the test gets it through a watch, so the last events of the list can
+// be a moment behind the state the test waited for: the list is read again,
+// for up to ten seconds, until it is the expected one. What is compared in
+// the end is the last list that was read.
 func (t *Then) ExpectRolloutEvents(reasons []string) *Then {
 	t.t.Helper()
 	eventReasons := t.GetRolloutEventReasons()
+	for start := time.Now(); !reflect.DeepEqual(reasons, eventReasons) && time.Since(start) < 10*time.Second; {
+		time.Sleep(250 * time.Millisecond)
+		eventReasons = t.GetRolloutEventReasons()
+	}
 	assert.Equal(t.Common.t, reasons, eventReasons)
 	return t
 }

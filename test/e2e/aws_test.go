@@ -320,7 +320,17 @@ func TestALBExperimentStepNoSetWeight(t *testing.T) {
 		ExpectExperimentCount(0).
 		When().
 		UpdateSpec().
-		Sleep(10 * time.Second).
+		// The Ingress gets the weights of the Experiment once the Experiment
+		// has its Services: wait for the action that is asserted below.
+		WaitFor("the Ingress to send requests to the Experiment", func(w *fixtures.When) bool {
+			experiments := w.GetRolloutExperiments().Items
+			if len(experiments) == 0 || len(experiments[0].Status.TemplateStatuses) < 2 {
+				return false
+			}
+			statuses := experiments[0].Status.TemplateStatuses
+			expected := fmt.Sprintf(actionTemplateWithExperiments, "alb-rollout-canary", 80, 0, statuses[0].ServiceName, 80, 20, statuses[1].ServiceName, 80, 20, "alb-rollout-stable", 80, 60)
+			return w.GetALBIngress().Annotations["alb.ingress.kubernetes.io/actions.alb-rollout-root"] == expected
+		}).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ingress := t.GetALBIngress()

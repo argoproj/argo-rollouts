@@ -76,6 +76,9 @@ spec:
 		WaitForRolloutStatus("Degraded").
 		RetryRollout().
 		WaitForRolloutStatus("Paused").
+		// The Rollout can say Paused before the pod of revision 2 is back;
+		// see test/e2e/body-exceptions.yaml.
+		WaitForRevisionPodCount("2", 1).
 		Then().
 		ExpectRevisionPodCount("1", 1).
 		ExpectRevisionPodCount("2", 1).

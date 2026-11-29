@@ -127,10 +127,18 @@ since:
 | `TestALBExperimentStepNoSetWeight` | 46299310891, 1.34 | ten seconds after the update the Ingress still had the weights of before |
 | `TestCanaryProgressDeadlineExceededWithPause` | 46299310891, 1.35 | 90 seconds were not enough to become `Healthy` after the promotion; the third canary pod was not ready after 32 seconds |
 
-So all seven runs of the whole suite on four versions that this page lists
-have passed, and five of them needed a second attempt for one to four tests.
-Two tests did so in two runs and were changed after that; the others were
-different ones each time. The 1.35 job of 46299310891 took 667 seconds, over the
+One more full run, 46304065633 at `83b1fef6`, passed on all four versions
+(328, 343, 460 and 461 seconds) with one test run twice:
+`TestRolloutAbortRetryPromote` again, on 1.36, with the same failure as in
+the run before.
+
+So all eight runs of the whole suite on four versions that this page lists
+have passed, and six of them needed a second attempt for one to four tests.
+Three tests did so in two runs; the others were different ones each time.
+The four tests of the table above were changed after that, each for the
+reason given in `test/e2e/body-exceptions.yaml`, and the list of events is
+now read until its last entries are there (`ExpectRolloutEvents`). The
+change is not run on a cluster at the time of writing. The 1.35 job of 46299310891 took 667 seconds, over the
 ten minutes the suite is meant to stay under, because the test it ran twice
 takes more than two minutes each time.
 

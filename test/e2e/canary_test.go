@@ -447,7 +447,7 @@ spec:
           httpGet:
             path: /
             port: 80
-          periodSeconds: 30
+          periodSeconds: 5
   strategy:
     canary:
       steps:
