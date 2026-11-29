@@ -1,0 +1,21 @@
+# Unit test of rollout/ -> reason its body is allowed to differ from the
+# baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir rollout -renames "" \
+#     -exceptions test/migration-reports/rollout/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# The comparison is of the tests that exist at the baseline and now, under
+# rollout/ and the packages below it. The tests of rollout/ that stay as
+# they were have the bodies they had, with these exceptions. All eight have
+# one line changed, the same in each: the event recorder of the context was
+# record.NewFakeEventRecorder(), which is built on a fake clientset, and is
+# &eventLog{} (rollout/status_logic_test.go), a list of the events in the
+# test. None of the eight looked at the events.
+TestPingPongCanaryPromoteStable: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_Aborted: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_FailedReconciliation: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_FullyPromoted: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_ReconciliationError: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_Retry_After_Abort: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_RunningReconciliation: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_SuccessfulReconciliation: the event recorder is a list in the test instead of one on a fake clientset

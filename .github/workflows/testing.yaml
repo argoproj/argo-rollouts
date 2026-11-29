@@ -178,6 +178,13 @@ jobs:
       # written on this branch are not in it. It takes in controller/metrics.
       - name: No upstream unit test body of controller/ changed
         run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir controller -renames "" -exceptions ""
+      # Under rollout/ this compares what is at the baseline and still there:
+      # the unit tests of the rollout package that stay, and the tests of the
+      # traffic routers below it, which are not touched yet.
+      - name: No unit test body under rollout/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir rollout -renames ""
+          -exceptions test/migration-reports/rollout/body-exceptions.yaml
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows

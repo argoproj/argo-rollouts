@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/argoproj/argo-rollouts/controller"
 	rov1 "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/test/fixtures"
 	"github.com/argoproj/argo-rollouts/utils/annotations"
@@ -649,7 +651,7 @@ func rcEphemeralMetadataPutBack(t *testing.T, name, strategy, more string) {
 		WaitForControllerQuiet(2 * time.Second)
 
 	assert.Equal(t, 1, conflict.Hits(), "the update of the pod did not fail once: the test has not shown the retry")
-	podUpdates := 0
+	var podUpdates []fixtures.APICall
 	for _, call := range s.ControllerWrites()[writes:] {
 		switch {
 		case call.Resource == "replicasets":
@@ -657,10 +659,22 @@ func rcEphemeralMetadataPutBack(t *testing.T, name, strategy, more string) {
 		case call.Resource == "pods" && call.Name == other:
 			t.Errorf("the controller wrote to the pod that had the label: %s", call)
 		case call.Resource == "pods" && call.Name == changed && call.Verb == "update":
-			podUpdates++
+			podUpdates = append(podUpdates, call)
 		}
 	}
-	assert.Equal(t, 2, podUpdates, "one update of the pod that failed and one that did not")
+	// The first update is the one that was made to fail, the last one went
+	// through. The controller tries three times: between the two there can
+	// be one that the API server refused, when the pod had changed since the
+	// controller read it, as it had in 2 of the first 3 runs of this test.
+	if assert.GreaterOrEqual(t, len(podUpdates), 2, "one update of the pod that failed and one that did not") {
+		assert.LessOrEqual(t, len(podUpdates), 3, "the controller tries three times")
+		assert.True(t, podUpdates[0].Injected, "the first update is the one the test made fail: %s", podUpdates[0])
+		last := podUpdates[len(podUpdates)-1]
+		assert.Equal(t, http.StatusOK, last.Status, "the last update went through: %s", last)
+		for _, between := range podUpdates[1 : len(podUpdates)-1] {
+			assert.Equal(t, http.StatusConflict, between.Status, "an update in between was a conflict: %s", between)
+		}
+	}
 	assert.Equal(t, "stable", role(w.PodNamed(other)))
 }
 
@@ -727,6 +741,48 @@ func TestRolloutScaledDuringAbortDelay(t *testing.T) {
 	w.Then().
 		ExpectRevisionPodCount("1", 3).
 		ExpectRevisionPodCount("2", 0)
+}
+
+// TestRolloutAbortDelayOfAnHourHoldsTheCanary: an aborted canary with
+// traffic routing and abortScaleDownDelaySeconds of an hour keeps its canary
+// ReplicaSet, as one with a delay of half a minute does
+// (TestRolloutScaledDuringAbortDelay).
+func TestRolloutAbortDelayOfAnHourHoldsTheCanary(t *testing.T) {
+	// It fails today: a deadline that is further away than the resync
+	// period of the controller, 15 minutes by default, does not hold the
+	// ReplicaSet. In fork run 46314953197 the pass after the one that wrote
+	// the deadline scaled it down, 13 to 33 milliseconds later.
+	fixtures.KnownFailure(t, "an abortScaleDownDelaySeconds longer than the controller's resync period does not hold the canary ReplicaSet at all (test/migration-reports/fix-plans/rollout-abort-delay-longer-than-resync-not-held.md)")
+	s := newRolloutControllerTest(t)
+	const deadlineKey = rov1.DefaultReplicaSetScaleDownDeadlineAnnotationKey
+	w := s.Given().
+		RolloutTemplate("@functional/canary-scaledownonabort.yaml", map[string]string{
+			"abortScaleDownDelaySeconds: 1": "abortScaleDownDelaySeconds: 3600",
+		}).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused")
+	require.EqualValues(t, 1, *w.GetReplicaSetByRevision("2").Spec.Replicas, "the canary ReplicaSet has no pod before the abort: the test has shown nothing")
+
+	w.AbortRollout().
+		WaitForRolloutStatus("Degraded").
+		WaitFor("the canary ReplicaSet to have its deadline", func(w *fixtures.When) bool {
+			return w.GetReplicaSetByRevision("2").Annotations[deadlineKey] != ""
+		}).
+		// The write of the deadline brings the controller back to the
+		// Rollout; five seconds without a change are several passes.
+		WaitForUnchanged("the canary ReplicaSet", 5*time.Second, func(w *fixtures.When) string {
+			rs := w.GetReplicaSetByRevision("2")
+			return fmt.Sprint(*rs.Spec.Replicas, rs.Status.Replicas, rs.Annotations[deadlineKey])
+		})
+	canary := w.GetReplicaSetByRevision("2")
+	deadline, err := time.Parse(time.RFC3339, canary.Annotations[deadlineKey])
+	require.NoError(t, err)
+	assert.Greater(t, time.Until(deadline), 50*time.Minute, "the deadline is not an hour away")
+	assert.EqualValues(t, 1, *canary.Spec.Replicas, "the canary ReplicaSet was scaled down an hour before its deadline")
+	assert.True(t, w.GetRollout().Status.Abort)
 }
 
 // rcContainersReady reports whether the containers of every pod are ready.
@@ -981,4 +1037,80 @@ func TestRolloutFailedReplicaSetUpdateLosesNothing(t *testing.T) {
 	assert.Equal(t, before.Status.CurrentPodHash, after.Status.CurrentPodHash)
 	assert.Equal(t, before.Status.StableRS, after.Status.StableRS)
 	assert.EqualValues(t, 1, after.Status.UpdatedReplicas)
+}
+
+// rcDurationCount is how many updates the controller has counted in its
+// metric rollout_duration_seconds as ended in the given way, read from its
+// metrics endpoint. The metric has no label for the Rollout: the number is
+// that of all Rollouts of the cluster.
+func rcDurationCount(t *testing.T, ended rov1.CompletionStatus) int {
+	t.Helper()
+	resp, err := http.Get(fmt.Sprintf("http://localhost:%d/metrics", controller.DefaultMetricsPort))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "# TYPE rollout_duration_seconds histogram", "the controller has no such metric")
+	prefix := fmt.Sprintf("rollout_duration_seconds_count{status=%q} ", string(ended))
+	for _, line := range strings.Split(string(body), "\n") {
+		if rest, ok := strings.CutPrefix(line, prefix); ok {
+			count, err := strconv.Atoi(strings.TrimSpace(rest))
+			require.NoError(t, err, line)
+			return count
+		}
+	}
+	// A histogram with labels has no line for a label value before the
+	// first observation.
+	return 0
+}
+
+// rcEndedAs is how the status says the last update of the Rollout ended, and
+// empty while it says nothing about that.
+func rcEndedAs(ro *rov1.Rollout) rov1.CompletionStatus {
+	if ro.Status.Duration == nil || ro.Status.Duration.CompletionStatus == nil {
+		return ""
+	}
+	return *ro.Status.Duration.CompletionStatus
+}
+
+// TestRolloutDurationMetricFollowsTheStatusWrite: the end of an update is
+// counted in rollout_duration_seconds when the status that records the end
+// is written, and once. While that write fails, the controller finds the
+// same end again in every pass, and counts it in none of them.
+//
+// The update here ends by an abort. The test runs alone: an abort of any
+// other Rollout in the cluster would add to the same number.
+func TestRolloutDurationMetricFollowsTheStatusWrite(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := fixtures.New(t, fixtures.Serial("reads a number in the controller's metrics that every Rollout of the cluster adds to"))
+	const name = "rc-duration-metric"
+	w := s.Given().
+		RolloutObjects(rcRollout(name, "replicas: 1\nstrategy:\n  canary:\n    steps:\n    - pause: {}", "")).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused")
+	before := rcDurationCount(t, rov1.CompletionStatusAborted)
+
+	fault := s.FailControllerCalls(fixtures.Fault{
+		Verb: "patch", Resource: "rollouts", Subresource: "status", Name: name, Status: http.StatusInternalServerError,
+	})
+	w.AbortRollout().
+		WaitFor("the controller to have failed three times to write the status of the aborted Rollout", func(w *fixtures.When) bool {
+			return fault.Hits() >= 3
+		})
+	assert.Empty(t, rcEndedAs(w.GetRollout()), "the status says how the update ended, with every status write of the controller refused")
+	assert.Equal(t, before, rcDurationCount(t, rov1.CompletionStatusAborted), "counted before the status was written")
+
+	fault.Remove()
+	w.WaitFor("the status to say that the update was aborted", func(w *fixtures.When) bool {
+		return rcEndedAs(w.GetRollout()) == rov1.CompletionStatusAborted
+	}).
+		WaitFor("the aborted update to be counted", func(w *fixtures.When) bool {
+			return rcDurationCount(t, rov1.CompletionStatusAborted) > before
+		}).
+		WaitForControllerQuiet(2 * time.Second)
+	assert.Equal(t, before+1, rcDurationCount(t, rov1.CompletionStatusAborted), "counted once for each pass that found the end")
 }

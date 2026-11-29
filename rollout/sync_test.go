@@ -346,7 +346,7 @@ func TestPingPongCanaryPromoteStable(t *testing.T) {
 		pauseContext: &pauseContext{},
 		rollout:      ro,
 		reconcilerBase: reconcilerBase{
-			recorder: record.NewFakeEventRecorder(),
+			recorder: &eventLog{},
 		},
 	}
 	newStatus := &v1alpha1.RolloutStatus{

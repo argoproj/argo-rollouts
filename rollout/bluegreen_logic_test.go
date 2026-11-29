@@ -321,6 +321,9 @@ func TestScaleUpPreviewCheckPoint(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c, _, _ := blueGreenBeforePromotion()
+			// More replicas than previewReplicaCount, so that the two
+			// cannot be taken for each other.
+			c.rollout.Spec.Replicas = ptr.To[int32](3)
 			c.rollout.Spec.Strategy.BlueGreen.PreviewReplicaCount = ptr.To[int32](1)
 			if test.change != nil {
 				test.change(c)

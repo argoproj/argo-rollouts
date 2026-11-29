@@ -94,6 +94,7 @@ func TestFaultValidate(t *testing.T) {
 		"no status":       func(f *Fault) { f.Status = 0 },
 		"a success":       func(f *Fault) { f.Status = http.StatusOK },
 		"negative number": func(f *Fault) { f.Times = -1 },
+		"negative skip":   func(f *Fault) { f.Skip = -1 },
 	} {
 		f := valid
 		change(&f)
@@ -144,6 +145,25 @@ func TestFaultMatchingAndCounting(t *testing.T) {
 	_, fail = calls.faultFor(other)
 	assert.False(t, fail, "the fault is removed")
 	assert.Equal(t, 5, byName.Hits())
+
+	// The first calls that match go through when the fault says so: here
+	// two, and then two fail. Calls that do not match count for neither.
+	later := calls.inject("a", Fault{Verb: "update", Resource: "destinationrules", Status: http.StatusConflict, Skip: 2, Times: 2})
+	for i := 0; i < 2; i++ {
+		_, fail = calls.faultFor(update)
+		assert.False(t, fail, "call %d goes through", i+1)
+		_, fail = calls.faultFor(APICall{Verb: "patch", Resource: "destinationrules", Namespace: "a", Name: "rule"})
+		assert.False(t, fail)
+	}
+	assert.Equal(t, 0, later.Hits())
+	for i := 1; i <= 2; i++ {
+		_, fail = calls.faultFor(update)
+		assert.True(t, fail)
+		assert.Equal(t, i, later.Hits())
+	}
+	_, fail = calls.faultFor(update)
+	assert.False(t, fail, "the fault is used up")
+	later.Remove()
 
 	// Faults end with the namespace.
 	forever := calls.inject("a", Fault{Verb: "update", Resource: "destinationrules", Status: http.StatusConflict})

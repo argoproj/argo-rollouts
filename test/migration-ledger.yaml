@@ -700,3 +700,682 @@ controller/metrics:
     unit: controller/metrics:TestGetStrategyAndTrafficRouter
   TestIncRolloutEvents:
     unit: controller/metrics:TestIncRolloutEvents
+
+rollout:
+  # rollout/analysis_test.go
+  TestCreateBackgroundAnalysisRun:
+    unit: rollout:TestAnalysisRunOfARollout
+    covered: test/e2e:TestCanaryBackgroundAnalysis
+  TestCreateBackgroundAnalysisRunWithTemplates:
+    unit: rollout:TestAnalysisRunOfARollout, rollout:TestBackgroundAnalysisRunAction
+    covered: test/e2e:TestCanaryBackgroundAnalysis
+    note: "The same body as TestCreateBackgroundAnalysisRun."
+  TestCreateBackgroundAnalysisRunWithClusterTemplates:
+    scenario: test/e2e:TestRolloutAnalysisFromClusterAndNestedTemplates
+    unit: rollout:TestAnalysisRunOfARollout
+  TestInvalidSpecMissingClusterTemplatesBackgroundAnalysis:
+    scenario: test/e2e:TestRolloutInvalidAnalysisReference
+    unit: rollout:TestInvalidAnalysisReferences
+  TestCreateBackgroundAnalysisRunWithClusterTemplatesAndTemplate:
+    scenario: test/e2e:TestRolloutAnalysisFromClusterAndNestedTemplates
+    unit: rollout:TestAnalysisRunOfARollout
+  TestCreateBackgroundAnalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates:
+    unit: rollout:TestAnalysisRunOfARollout
+  TestCreateBackgroundAnalysisRunWithTemplatesAndNoMetrics:
+    unit: rollout:TestAnalysisRunOfARollout
+  TestCreateAnalysisRunWithCollision:
+    scenario: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+  TestCreateAnalysisRunWithCollisionAndSemanticEquality:
+    scenario: test/e2e:TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
+  TestCreateAnalysisRunOnAnalysisStep:
+    unit: rollout:TestAnalysisRunOfARollout
+    covered: test/e2e:TestCanaryInlineAnalysis, test/e2e:TestCanaryPromoteFull
+  TestCreateAnalysisRunOnPromotedAnalysisStepIfPreviousStepWasAnalysisToo:
+    scenario: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestFailCreateStepAnalysisRunIfInvalidTemplateRef:
+    unit: rollout:TestInvalidAnalysisReferences
+  TestFailCreateBackgroundAnalysisRunIfInvalidTemplateRef:
+    unit: rollout:TestInvalidAnalysisReferences
+  TestFailCreateBackgroundAnalysisRunIfMetricRepeated:
+    unit: rollout:TestInvalidAnalysisReferences
+  TestDoNothingWithAnalysisRunsWhileBackgroundAnalysisRunRunning:
+    unit: rollout:TestNeedsNewAnalysisRun
+    covered: test/e2e:TestCanaryBackgroundAnalysis
+  TestDoNothingWhileStepBasedAnalysisRunRunning:
+    unit: rollout:TestNeedsNewAnalysisRun
+    covered: test/e2e:TestCanaryPromoteFull
+  TestCancelOlderAnalysisRuns:
+    scenario: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestDeleteAnalysisRunsWithNoMatchingRS:
+    scenario: test/e2e:TestRolloutHistoryLimitTakesRunsAndExperiments, test/e2e:TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
+  TestDeleteAnalysisRunsAfterRSDelete:
+    scenario: test/e2e:TestRolloutHistoryLimitTakesRunsAndExperiments, test/e2e:TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
+  TestIncrementStepAfterSuccessfulAnalysisRun:
+    covered: test/e2e:TestCanaryInlineAnalysis
+  TestPausedOnInconclusiveBackgroundAnalysisRun:
+    covered: test/e2e:TestCanaryInconclusiveBackgroundAnalysis
+  TestPausedStepAfterInconclusiveAnalysisRun:
+    covered: test/e2e:TestCanaryInlineAnalysisInvalidImageJob
+  TestErrorConditionAfterErrorAnalysisRunStep:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+    covered: test/e2e:TestCanaryFailInlineMultipleAnalysis, test/e2e:TestCanaryInlineAnalysisLongRunningJobWithDeadline, test/e2e:TestReduceWeightAndHonorMaxUnavailable
+  TestErrorConditionAfterErrorAnalysisRunBackground:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+    covered: test/e2e:TestCanaryBackgroundAnalysisLongRunningJobWithDeadline
+  TestCancelAnalysisRunsWhenAborted:
+    scenario: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+  TestCancelBackgroundAnalysisRunWhenRolloutIsCompleted:
+    covered: test/e2e:TestCanaryBackgroundAnalysis, test/e2e:TestBackgroundAnalysisWithArgs, test/e2e:TestCanaryBackgroundAnalysisLongRunningJob
+  TestDoNotCreateBackgroundAnalysisRunAfterInconclusiveRun:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestDoNotCreateBackgroundAnalysisRunOnNewCanaryRollout:
+    covered: test/e2e:TestCanaryBackgroundAnalysis
+  TestDoNotCreateBackgroundAnalysisRunOnNewCanaryRolloutStableRSEmpty:
+    unit: rollout:TestBackgroundAnalysisRunAction
+    covered: test/e2e:TestCanaryBackgroundAnalysis
+    note: "The same case as TestDoNotCreateBackgroundAnalysisRunOnNewCanaryRollout."
+  TestDoNotCreateBackgroundAnalysisRunWhenWithinRollbackWindow:
+    covered: test/e2e:TestRollbackAnalysisWithinWindow
+  TestCreatePrePromotionAnalysisRun:
+    unit: rollout:TestAnalysisRunOfARollout
+    covered: test/e2e:TestBlueGreenAnalysis, test/e2e:TestBlueGreenPromoteFull
+  TestDoNotCreatePrePromotionAnalysisAfterPromotionRollout:
+    covered: test/e2e:TestBlueGreenAnalysis
+  TestDoNotCreatePrePromotionAnalysisRunOnNewRollout:
+    covered: test/e2e:TestBlueGreenAnalysis
+  TestDoNotCreatePrePromotionAnalysisRunOnNotReadyReplicaSet:
+    unit: rollout:TestSkipPrePromotionAnalysisRun, rollout:TestPrePromotionAnalysisRunAction
+    note: "The case is a subtest of TestSkipPrePromotionAnalysisRun, which stays and calls the function directly."
+  TestRolloutPrePromotionAnalysisBecomesInconclusive:
+    scenario: test/e2e:TestRolloutInconclusivePrePromotionAnalysis, test/e2e:TestRolloutInconclusivePostPromotionAnalysis
+    unit: rollout:TestPauseOrAbortForBlueGreenAnalysis
+  TestRolloutPrePromotionAnalysisSwitchServiceAfterSuccess:
+    covered: test/e2e:TestBlueGreenPrePromotionFail, test/e2e:TestBlueGreenKitchenSink
+  TestRolloutPrePromotionAnalysisHonorAutoPromotionSeconds:
+    covered: test/e2e:TestBlueGreenKitchenSink
+  TestRolloutPrePromotionAnalysisDoNothingOnInconclusiveAnalysis:
+    scenario: test/e2e:TestRolloutInconclusivePrePromotionAnalysis, test/e2e:TestRolloutInconclusivePostPromotionAnalysis
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestAbortRolloutOnErrorPrePromotionAnalysis:
+    unit: rollout:TestPauseOrAbortForBlueGreenAnalysis
+    covered: test/e2e:TestBlueGreenPrePromotionFail
+  TestCreatePostPromotionAnalysisRun:
+    unit: rollout:TestAnalysisRunOfARollout
+    covered: test/e2e:TestBlueGreenAnalysis
+  TestRolloutPostPromotionAnalysisSuccess:
+    covered: test/e2e:TestBlueGreenAnalysis
+  TestPostPromotionAnalysisRunHandleInconclusive:
+    scenario: test/e2e:TestRolloutInconclusivePrePromotionAnalysis, test/e2e:TestRolloutInconclusivePostPromotionAnalysis
+  TestAbortRolloutOnErrorPostPromotionAnalysis:
+    unit: rollout:TestPauseOrAbortForBlueGreenAnalysis
+    covered: test/e2e:TestBlueGreenPostPromotionFail, test/e2e:TestBlueGreenKitchenSink
+  TestCreateAnalysisRunWithCustomAnalysisRunMetadataAndROCopyLabels:
+    scenario: test/e2e:TestRolloutAnalysisFromClusterAndNestedTemplates
+    unit: rollout:TestAnalysisRunOfARollout
+  TestCancelBackgroundAnalysisRunWhenRolloutAnalysisHasNoTemplate:
+    scenario: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestDoNotCreatePrePromotionAnalysisRunWithEmptyTemplates:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestDoNotCreatePostPromotionAnalysisRunWithEmptyTemplates:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestDoNotCreateStepAnalysisRunWithEmptyTemplates:
+    unit: rollout:TestAnalysisIsSkipped, rollout:TestStepAnalysisRunAction, rollout:TestBackgroundAnalysisRunAction, rollout:TestPrePromotionAnalysisRunAction, rollout:TestPostPromotionAnalysisRunAction
+  TestSkipPrePromotionAnalysisRun:
+    unit: rollout:TestSkipPrePromotionAnalysisRun
+  TestSkipPostPromotionAnalysisRun:
+    unit: rollout:TestSkipPostPromotionAnalysisRun
+  # rollout/bluegreen_test.go
+  TestBlueGreenCompletedRolloutRestart:
+    unit: rollout:TestBlueGreenStatus, rollout:TestDesiredReplicaSet
+    covered: test/e2e:TestBlueGreenUpdate, test/e2e:TestBlueGreenDuration_InitialRollout
+    note: "TestBlueGreenCreatesReplicaSet again, from a status with Completed=True and no ReplicaSet, which the controller does not leave behind."
+  TestBlueGreenCreatesReplicaSet:
+    covered: test/e2e:TestBlueGreenUpdate, test/e2e:TestBlueGreenDuration_InitialRollout
+  TestBlueGreenSetPreviewService:
+    covered: test/e2e:TestBlueGreenAnalysis
+  TestBlueGreenProgressDeadlineAbort:
+    covered: test/e2e:TestBlueGreenExceedProgressDeadlineAbort
+  TestSetServiceManagedBy:
+    covered: test/e2e:TestBlueGreenAnalysis, test/e2e:TestServiceRepairedByItsRollout
+    note: "Its body was that of TestBlueGreenSetPreviewService. The annotation its name is about is asserted by TestServiceRepairedByItsRollout."
+  TestBlueGreenHandlePause:
+    scenario: test/e2e:TestCanaryPausedAtAStepIsLeftAlone, test/e2e:TestBlueGreenPausedBeforePromotionIsLeftAlone, test/e2e:TestSpecPausedHoldsATimedCanaryPause, test/e2e:TestSpecPausedHoldsABlueGreenAutoPromotion
+    unit: rollout:TestBlueGreenPause, rollout:TestActiveServiceTarget
+  TestBlueGreenAddScaleDownDelayToPreviousActiveReplicaSet:
+    covered: test/e2e:TestBlueGreenUpdate
+  TestBlueGreenRolloutStatusHPAStatusFieldsActiveSelectorSet:
+    scenario: test/e2e:TestBlueGreenScaledWhileItWaitsForPromotion, test/e2e:TestBlueGreenPreviewReplicaCountScaledWhileItWaits, test/e2e:TestBlueGreenScaledDuringPostPromotionAnalysis
+    unit: rollout:TestScaleUpPreviewCheckPoint, rollout:TestBlueGreenPauseIsOverOncePreviewCheckPointIsPassed, rollout:TestBlueGreenScaleStatus
+  TestBlueGreenRolloutStatusHPAStatusFieldsNoActiveSelector:
+    unit: rollout:TestScaleUpPreviewCheckPoint, rollout:TestBlueGreenPauseIsOverOncePreviewCheckPointIsPassed, rollout:TestBlueGreenScaleStatus
+  TestBlueGreenRolloutScaleUpdateActiveRS:
+    scenario: test/e2e:TestBlueGreenScaledWhileItWaitsForPromotion, test/e2e:TestBlueGreenPreviewReplicaCountScaledWhileItWaits, test/e2e:TestBlueGreenScaledDuringPostPromotionAnalysis
+  TestBlueGreenRolloutScaleUpdateStableRS:
+    scenario: test/e2e:TestBlueGreenScaledWhileItWaitsForPromotion, test/e2e:TestBlueGreenPreviewReplicaCountScaledWhileItWaits, test/e2e:TestBlueGreenScaledDuringPostPromotionAnalysis
+  TestBlueGreenStableRSReconciliationShouldNotScaleOnFirstTimeRollout:
+    unit: rollout:TestBlueGreenStatus, rollout:TestDesiredReplicaSet
+    covered: test/e2e:TestBlueGreenUpdate, test/e2e:TestBlueGreenDuration_InitialRollout
+    note: "TestBlueGreenCreatesReplicaSet with an assertion on a log line; the patch it built was compared with nothing."
+  TestPreviewReplicaCountHandleScaleUpPreviewCheckPoint:
+    unit: rollout:TestScaleUpPreviewCheckPoint, rollout:TestBlueGreenPauseIsOverOncePreviewCheckPointIsPassed, rollout:TestBlueGreenScaleStatus
+  TestBlueGreenRolloutIgnoringScalingUsePreviewRSCount:
+    scenario: test/e2e:TestBlueGreenScaledWhileItWaitsForPromotion, test/e2e:TestBlueGreenPreviewReplicaCountScaledWhileItWaits, test/e2e:TestBlueGreenScaledDuringPostPromotionAnalysis
+  TestBlueGreenRolloutCompleted:
+    covered: test/e2e:TestKubectlWaitForCompleted
+  TestBlueGreenRolloutCompletedFalse:
+    covered: test/e2e:TestKubectlWaitForCompleted, test/e2e:TestBlueGreenUpdate
+  TestBlueGreenUnableToReadScaleDownAt:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestBlueGreenOldReplicaSetWithAnUnreadableDeadline
+    unit: rollout:TestScaleDownDelayPlan, rollout:TestScaleDownDelayHelperWithoutAWrite, rollout:TestScaleDownDelayOfZeroKeepsTheReplicaSet, rollout:TestGetScaleDownRevisionLimit
+  TestBlueGreenNotReadyToScaleDownOldReplica:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestBlueGreenOldReplicaSetWithAnUnreadableDeadline
+  TestBlueGreenReadyToScaleDownOldReplica:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestBlueGreenOldReplicaSetWithAnUnreadableDeadline
+  TestFastRollback:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestBlueGreenOldReplicaSetWithAnUnreadableDeadline
+  TestBlueGreenScaleDownLimit:
+    unit: rollout:TestScaleDownDelayPlan, rollout:TestScaleDownDelayHelperWithoutAWrite, rollout:TestScaleDownDelayOfZeroKeepsTheReplicaSet, rollout:TestGetScaleDownRevisionLimit
+    covered: test/e2e:TestBlueGreenScaleDownDelay
+  TestBlueGreenAbort:
+    covered: test/e2e:TestBlueGreenPostPromotionFail, test/e2e:TestBlueGreenKitchenSink
+  TestBlueGreenHandlePauseAutoPromoteWithConditions:
+    unit: rollout:TestBlueGreenPause, rollout:TestBlueGreenStatus
+    note: "Repeated one subtest of TestBlueGreenHandlePause from a status that says Completed=True."
+  TestBlueGreenAddScaleDownDelay:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestBlueGreenOldReplicaSetWithAnUnreadableDeadline
+  # rollout/canary_test.go
+  TestCanaryRolloutBumpVersion:
+    unit: rollout:TestDesiredReplicaSet
+    covered: test/e2e:TestRolloutGoodToBadUpdate, test/e2e:TestRolloutAbortRetryPromote
+  TestReconcileCanaryStepsHandleBaseCases:
+    unit: rollout:TestCanaryPauseStep
+    note: "Its two cases, a canary without steps and a step index past the last step, are the rows \"no steps\" and \"all steps are done\" of TestCanaryPauseStep. It also asserted that a fake clientset had seen no call; the new test gives the code no client at all."
+  TestCanaryRolloutEnterPauseState:
+    scenario: test/e2e:TestCanaryPausedAtAStepIsLeftAlone, test/e2e:TestBlueGreenPausedBeforePromotionIsLeftAlone
+    unit: rollout:TestCanaryPauseStep, rollout:TestCompletedCurrentCanaryStep, rollout:TestCanaryStatus
+  TestCanaryRolloutNoProgressWhilePaused:
+    scenario: test/e2e:TestCanaryPausedAtAStepIsLeftAlone, test/e2e:TestBlueGreenPausedBeforePromotionIsLeftAlone
+  TestCanaryRolloutUpdatePauseConditionWhilePaused:
+    scenario: test/e2e:TestCanaryPausedAtAStepIsLeftAlone, test/e2e:TestBlueGreenPausedBeforePromotionIsLeftAlone
+  TestCanaryRolloutResetProgressDeadlineOnRetry:
+    unit: rollout:TestPausedConditions, rollout:TestPausedConditionsWaitForTheFullReconcile
+  TestCanaryRolloutIncrementStepAfterUnPaused:
+    unit: rollout:TestCanaryPauseStep, rollout:TestCompletedCurrentCanaryStep, rollout:TestCanaryStatus
+    covered: test/e2e:TestCanarySetCanaryScale
+  TestCanaryRolloutUpdateStatusWhenAtEndOfSteps:
+    unit: rollout:TestCanaryStatus, rollout:TestStatusDuration, rollout:TestStatusDurationBlueGreen
+    covered: test/e2e:TestCanaryDuration_PauseStep
+  TestResetCurrentStepIndexOnStepChange:
+    unit: rollout:TestCanaryStatus
+    covered: test/e2e:TestCanaryWithPausedRollout, test/e2e:TestCanaryDuration_SupersededRollout
+    note: "Changed the pod template and the steps together, as TestResetCurrentStepIndexOnPodSpecChange does without the steps; the two execute the same code. TestCanaryStatus also has what the name promised, a change of the steps alone."
+  TestResetCurrentStepIndexOnPodSpecChange:
+    unit: rollout:TestCanaryStatus, rollout:TestStatusDuration, rollout:TestStatusDurationBlueGreen
+    covered: test/e2e:TestCanaryWithPausedRollout, test/e2e:TestCanaryDuration_SupersededRollout
+  TestCanaryRolloutCreateFirstReplicasetNoSteps:
+    covered: test/e2e:TestRolloutAbortRetryPromote
+  TestCanaryRolloutCreateFirstReplicasetWithSteps:
+    covered: test/e2e:TestCanaryDuration_InitialRollout
+  TestCanaryRolloutWithMaxWeightInTrafficRouting:
+    unit: utils/replicaset:TestTrafficRoutedCanaryWithMaxTrafficWeight
+  TestCanaryRolloutCreateNewReplicaWithCorrectWeight:
+    covered: test/e2e:TestRolloutScalingWhenPaused, test/e2e:TestCanarySetCanaryScale, utils/replicaset:TestCalculateReplicaCountsForCanary
+  TestCanaryRolloutScaleUpNewReplicaWithCorrectWeight:
+    covered: test/e2e:TestRolloutScalingWhenPaused, test/e2e:TestCanarySetCanaryScale, utils/replicaset:TestCalculateReplicaCountsForCanary
+  TestCanaryRolloutScaleDownStableToMatchWeight:
+    covered: test/e2e:TestRolloutScalingWhenPaused
+  TestCanaryRolloutScaleDownOldRs:
+    covered: test/e2e:TestCanaryWithPausedRollout, test/e2e:TestRolloutGoodToBadUpdate
+  TestCanaryRolloutScaleDownOldRsDontScaleDownTooMuch:
+    unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestCanaryScaleDownBudget
+  TestCanaryDontScaleDownOldRsDuringInterruptedUpdate:
+    unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestCanaryScaleDownBudget
+  TestCanaryScaleDownOldRsDuringInterruptedUpdate:
+    unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestCanaryScaleDownBudget
+  TestRollBackToStable:
+    covered: test/e2e:TestCanaryDuration_SupersededRollback, test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+  TestRollBackToActiveReplicaSetWithinWindow:
+    unit: rollout:TestCanaryStatus, rollout:TestStatusDuration, rollout:TestStatusDurationBlueGreen
+  TestGradualShiftToNewStable:
+    covered: test/e2e:TestReduceWeightAndHonorMaxUnavailable, test/e2e:TestRolloutBadToGoodUpdate
+  TestRollBackToStableAndStepChange:
+    unit: rollout:TestCanaryStatus, rollout:TestStatusDuration, rollout:TestStatusDurationBlueGreen
+  TestCanaryRolloutIncrementStepIfSetWeightsAreCorrect:
+    unit: rollout:TestCanaryPauseStep, rollout:TestCompletedCurrentCanaryStep, rollout:TestCanaryStatus
+    covered: test/e2e:TestRolloutAbortRetryPromote
+  TestSyncRolloutWaitAddToQueue:
+    unit: rollout:TestCanaryPauseStep, rollout:TestCompletedCurrentCanaryStep, rollout:TestCanaryStatus
+  TestSyncRolloutIgnoreWaitOutsideOfReconciliationPeriod:
+    unit: rollout:TestCanaryPauseStep, rollout:TestCompletedCurrentCanaryStep, rollout:TestCanaryStatus
+  TestSyncRolloutWaitIncrementStepIndex:
+    covered: test/e2e:TestRolloutAbortRetryPromote, test/e2e:TestCanaryDuration_PauseStep
+  TestCanaryRolloutStatusHPAStatusFields:
+    scenario: test/e2e:TestCanaryPausedAtAStepIsLeftAlone, test/e2e:TestBlueGreenPausedBeforePromotionIsLeftAlone
+    unit: rollout:TestCanaryStatus, rollout:TestStatusDuration, rollout:TestStatusDurationBlueGreen
+  TestCanaryRolloutWithCanaryService:
+    covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+  TestCanarySVCSelectors:
+    unit: rollout:TestServiceSwitchIsDue, rollout:TestCanaryServiceTarget, rollout:TestSwitchSelectorPatch
+  TestCanarySVCSelectorsBasicCanaryAbortServiceSwitchBack:
+    unit: rollout:TestServiceSwitchIsDue, rollout:TestCanaryServiceTarget, rollout:TestSwitchSelectorPatch
+    covered: test/e2e:TestCanaryScaleDownOnAbortNoTrafficRouting
+  TestCanaryRolloutWithInvalidCanaryServiceName:
+    scenario: test/e2e:TestCanaryWithAMissingServiceIsInvalidUntilItExists
+  TestCanaryRolloutWithStableService:
+    covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+  TestCanaryRolloutWithInvalidStableServiceName:
+    scenario: test/e2e:TestCanaryWithAMissingServiceIsInvalidUntilItExists
+    unit: rollout:TestReferencedServices
+  TestCanaryRolloutWithPingPongServices:
+    covered: test/e2e:TestALBPingPongUpdate
+  TestCanaryRolloutWithInvalidPingServiceName:
+    unit: rollout:TestReferencedServices
+  TestCanaryRolloutWithInvalidPongServiceName:
+    unit: rollout:TestReferencedServices
+  TestCanaryRolloutScaleWhilePaused:
+    covered: test/e2e:TestRolloutScalingWhenPaused
+  TestResumeRolloutAfterPauseDuration:
+    covered: test/e2e:TestRolloutAbortRetryPromote, test/e2e:TestCanaryDuration_PauseStep
+  TestNoResumeAfterPauseDurationIfUserPaused:
+    scenario: test/e2e:TestSpecPausedHoldsATimedCanaryPause, test/e2e:TestSpecPausedHoldsABlueGreenAutoPromotion
+  TestHandleNilNewRSOnScaleAndImageChange:
+    covered: test/e2e:TestSpecAndReplicaChangeSameTime
+  TestHandleCanaryAbort:
+    covered: test/e2e:TestRolloutAbortRetryPromote, test/e2e:TestCanaryDynamicStableScale, test/e2e:TestCanaryDuration_Abort, test/e2e:TestIstioAbortUpdate
+  TestIsDynamicallyRollingBackToStable:
+    unit: rollout:TestIsDynamicallyRollingBackToStable, utils/rollout:TestIsDynamicallyRollingBackToStable
+  # rollout/controller_test.go
+  TestDontSyncRolloutsWithEmptyPodSelector:
+    covered: test/e2e:TestBlueGreenUpdate
+  TestAdoptReplicaSet:
+    scenario: test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashCanary, test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashBlueGreen
+  TestRequeueStuckRollout:
+    unit: rollout:TestStuckRolloutIsLookedAtAgain
+  TestSetReplicaToDefault:
+    scenario: test/e2e:TestRolloutWithoutReplicasGetsOne
+  TestSyncHandlerLogsUnderlyingErrorFromNewRolloutContext:
+    scenario: test/e2e:TestRolloutFirstStatusWriteFails
+  TestSwitchInvalidSpecMessage:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestInvalidWorkloadRef:
+    scenario: test/e2e:TestRolloutInvalidSpec
+    covered: test/e2e:TestWorkloadRef, test/e2e:TestWorkloadRefTemplate
+  TestPodTemplateHashEquivalence:
+    unit: rollout:TestEquivalentPodTemplatesGetOneReplicaSetName
+  TestNoReconcileForDeletedRollout:
+    scenario: test/e2e:TestRolloutBeingDeletedIsLeftAlone
+  TestComputeHashChangeTolerationBlueGreen:
+    scenario: test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashCanary, test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashBlueGreen
+  TestComputeHashChangeTolerationCanary:
+    scenario: test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashCanary, test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashBlueGreen
+  TestSwitchBlueGreenToCanary:
+    scenario: test/e2e:TestRolloutBlueGreenToCanarySameTemplate
+  TestGetReferencedAnalyses:
+    scenario: test/e2e:TestRolloutInvalidSpec
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestNewRolloutContextALBStatusNotAliased:
+    unit: rollout:TestAPassStartsFromACopyOfTheStatus
+  TestGetReferencedClusterAnalysisTemplate:
+    scenario: test/e2e:TestRolloutInvalidSpec
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetInnerReferencedAnalysisTemplate:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetReferencedIngressesALB:
+    scenario: test/e2e:TestRolloutInvalidSpec
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetReferencedIngressesALBMultiIngress:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetReferencedIngressesNginx:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetReferencedIngressesNginxMultiIngress:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetReferencedAppMeshResources:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestGetAmbassadorMappings:
+    unit: rollout:TestReferencedMappingsAndMeshesWithoutACluster
+    note: "The old test asserted that some error comes back for a Rollout that names a Mapping when the client knows no such resource. What the lookup says about a Mapping that is missing on a cluster is asserted by no test: it asks the cluster directly, and no e2e job has Ambassador's CRD."
+  TestRolloutStrategyNotSet:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestSyncHandlerStaleCacheGuard:
+    unit: rollout:TestSyncHandlerBeforeItAsksTheCluster
+    covered: utils/resourceversion:TestTrackerIsCacheStale
+  TestRun:
+    dropped: "Started the controller with one worker, stopped it after a second and asserted nothing. Every e2e run starts the controller and stops it."
+  # rollout/ephemeralmetadata_test.go
+  TestSyncCanaryEphemeralMetadataInitialRevision:
+    covered: test/e2e:TestCanaryEphemeralMetadata
+  TestSyncBlueGreenEphemeralMetadataInitialRevision:
+    covered: test/e2e:TestEphemeralMetadata
+  TestSyncCanaryEphemeralMetadataSecondRevision:
+    covered: test/e2e:TestCanaryEphemeralMetadata
+  TestSyncBlueGreenEphemeralMetadataSecondRevision:
+    covered: test/e2e:TestEphemeralMetadata
+  TestReconcileEphemeralMetadata:
+    unit: rollout:TestEphemeralMetadataPlan
+    note: "Asserted that no error comes back for a Rollout without ephemeral metadata; the plan for that Rollout is empty."
+  TestSyncCanaryEphemeralMetadataReplicaSetAlreadyPatched:
+    scenario: test/e2e:TestRolloutEphemeralMetadataPutBackCanary, test/e2e:TestRolloutEphemeralMetadataPutBackBlueGreen
+  TestSyncBlueGreenEphemeralMetadataReplicaSetAlreadyPatched:
+    scenario: test/e2e:TestRolloutEphemeralMetadataPutBackCanary, test/e2e:TestRolloutEphemeralMetadataPutBackBlueGreen
+  TestSyncEphemeralMetadata:
+    scenario: test/e2e:TestRolloutEphemeralMetadataPutBackCanary, test/e2e:TestRolloutEphemeralMetadataPutBackBlueGreen
+  TestReconcileEphemeralMetadataSkipsWhenNotConfigured:
+    unit: rollout:TestEphemeralMetadataPlan, rollout:TestHasEphemeralMetadataConfigured, rollout:TestIsZeroReplicaReplicaSet
+  TestSyncEphemeralMetadataSkipsPodListOnZeroReplicaRS:
+    unit: rollout:TestEphemeralMetadataPlan, rollout:TestHasEphemeralMetadataConfigured, rollout:TestIsZeroReplicaReplicaSet
+  # rollout/experiment_test.go
+  TestRolloutCreateExperiment:
+    unit: rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+  TestRolloutCreateClusterTemplateExperiment:
+    unit: rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestCreateExperimentWithCollision:
+    scenario: test/e2e:TestRolloutExperimentOutcomeDecidesTheCanary
+  TestCreateExperimentWithCollisionAndSemanticEquality:
+    scenario: test/e2e:TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
+  TestRolloutExperimentProcessingDoNothing:
+    unit: rollout:TestExperimentsAction, rollout:TestExperimentOutcome, rollout:TestSupersededExperiments
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+  TestAbortRolloutAfterFailedExperiment:
+    scenario: test/e2e:TestRolloutExperimentOutcomeDecidesTheCanary
+  TestPauseRolloutAfterInconclusiveExperiment:
+    scenario: test/e2e:TestRolloutExperimentOutcomeDecidesTheCanary
+  TestRolloutExperimentScaleDownExperimentFromPreviousStep:
+    scenario: test/e2e:TestRolloutExperimentsEndWhenTheCanaryMovesOn
+    unit: rollout:TestExperimentsAction, rollout:TestExperimentOutcome, rollout:TestSupersededExperiments
+  TestRolloutExperimentScaleDownExtraExperiment:
+    scenario: test/e2e:TestRolloutExperimentsEndWhenTheCanaryMovesOn
+    unit: rollout:TestExperimentsAction, rollout:TestExperimentOutcome, rollout:TestSupersededExperiments
+  TestRolloutExperimentFinishedIncrementStep:
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+  TestRolloutDoNotCreateExperimentWithoutStableRS:
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+  TestGetExperimentFromTemplate:
+    unit: rollout:TestGetExperimentFromTemplate, rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestGetExperimentFromTemplateModifiedLabelsDoesntChangeRefReplicatSet:
+    unit: rollout:TestGetExperimentFromTemplateModifiedLabelsDoesntChangeRefReplicatSet, rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestDeleteExperimentWithNoMatchingRS:
+    scenario: test/e2e:TestRolloutHistoryLimitTakesRunsAndExperiments, test/e2e:TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
+  TestDeleteExperimentsAfterRSDelete:
+    scenario: test/e2e:TestRolloutHistoryLimitTakesRunsAndExperiments, test/e2e:TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
+  TestCancelExperimentWhenAborted:
+    scenario: test/e2e:TestRolloutExperimentsEndWhenTheCanaryMovesOn
+  TestRolloutCreateExperimentWithInstanceID:
+    unit: rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestRolloutCreateExperimentWithService:
+    unit: rollout:TestRolloutCreateExperimentWithService, rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestRolloutCreateWeightlessExperimentWithServiceAndName:
+    unit: rollout:TestRolloutCreateWeightlessExperimentWithServiceAndName, rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestRolloutCreateWeightlessExperimentWithService:
+    unit: rollout:TestRolloutCreateWeightlessExperimentWithService, rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  TestRolloutCreateExperimentWithDryRunAndMetadata:
+    unit: rollout:TestExperimentOfAStep, rollout:TestExperimentOfAStepVariants
+  # rollout/pause_test.go
+  TestCalculatePauseStatus:
+    unit: rollout:TestCalculatePauseStatus
+  TestCalculatePauseStatusRemovePause:
+    unit: rollout:TestCalculatePauseStatusRemovePause
+  TestCompletedBlueGreenPause:
+    unit: rollout:TestCompletedBlueGreenPause
+  TestCompletedBlueGreenPauseAutoPromotionDisabled:
+    unit: rollout:TestCompletedBlueGreenPauseAutoPromotionDisabled
+  TestCompletedCanaryPauseStep:
+    unit: rollout:TestCompletedCanaryPauseStep
+  TestCompletedCanaryPauseStepInProgress:
+    unit: rollout:TestCompletedCanaryPauseStepInProgress
+  TestHasAddPause:
+    unit: rollout:TestHasAddPause
+  TestHasAddPauseNoReasons:
+    unit: rollout:TestHasAddPauseNoReasons
+  TestRequiresManualAction_BlueGreen_AutoPromotionDisabled:
+    unit: rollout:TestRequiresManualAction_BlueGreen_AutoPromotionDisabled
+  TestRequiresManualAction_BlueGreen_AutoPromotionEnabled:
+    unit: rollout:TestRequiresManualAction_BlueGreen_AutoPromotionEnabled
+  TestRequiresManualAction_CanaryPauseStep_IndefinitePause:
+    unit: rollout:TestRequiresManualAction_CanaryPauseStep_IndefinitePause
+  TestRequiresManualAction_CanaryPauseStep_TimedPause:
+    unit: rollout:TestRequiresManualAction_CanaryPauseStep_TimedPause
+  TestRequiresManualAction_InconclusiveAnalysis:
+    unit: rollout:TestRequiresManualAction_InconclusiveAnalysis
+  TestRequiresManualAction_InconclusiveExperiment:
+    unit: rollout:TestRequiresManualAction_InconclusiveExperiment
+  # rollout/replicaset_test.go
+  TestGetReplicaSetsForRollouts:
+    scenario: test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashCanary, test/e2e:TestRolloutTakesOverReplicaSetWithForeignHashBlueGreen
+  TestGetReplicaSetsForRollouts_ReturnsCopy:
+    unit: rollout:TestOwnReplicaSetsAreReturnedAsCopies
+  TestReconcileNewReplicaSet:
+    unit: rollout:TestNewReplicaSetPlan, rollout:TestShouldDelayScaleDownOnAbort
+  TestReconcileNewReplicaSetAbortDelaySyncsReplicasAnnotation:
+    unit: rollout:TestNewReplicaSetPlan, rollout:TestShouldDelayScaleDownOnAbort
+  TestAbortScaleDownDelayDoesNotWedgeScalingEvent:
+    scenario: test/e2e:TestRolloutScaledDuringAbortDelay
+  TestReconcileOldReplicaSet:
+    covered: test/e2e:TestBlueGreenScaleDownDelay
+  TestIsReplicaSetReferenced:
+    unit: rollout:TestReplicaSetIsReferenced
+  TestIsReplicaSetReferencedByIstioDestinationRule:
+    unit: rollout:TestReplicaSetIsReferenced
+  TestScaleDownProgressively:
+    unit: rollout:TestMigratedDeploymentScale
+  # rollout/restart_test.go
+  TestRestartCheckEnqueueRollout:
+    unit: rollout:TestRestartCheckEnqueueRollout
+  TestRestartReconcile:
+    scenario: test/e2e:TestRolloutRestartAtASetTime
+    unit: rollout:TestPlanPodRestart, rollout:TestPodsOfReplicaSets
+  TestRestartReplicaSetPod:
+    unit: rollout:TestPlanPodRestart, rollout:TestPodsOfReplicaSets
+  TestRestartDoNotDeleteOtherPods:
+    unit: rollout:TestPlanPodRestart, rollout:TestPodsOfReplicaSets
+  TestRestartSortReplicaSetsByPriority:
+    unit: rollout:TestRestartSortReplicaSetsByPriority
+  TestRestartMaxUnavailable:
+    unit: rollout:TestPlanPodRestart, rollout:TestPodsOfReplicaSets
+  TestRestartRespectPodDisruptionBudget:
+    covered: test/e2e:TestRolloutPDBRestart
+  # rollout/scale_utils_test.go
+  TestScaleDeployment:
+    unit: rollout:TestMigratedDeploymentScale
+    covered: test/e2e:TestScaleDownOnSuccess, test/e2e:TestScaleDownOnSuccessUpdateConflict, test/e2e:TestNeverScaleDown
+  # rollout/service_test.go
+  TestGetPreviewAndActiveServices:
+    unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+  TestActiveServiceNotFound:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestPreviewServiceNotFound:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestBlueGreenAWSVerifyTargetGroupsNotYetReady:
+    unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus
+  TestBlueGreenAWSVerifyTargetGroupsReady:
+    unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus
+  TestCanaryAWSVerifyTargetGroupsNotYetReady:
+    unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus
+  TestCanaryAWSVerifyTargetGroupsReady:
+    unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus
+  TestCanaryAWSVerifyTargetGroupsSkip:
+    unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus
+  TestShouldVerifyTargetGroups:
+    unit: rollout:TestShouldVerifyTargetGroups
+  TestDelayCanaryStableServiceLabelInjection:
+    scenario: test/e2e:TestRolloutServicesWaitForReadyPods
+    unit: rollout:TestServiceSwitchIsDue
+  TestDelayCanaryStableServiceDelayOnAdoptedService:
+    scenario: test/e2e:TestRolloutServicesWaitForReadyPods
+    unit: rollout:TestServiceSwitchIsDue
+  # rollout/stages_test.go
+  TestCanaryStageTableMatchesLegacyOrder:
+    unit: rollout:TestCanaryStageTableMatchesLegacyOrder
+  TestBlueGreenStageTableMatchesLegacyOrder:
+    unit: rollout:TestBlueGreenStageTableMatchesLegacyOrder
+  TestStageErrorEndsPassWithoutStatusSync:
+    unit: rollout:TestStageErrorEndsPassWithoutStatusSync
+  TestCanaryStageSyncFailurePreservesNewRS:
+    scenario: test/e2e:TestRolloutFailedReplicaSetUpdateLosesNothing
+    note: "The old test called two stage functions with a ReplicaSet update that fails. The scenario makes the update fail on a cluster and asserts what the stages are for: the pass ends without a status write and the Rollout loses nothing."
+  # rollout/stepplugin_test.go
+  Test_stepPluginContext_isStepPluginCompleted:
+    unit: rollout:Test_stepPluginContext_isStepPluginCompleted
+  Test_stepPluginContext_reconcile_Aborted:
+    unit: rollout:Test_stepPluginContext_reconcile_Aborted
+  Test_stepPluginContext_reconcile_FailedReconciliation:
+    unit: rollout:Test_stepPluginContext_reconcile_FailedReconciliation
+  Test_stepPluginContext_reconcile_FullyPromoted:
+    unit: rollout:Test_stepPluginContext_reconcile_FullyPromoted
+  Test_stepPluginContext_reconcile_ReconciliationError:
+    unit: rollout:Test_stepPluginContext_reconcile_ReconciliationError
+  Test_stepPluginContext_reconcile_Retry_After_Abort:
+    unit: rollout:Test_stepPluginContext_reconcile_Retry_After_Abort
+  Test_stepPluginContext_reconcile_RunningReconciliation:
+    unit: rollout:Test_stepPluginContext_reconcile_RunningReconciliation
+  Test_stepPluginContext_reconcile_SuccessfulReconciliation:
+    unit: rollout:Test_stepPluginContext_reconcile_SuccessfulReconciliation
+  Test_stepPluginContext_updateStatus:
+    unit: rollout:Test_stepPluginContext_updateStatus
+  # rollout/sync_test.go
+  TestReconcileRevisionHistoryLimit:
+    scenario: test/e2e:TestRolloutRevisionHistoryLimit
+    unit: rollout:TestReplicaSetsToCleanUp
+  TestPersistWorkloadRefGeneration:
+    unit: rollout:TestCanaryStatus
+    covered: test/e2e:TestWorkloadRef
+  TestPersistRolloutStatusDurationMetricEmittedAfterPatch:
+    scenario: test/e2e:TestRolloutDurationMetricFollowsTheStatusWrite
+    unit: rollout:TestStatusDuration
+    note: "The scenario refuses the controller's status writes after an abort and reads rollout_duration_seconds from the metrics endpoint: unchanged while the writes fail, one more once a write goes through. TestStatusDuration says which end is noted for the metric in a pass."
+  TestPingPongCanaryPromoteStable:
+    unit: rollout:TestPingPongCanaryPromoteStable
+    covered: test/e2e:TestALBPingPongUpdate
+    note: "Stays. It needed no clientset, only something to take the event of the promotion; that is a list in the test now."
+  TestCanaryPromoteFull:
+    covered: test/e2e:TestCanaryPromoteFull
+  TestBlueGreenPromoteFull:
+    covered: test/e2e:TestBlueGreenPromoteFull
+  TestSendStateChangeEvents:
+    covered: test/e2e:TestRolloutAbortRetryPromote
+  TestRollbackWindow:
+    unit: rollout:TestRollbackWindow
+  Test_shouldFullPromote:
+    unit: rollout:Test_shouldFullPromote
+  TestShouldFullPromoteWithReplicaProgressThreshold:
+    unit: rollout:TestShouldFullPromoteWithReplicaProgressThreshold
+  TestShouldFullPromoteCanaryAvailableVsDesired:
+    unit: rollout:TestShouldFullPromoteCanaryAvailableVsDesired
+  TestScaleDownDeploymentOnSuccess:
+    covered: test/e2e:TestScaleDownOnSuccess, test/e2e:TestScaleDownOnSuccessUpdateConflict
+  TestIsScalingEventMissMatchedDesiredOldReplicas:
+    unit: rollout:TestReplicasChanged
+  # rollout/templateref_test.go
+  TestResolve_NotSupportedGroup:
+    unit: rollout:TestWorkloadRefKind, rollout:TestResolveFromWorkload
+  TestResolve_NotSupportedKind:
+    unit: rollout:TestWorkloadRefKind
+  TestResolve_UnknownAPIResource:
+    dropped: "Asserted the error of a discovery client that knows no API group at all, for a workloadRef to an apps/v1 Deployment. An API server always has apps/v1, so no cluster gets there, and the discovery client was a fake."
+  TestResolve_RefDoesNotExists:
+    covered: test/e2e:TestWorkloadRef
+  TestResolve_DeploymentRef:
+    unit: rollout:TestWorkloadRefKind, rollout:TestResolveFromWorkload
+    covered: test/e2e:TestWorkloadRef
+  TestResolve_ReplicaSetRef:
+    unit: rollout:TestWorkloadRefKind, rollout:TestResolveFromWorkload
+  TestResolveRefDeployment_PodTemplate:
+    unit: rollout:TestWorkloadRefKind, rollout:TestResolveFromWorkload
+  TestRequeueReferencedRollouts:
+    covered: test/e2e:TestWorkloadRef
+  TestRequeueReferencedRollouts_InvalidMeta:
+    unit: rollout:TestWorkloadChangeOfSomethingThatIsNoObject
+  TestResolveNotRef:
+    unit: rollout:TestWorkloadRefKind, rollout:TestResolveFromWorkload
+  TestRemashalMapFails:
+    unit: rollout:TestRemashalMapFails
+  TestResolve_WorkloadWithTemplate:
+    covered: test/e2e:TestWorkloadRefTemplate
+  # rollout/trafficrouting_test.go
+  TestCanaryWithTrafficRoutingAddScaleDownDelay:
+    unit: rollout:TestCanaryWithTrafficRoutingAddScaleDownDelay
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestCanaryWithTrafficRoutingScaleDownLimit:
+    unit: rollout:TestCanaryWithTrafficRoutingScaleDownLimit
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestCheckReplicaSetAvailable:
+    unit: rollout:TestCheckReplicaSetAvailable
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestCheckReplicasAvailableWithCustomMaxTrafficWeight:
+    unit: rollout:TestCheckReplicasAvailableWithCustomMaxTrafficWeight
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestCheckReplicasAvailableWithReplicaProgressThreshold:
+    unit: rollout:TestCheckReplicasAvailableWithReplicaProgressThreshold
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDontWeightOrHaveManagedRoutesDuringInterruptedUpdate:
+    unit: rollout:TestDontWeightOrHaveManagedRoutesDuringInterruptedUpdate
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDontWeightToZeroWhenDynamicallyRollingBackToStable:
+    unit: rollout:TestDontWeightToZeroWhenDynamicallyRollingBackToStable
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicScalingAbortWithZeroReplicas:
+    unit: rollout:TestDynamicScalingAbortWithZeroReplicas
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAborted:
+    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAborted
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAbortedAndResetService:
+    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAbortedAndResetService
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicScalingDecreaseWeightAccordingToStepWeightsAvailabilityWhenAborted:
+    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStepWeightsAvailabilityWhenAborted
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicScalingDontIncreaseWeightWhenAborted:
+    unit: rollout:TestDynamicScalingDontIncreaseWeightWhenAborted
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestDynamicStableScaleNewCanarySupersedeShouldNotOverloadStable:
+    unit: rollout:TestDynamicStableScaleNewCanarySupersedeShouldNotOverloadStable
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestNewRolloutResetsWeightBeforeUpdatingHash:
+    unit: rollout:TestNewRolloutResetsWeightBeforeUpdatingHash
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestNewTrafficRoutingReconciler:
+    unit: rollout:TestNewTrafficRoutingReconciler
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestReconcileTrafficRoutingSetWeightErr:
+    unit: rollout:TestReconcileTrafficRoutingSetWeightErr
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestReconcileTrafficRoutingVerifyWeightEndOfRollout:
+    unit: rollout:TestReconcileTrafficRoutingVerifyWeightEndOfRollout
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestReconcileTrafficRoutingVerifyWeightErr:
+    unit: rollout:TestReconcileTrafficRoutingVerifyWeightErr
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestReconcileTrafficRoutingVerifyWeightFalse:
+    unit: rollout:TestReconcileTrafficRoutingVerifyWeightFalse
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRollbackDestinationRuleBeforeSetWeight:
+    unit: rollout:TestRollbackDestinationRuleBeforeSetWeight
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutReplicaIsAvailableAndGenerationNotBeModifiedShouldModifyVirtualServiceSHeaderRoute:
+    unit: rollout:TestRolloutReplicaIsAvailableAndGenerationNotBeModifiedShouldModifyVirtualServiceSHeaderRoute
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutSetWeightToZeroWhenFullyRolledOut:
+    unit: rollout:TestRolloutSetWeightToZeroWhenFullyRolledOut
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutUseDesiredWeight:
+    unit: rollout:TestRolloutUseDesiredWeight
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutUseDesiredWeight100:
+    unit: rollout:TestRolloutUseDesiredWeight100
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutUseDynamicWeightOnPromoteFull:
+    unit: rollout:TestRolloutUseDynamicWeightOnPromoteFull
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutUsePreviousSetWeight:
+    unit: rollout:TestRolloutUsePreviousSetWeight
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestRolloutWithExperimentStep:
+    unit: rollout:TestRolloutWithExperimentStep
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+  TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas:
+    unit: rollout:TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas
+    note: "Stays on the fixture until the traffic routers are done (Phase 5)."

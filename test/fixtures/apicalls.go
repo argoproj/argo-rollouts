@@ -168,6 +168,10 @@ type Fault struct {
 	// Times is how many calls fail. Zero means every call, until the fault is
 	// removed or the test ends.
 	Times int
+	// Skip is how many calls that match go through before the first one
+	// fails. It is for a pass of the controller that makes the same call
+	// more than once, when the test is about a later one.
+	Skip int
 }
 
 func (f Fault) validate() error {
@@ -185,6 +189,9 @@ func (f Fault) validate() error {
 	if f.Times < 0 {
 		return fmt.Errorf("fault: times is negative")
 	}
+	if f.Skip < 0 {
+		return fmt.Errorf("fault: skip is negative")
+	}
 	return nil
 }
 
@@ -201,6 +208,7 @@ type InjectedFault struct {
 	namespace string
 	calls     *apiCalls
 	hits      int // guarded by calls.mu
+	skipped   int // guarded by calls.mu
 }
 
 // Hits returns how many calls the fault has made fail so far. A test should
@@ -291,6 +299,10 @@ func (a *apiCalls) faultFor(call APICall) (int, bool) {
 			continue
 		}
 		if injected.fault.Times > 0 && injected.hits >= injected.fault.Times {
+			continue
+		}
+		if injected.skipped < injected.fault.Skip {
+			injected.skipped++
 			continue
 		}
 		injected.hits++

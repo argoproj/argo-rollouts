@@ -6,6 +6,7 @@ package e2e
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -764,10 +765,15 @@ canary:
 	require.Empty(t, w.GetRolloutExperiments().Items)
 	require.Empty(t, w.GetRolloutAnalysisRuns().Items)
 
-	// From here on the controller cannot write the status of the Rollout.
 	// The test ends the pause and moves the Rollout to the experiment step
-	// itself, with what the controller writes when a pause step is over.
-	failures := s.FailControllerCalls(fixtures.Fault{Verb: "patch", Resource: "rollouts", Subresource: "status", Name: name, Status: http.StatusInternalServerError})
+	// itself, with what the controller writes when a pause step is over. The
+	// controller then writes the status twice: first, in a pass of its own,
+	// the conditions that say the Rollout was resumed, and then, in the pass
+	// that creates the Experiment and the run, their names. The first write
+	// goes through, and from the second on the controller cannot write the
+	// status of the Rollout: with the first one failing it never got as far
+	// as creating anything (fork run 46310553749).
+	failures := s.FailControllerCalls(fixtures.Fault{Verb: "patch", Resource: "rollouts", Subresource: "status", Name: name, Status: http.StatusInternalServerError, Skip: 1})
 	w.PatchRolloutStatus(`{"status":{"pauseConditions":null,"controllerPause":false,"currentStepIndex":1}}`)
 
 	experimentName := fmt.Sprintf("%s-%s-2-1", name, hash)
@@ -808,7 +814,7 @@ canary:
 
 // emptyAnalysisDefect is why the three tests that follow are known failures.
 const emptyAnalysisDefect = "an analysis that is set and has no templates creates no run and then holds the Rollout: " +
-	"test/migration-reports/rollout/survey-analysis-experiment.md, section B, item 1"
+	"test/migration-reports/fix-plans/rollout-analysis-without-templates-holds-rollout.md"
 
 // updatesToHealthy updates the Rollout and waits for the new version to be
 // the stable one of a Healthy Rollout, without any AnalysisRun.
@@ -934,9 +940,61 @@ canary:
 		assert.Equal(t, rov1.PauseReasonInconclusiveExperiment, reasons[0])
 	}
 	assert.Equal(t, rov1.AnalysisPhaseFailed, experimentOfRollout(w, first).Status.Phase, "the first Experiment is left as it ended")
-	// How many Experiments there are from here on is not looked at: by a
-	// probe of the decision alone, the pass after an inconclusive Experiment
-	// asks for a new one, the status no longer naming any.
+	// How many Experiments there are from here on is the subject of
+	// TestRolloutPausedForAnInconclusiveExperimentStartsNoOther.
+}
+
+// TestRolloutPausedForAnInconclusiveExperimentStartsNoOther: a Rollout that
+// is paused because the Experiment of its step ended without a verdict waits
+// for a person. It does not start the Experiment of the step again by
+// itself.
+func TestRolloutPausedForAnInconclusiveExperimentStartsNoOther(t *testing.T) {
+	// It fails today: the pass after the pause has no current Experiment,
+	// the status no longer naming one, and creates the next. In fork run
+	// 46313346937 the controller made 126 to 146 Experiments in the 90
+	// seconds this test waited.
+	fixtures.KnownFailure(t, "a Rollout paused for an inconclusive Experiment starts new Experiments without end (test/migration-reports/fix-plans/rollout-inconclusive-experiment-starts-experiments-without-end.md)")
+	s := fixtures.New(t)
+	const name = "experiment-inconclusive"
+	server := newMetricServer(t, "maybe")
+	g := s.Given()
+	g.RolloutObjects(
+		webAnalysisTemplate("AnalysisTemplate", "verdict", "metrics:"+webMetric("check", server.URL, verdictConditions)) +
+			rolloutForAnalysis(name, 1, "", `
+canary:
+  steps:
+  - experiment:
+      templates:
+      - name: baseline
+        specRef: stable
+      analyses:
+      - name: check
+        templateName: verdict
+        requiredForCompletion: true
+  - pause: {}`))
+	w := g.When()
+	w.ApplyManifests().WaitForRolloutStatus("Healthy")
+	hash := updateToNewPodHash(w)
+	first := fmt.Sprintf("%s-%s-2-0", name, hash)
+	w.WaitFor("the Experiment of the step to end without a verdict, and the Rollout to be paused for it", allOf(
+		experimentIs(first, func(ex *rov1.Experiment) bool { return ex.Status.Phase == rov1.AnalysisPhaseInconclusive }),
+		func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			return status.Phase == rov1.RolloutPhasePaused && status.Message == string(rov1.PauseReasonInconclusiveExperiment)
+		}))
+	experimentNames := func(w *fixtures.When) string {
+		var names []string
+		for _, ex := range w.GetRolloutExperiments().Items {
+			names = append(names, ex.Name)
+		}
+		slices.Sort(names)
+		return strings.Join(names, " ")
+	}
+	// The pause, its events and the end of the Experiment each bring the
+	// controller back to the Rollout; five seconds without a change are many
+	// passes.
+	w.WaitForUnchanged("the Experiments of the Rollout", 5*time.Second, experimentNames)
+	assert.Equal(t, first, experimentNames(w), "the paused Rollout started the Experiment of its step again")
 }
 
 // TestRolloutExperimentsEndWhenTheCanaryMovesOn: the Experiment of the step

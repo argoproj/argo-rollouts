@@ -156,7 +156,8 @@ A run of the changed tests on their own, five times with reruns off
 `TestRolloutAbortRetryPromote` was not enough: the test failed in 2 of the 5
 passes, the wait having been met by the pod that was about to be deleted.
 The other tests passed 5 of 5. The wait is now for the ReplicaSet to have
-caught up; that one is not run on a cluster at the time of writing. What
+caught up; with it the test passed in 10 of 10 passes on its own, reruns
+off (46309677493, at `5daa4d01`). What
 the controller does there, counting a step as done on what a ReplicaSet
 reported before its last change, is written down with the test's reason in
 `test/e2e/body-exceptions.yaml` and has a case in

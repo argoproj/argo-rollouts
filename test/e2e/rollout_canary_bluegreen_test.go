@@ -627,6 +627,71 @@ postPromotionAnalysis:
 		ExpectRevisionPodCount("2", 2)
 }
 
+// TestBlueGreenNextVersionWaitsForItsOwnPromotion: a blue-green Rollout with
+// previewReplicaCount and without auto-promotion gets a third version while
+// its second one is promoted and not the stable one yet, here because the
+// analysis after the promotion runs. The third version is a new update: it
+// gets previewReplicaCount pods and waits for someone to promote it, and the
+// active Service stays where it is.
+func TestBlueGreenNextVersionWaitsForItsOwnPromotion(t *testing.T) {
+	// It fails today: the status field that says "the preview was promoted
+	// and may be scaled up", scaleUpPreviewCheckPoint, is not reset with the
+	// pod template, and with it set the controller takes the pause before
+	// promotion for over. In fork run 46314531540 the third version had the
+	// active Service three quarters of a second after it was applied.
+	fixtures.KnownFailure(t, "a version applied to a blue-green Rollout with previewReplicaCount before the one before it is stable is promoted without anyone asking (test/migration-reports/fix-plans/bluegreen-next-version-promoted-without-asking.md)")
+	s := newRolloutScenarioTest(t)
+	s.ApplyManifests("@functional/analysistemplate-sleep-job.yaml")
+	const name = "bg-next-version"
+	w := s.Given().
+		HealthyRollout(blueGreenScenario(name, 2, true, `
+autoPromotionEnabled: false
+previewReplicaCount: 1
+postPromotionAnalysis:
+  templates:
+  - templateName: sleep-job
+  args:
+  - name: duration
+    value: "45"`)).
+		When()
+	first := w.GetRollout().Status.StableRS
+
+	w.UpdateSpec().WaitForRolloutStatus("Paused")
+	w.PromoteRollout().
+		WaitFor("the active Service to be on the second version and the analysis after the promotion to have begun", func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			return status.CurrentPodHash != first && status.BlueGreen.ActiveSelector == status.CurrentPodHash &&
+				status.BlueGreen.PostPromotionAnalysisRunStatus != nil
+		})
+	ro := w.GetRollout()
+	second := ro.Status.CurrentPodHash
+	require.Equal(t, first, ro.Status.StableRS, "the second version is the stable one already: the test has shown nothing")
+	require.True(t, ro.Status.BlueGreen.ScaleUpPreviewCheckPoint, "the status does not say that the preview of the second version was promoted")
+
+	w.UpdateSpec().
+		WaitFor("the third version to have a ReplicaSet with a pod available", func(w *fixtures.When) bool {
+			hash := w.GetRollout().Status.CurrentPodHash
+			if hash == second {
+				return false
+			}
+			rs := w.FindReplicaSetByName(name + "-" + hash)
+			return rs != nil && rs.Status.AvailableReplicas >= 1
+		})
+	third := w.GetRollout().Status.CurrentPodHash
+	state := func(w *fixtures.When) string {
+		ro := w.GetRollout()
+		rs := w.GetReplicaSetByName(name + "-" + third)
+		return fmt.Sprint(ro.Status.BlueGreen.ActiveSelector, " ", *rs.Spec.Replicas, " ", pauseConditionOf(ro, rov1.PauseReasonBlueGreenPause) != nil)
+	}
+	w.WaitForUnchanged("the active Service, the size of the third ReplicaSet and the pause", 5*time.Second, state)
+
+	ro = w.GetRollout()
+	assert.Equal(t, second, ro.Status.BlueGreen.ActiveSelector, "the active Service was moved without a promotion")
+	assert.NotEqual(t, third, ro.Status.StableRS, "the third version was made the stable one without a promotion")
+	assert.EqualValues(t, 1, *w.GetReplicaSetByName(name + "-" + third).Spec.Replicas, "the third version has more than previewReplicaCount pods before it is promoted")
+	assert.NotNil(t, pauseConditionOf(ro, rov1.PauseReasonBlueGreenPause), "the Rollout does not wait for a promotion of the third version")
+}
+
 // TestScalingAPromotedBlueGreenRolloutHasNoFailedSync: a blue-green Rollout
 // that is fully promoted is scaled from one replica to two. It gets its two
 // pods, and no sync of the controller fails on the way.
@@ -638,7 +703,7 @@ postPromotionAnalysis:
 // server refuses it, the sync ends in an error, and the next one finds the
 // ReplicaSet scaled.
 func TestScalingAPromotedBlueGreenRolloutHasNoFailedSync(t *testing.T) {
-	fixtures.KnownFailure(t, "scaling a promoted blue-green Rollout makes one sync fail on the controller's own write (test/migration-reports/rollout/survey-canary-bluegreen.md, section B, item 1)")
+	fixtures.KnownFailure(t, "scaling a promoted blue-green Rollout makes one sync fail on the controller's own write (test/migration-reports/fix-plans/bluegreen-scale-conflicts-with-own-write.md)")
 	// Without the controller's log there is nothing to look at.
 	fixtures.RequireInProcessController(t)
 	s := newRolloutScenarioTest(t)
