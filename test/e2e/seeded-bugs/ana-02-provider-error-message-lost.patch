@@ -1,0 +1,12 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..661add6e 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -385,7 +385,6 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
+ 					newMeasurement.StartedAt = &startedAt
+ 				}
+ 				newMeasurement.Phase = v1alpha1.AnalysisPhaseError
+-				newMeasurement.Message = providerErr.Error()
+ 			} else {
+ 				if t.incompleteMeasurement == nil {
+ 					newMeasurement = provider.Run(run, t.metric)

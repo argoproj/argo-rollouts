@@ -1,0 +1,13 @@
+diff --git a/analysis/controller.go b/analysis/controller.go
+index 065932d8..964ab6f0 100644
+--- a/analysis/controller.go
++++ b/analysis/controller.go
+@@ -220,7 +220,7 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
+ 	run, err := c.analysisRunLister.AnalysisRuns(namespace).Get(name)
+ 	if k8serrors.IsNotFound(err) {
+ 		log.WithField(logutil.AnalysisRunKey, name).WithField(logutil.NamespaceKey, namespace).Info("Analysis has been deleted")
+-		return nil
++		return err
+ 	}
+ 	if err != nil {
+ 		return err

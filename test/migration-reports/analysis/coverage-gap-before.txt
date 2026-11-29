@@ -1,0 +1,49 @@
+analysis/analysis.go
+  72-75     1 stmt  TestReconcileAnalysisRunOnOtherRunErrors
+  85-92     6 stmt  TestResolveMetricArgsUnableToSubstitute
+  95-102    6 stmt  TestReconcileAnalysisRunInvalid
+  105-112   6 stmt  TestInvalidDryRunConfigThrowsError
+  115-122   6 stmt  TestInvalidMeasurementsRetentionConfigThrowsError
+  180-182   1 stmt  TestResolveMetricArgsUnableToSubstitute
+  235-237   2 stmt  TestGenerateMetricTasksHonorInitialDelay
+  251-253   1 stmt  TestGenerateMetricTasksNoIntervalOrCount
+  281-284   2 stmt  TestCalculateNextReconcileTimeInitialDelay
+  300-302   1 stmt  TestResolveArgsRejectsSharedSecretWhenNamespaceUnset
+  308-309   1 stmt  TestSecretNotFound
+  309-311   1 stmt  TestSecretNotFound
+  316-319   1 stmt  TestResolveArgsDefaultsEmptyModeToLabelFilter, TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled
+  323-326   2 stmt  TestKeyNotInSecret
+  380-382   2 stmt  TestFailedToCreateProviderError
+  384-387   2 stmt  TestFailedToCreateProviderError
+  388-389   2 stmt  TestFailedToCreateProviderError
+  424-427   2 stmt  TestFailedToCreateProviderError
+  556-557   1 stmt  TestRunMeasurementsResetConsecutiveErrorCounter
+  628-629   1 stmt  TestAssessMetricStatusNoMeasurements, TestAssessRunStatus
+  629-633   2 stmt  TestAssessMetricStatusNoMeasurements
+  634       1 stmt  TestAssessMetricStatusNoMeasurements, TestAssessRunStatus
+  651-654   2 stmt  TestAssessMetricStatusConsecutiveSuccessLimit, TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  665-671   2 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  671-673   1 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  675-676   2 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  678-683   2 stmt  TestAssessMetricStatusConsecutiveSuccessLimit
+  726-729   2 stmt  TestAssessMetricFailureInconclusiveOrError, TestAssessMetricStatusConsecutiveErrors, TestRunMeasurementsResetConsecutiveErrorCounter
+  751-752   1 stmt  TestCalculateNextReconcileTimeInitialDelay
+  761-762   2 stmt  TestCalculateNextReconcileTimeInterval
+  856-858   3 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  858-860   1 stmt  TestReconcileAnalysisRunOnOtherRunErrors
+  861       1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnRunNotFound
+  870       1 stmt  TestExceededTtlChecked, TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt, TestReconcileAnalysisRunOnOtherRunErrors and 1 more
+  870-872   1 stmt  TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt
+  873-875   3 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  875-877   1 stmt  TestExceededTtlChecked
+  877-879   1 stmt  TestExceededTtlChecked
+  877       1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  879-881   1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  879       1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  882       1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+  882-884   1 stmt  TestExceededTtlChecked
+  885       1 stmt  TestExceededTtlChecked, TestReconcileAnalysisRunOnOtherRunErrors, TestReconcileAnalysisRunOnRunNotFound
+analysis/controller.go
+  102-104   1 stmt  TestResolveArgsDefaultsEmptyModeToLabelFilter
+  211-214   2 stmt  TestNoReconcileForAnalysisRunWithDeletionTimestamp
+the old tests execute 287 blocks (499 statements); 46 blocks (85 statements) of those are executed by none of the new profiles

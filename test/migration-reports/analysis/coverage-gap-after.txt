@@ -1,0 +1,19 @@
+analysis/analysis.go
+  234-236   2 stmt  TestGenerateMetricTasksHonorInitialDelay
+  250-252   1 stmt  TestGenerateMetricTasksNoIntervalOrCount
+  280-283   2 stmt  TestCalculateNextReconcileTimeInitialDelay
+  299-301   1 stmt  TestResolveArgsRejectsSharedSecretWhenNamespaceUnset
+  627-628   1 stmt  TestAssessMetricStatusNoMeasurements, TestAssessRunStatus
+  628-632   2 stmt  TestAssessMetricStatusNoMeasurements
+  633       1 stmt  TestAssessMetricStatusNoMeasurements, TestAssessRunStatus
+  650-653   2 stmt  TestAssessMetricStatusConsecutiveSuccessLimit, TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  664-670   2 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  670-672   1 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  674-675   2 stmt  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  677-682   2 stmt  TestAssessMetricStatusConsecutiveSuccessLimit
+  750-751   1 stmt  TestCalculateNextReconcileTimeInitialDelay
+  760-761   2 stmt  TestCalculateNextReconcileTimeInterval
+  869-871   1 stmt  TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt
+analysis/controller.go
+  108-110   1 stmt  TestResolveArgsDefaultsEmptyModeToLabelFilter
+the old tests execute 290 blocks (502 statements); 16 blocks (24 statements) of those are executed by none of the new profiles

@@ -1,0 +1,13 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..6d8856e5 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -604,7 +604,7 @@ func (c *Controller) assessRunStatus(run *v1alpha1.AnalysisRun, metrics []v1alph
+ 		if worstStatus == "" {
+ 			// we have yet to take a single measurement, but have already been instructed to stop
+ 			log.Infof(SuccessfulAssessmentRunTerminatedResult)
+-			return v1alpha1.AnalysisPhaseSuccessful, worstMessage
++			return v1alpha1.AnalysisPhaseRunning, worstMessage
+ 		}
+ 		log.Infof("Metric Assessment Result - %s: Run Terminated", worstStatus)
+ 		return worstStatus, worstMessage

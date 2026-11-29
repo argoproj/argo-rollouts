@@ -379,6 +379,14 @@ func (h *controllerLogHook) release(namespace string) []string {
 	return lines
 }
 
+// lines returns the log lines captured for the namespace so far: at most the
+// last capturedLogLines of them.
+func (h *controllerLogHook) lines(namespace string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.byNamespace[namespace]...)
+}
+
 // panicsIn returns how many panics the controller has recovered from while
 // it worked on an object in the namespace, since capture.
 func (h *controllerLogHook) panicsIn(namespace string) int {

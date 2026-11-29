@@ -162,6 +162,12 @@ jobs:
         run: go run ./hack/testmigration inventory-diff -base "$BASELINE"
       - name: No test body changed without a recorded reason
         run: go run ./hack/testmigration bodydiff -base "$BASELINE"
+      # The unit tests of analysis/ kept their names when their fixture lost
+      # its fake clientset; the bodies that had to change are listed.
+      - name: No unit test body of analysis/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir analysis -renames ""
+          -exceptions test/migration-reports/analysis/body-exceptions.yaml
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows

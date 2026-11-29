@@ -16,6 +16,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/wait"
 	batchinformers "k8s.io/client-go/informers/batch/v1"
@@ -77,6 +78,14 @@ type Controller struct {
 
 	analysisSharedSecretNamespace string
 	sharedSecretMode              SharedSecretMode
+
+	// getSecret reads a Secret, deleteAnalysisRun deletes a run and
+	// patchAnalysisRun changes one with a JSON merge patch. They are the
+	// calls to the API server that a sync makes. They are fields so that the
+	// sync can be tested without a clientset.
+	getSecret         func(ctx context.Context, namespace, name string) (*corev1.Secret, error)
+	deleteAnalysisRun func(ctx context.Context, namespace, name string) error
+	patchAnalysisRun  func(ctx context.Context, namespace, name string, patch []byte) error
 }
 
 // ControllerConfig describes the data required to instantiate a new analysis controller
@@ -94,17 +103,22 @@ type ControllerConfig struct {
 	SharedSecretMode              SharedSecretMode
 }
 
+// normalizeSharedSecretMode makes an unset or unrecognized shared-secret mode
+// fall back to the secure default (LabelFilter) rather than fail-open.
+func normalizeSharedSecretMode(mode SharedSecretMode) SharedSecretMode {
+	if mode == "" {
+		return DefaultSharedSecretMode
+	}
+	if !ValidSharedSecretMode(mode) {
+		log.Warnf("Unrecognized shared-secret mode %q, falling back to %q", mode, DefaultSharedSecretMode)
+		return DefaultSharedSecretMode
+	}
+	return mode
+}
+
 // NewController returns a new analysis controller
 func NewController(cfg ControllerConfig) *Controller {
-	// Normalize the shared-secret mode so an unset or unrecognized value falls back to the secure
-	// default (LabelFilter) rather than fail-open.
-	sharedSecretMode := cfg.SharedSecretMode
-	if sharedSecretMode == "" {
-		sharedSecretMode = DefaultSharedSecretMode
-	} else if !ValidSharedSecretMode(sharedSecretMode) {
-		log.Warnf("Unrecognized shared-secret mode %q, falling back to %q", sharedSecretMode, DefaultSharedSecretMode)
-		sharedSecretMode = DefaultSharedSecretMode
-	}
+	sharedSecretMode := normalizeSharedSecretMode(cfg.SharedSecretMode)
 
 	controller := &Controller{
 		kubeclientset:                 cfg.KubeClientSet,
@@ -119,6 +133,17 @@ func NewController(cfg ControllerConfig) *Controller {
 		resyncPeriod:                  cfg.ResyncPeriod,
 		analysisSharedSecretNamespace: cfg.AnalysisSharedSecretNamespace,
 		sharedSecretMode:              sharedSecretMode,
+	}
+
+	controller.getSecret = func(ctx context.Context, namespace, name string) (*corev1.Secret, error) {
+		return controller.kubeclientset.CoreV1().Secrets(namespace).Get(ctx, name, v1.GetOptions{})
+	}
+	controller.deleteAnalysisRun = func(ctx context.Context, namespace, name string) error {
+		return controller.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(namespace).Delete(ctx, name, v1.DeleteOptions{})
+	}
+	controller.patchAnalysisRun = func(ctx context.Context, namespace, name string, patch []byte) error {
+		_, err := controller.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(namespace).Patch(ctx, name, types.MergePatchType, patch, v1.PatchOptions{})
+		return err
 	}
 
 	controller.enqueueAnalysis = func(obj any) {

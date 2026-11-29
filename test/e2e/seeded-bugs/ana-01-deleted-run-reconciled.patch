@@ -1,0 +1,13 @@
+diff --git a/analysis/controller.go b/analysis/controller.go
+index 065932d8..c2d64843 100644
+--- a/analysis/controller.go
++++ b/analysis/controller.go
+@@ -233,7 +233,7 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
+ 		logCtx.Info("Reconciliation completed")
+ 	}()
+ 
+-	if run.DeletionTimestamp != nil {
++	if false {
+ 		logutil.WithAnalysisRun(run).Info("No reconciliation as analysis marked for deletion")
+ 		return nil
+ 	}

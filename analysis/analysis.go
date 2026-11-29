@@ -10,7 +10,6 @@ import (
 	log "github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -304,7 +303,7 @@ func (c *Controller) resolveArgs(tasks []metricTask, args []v1alpha1.Argument, n
 				secretNamespace = c.analysisSharedSecretNamespace
 			}
 
-			secret, err := c.kubeclientset.CoreV1().Secrets(secretNamespace).Get(context.TODO(), ref.Name, metav1.GetOptions{})
+			secret, err := c.getSecret(context.TODO(), secretNamespace, ref.Name)
 			if err != nil {
 				if k8serrors.IsNotFound(err) {
 					return nil, nil, fmt.Errorf("secret %s not found in namespace %s", ref.Name, secretNamespace)
@@ -854,7 +853,7 @@ func (c *Controller) maybeGarbageCollectAnalysisRun(run *v1alpha1.AnalysisRun, l
 		return nil
 	}
 	logger.Infof("Trying to cleanup TTL exceeded analysis run")
-	err := c.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(run.Namespace).Delete(ctx, run.Name, metav1.DeleteOptions{})
+	err := c.deleteAnalysisRun(ctx, run.Namespace, run.Name)
 	if err != nil && !k8serrors.IsNotFound(err) {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sirupsen/logrus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -129,6 +130,15 @@ func (c *Common) ReleaseExperimentOnCleanup(name string) {
 		// The context of the test is cancelled by now.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if c.t.Failed() {
+			// This runs before the test's namespace is printed, and an
+			// Experiment that is marked for deletion is gone once its
+			// finalizer is.
+			if ex, err := c.rolloutClient.ArgoprojV1alpha1().Experiments(c.namespace).Get(ctx, name, metav1.GetOptions{}); err == nil {
+				fmt.Fprintf(c.printOut(logrus.StandardLogger().Out), "\nExperiment %s before its finalizers are removed:\n", name)
+				c.PrintExperimentYAML(ex)
+			}
+		}
 		_, err := c.rolloutClient.ArgoprojV1alpha1().Experiments(c.namespace).Patch(ctx, name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
 		if err != nil && !k8serrors.IsNotFound(err) {
 			c.t.Errorf("could not remove the finalizers of Experiment %s: %v", name, err)

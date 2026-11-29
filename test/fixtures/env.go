@@ -216,6 +216,7 @@ func (e *Test) dumpOnFailure() {
 			c.PrintExperimentEvents(&ex)
 		}
 	}
+	c.printStandaloneAnalysisRuns(ctx)
 	if inProcess != nil {
 		fmt.Fprintf(out, "\nController writes in %s: %s\n", e.namespace, summarizeWrites(controllerWrites))
 		fmt.Fprintf(out, "\nController log for %s: the last %d lines at info level and above (all of it is in %s)\n",
@@ -298,6 +299,10 @@ func SweepTestNamespaces(ctx context.Context) error {
 		if err := releaseExperiments(ctx, sh, ns.Name); err != nil {
 			return err
 		}
+		// The same for AnalysisRuns.
+		if err := releaseAnalysisRuns(ctx, sh, ns.Name); err != nil {
+			return err
+		}
 		if ns.DeletionTimestamp != nil {
 			continue
 		}
@@ -311,6 +316,14 @@ func SweepTestNamespaces(ctx context.Context) error {
 	// Every object a test applies carries the test-name label.
 	err = sh.dynamicClient.Resource(rov1.ClusterAnalysisTemplateGVR).DeleteCollection(ctx,
 		metav1.DeleteOptions{PropagationPolicy: &background}, metav1.ListOptions{LabelSelector: E2ELabelKeyTestName})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
+	// And the Secrets they put in the namespace the controller reads shared
+	// Secrets from. That namespace is not there on a cluster that was set up
+	// without it.
+	err = sh.kubeClient.CoreV1().Secrets(SharedSecretNamespace).DeleteCollection(ctx,
+		metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: E2ELabelKeyTestName})
 	if err != nil && !k8serrors.IsNotFound(err) {
 		return err
 	}
@@ -416,6 +429,18 @@ func (e *Test) ControllerWrites() []APICall {
 	e.t.Helper()
 	RequireInProcessController(e.t)
 	return inProcess.calls.writesIn(e.namespace)
+}
+
+// ControllerLog returns what the controller has logged, at info level and
+// above, about objects in this test's namespace since the test began: at
+// most the last 200 lines. It is how a test shows that the controller did
+// look at an object before it asserts that the controller wrote nothing.
+//
+// It needs the controller inside the test binary and skips the test without.
+func (e *Test) ControllerLog() []string {
+	e.t.Helper()
+	RequireInProcessController(e.t)
+	return inProcess.hook.lines(e.namespace)
 }
 
 // summarizeWrites says how many writes there were, and of which kind, most

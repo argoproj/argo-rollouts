@@ -8,7 +8,8 @@
 #   scenario  tests on a real cluster, written for this
 #   unit      unit tests without a fake clientset
 #   covered   tests that were there before and already assert it
-# The targets are <directory>:<TestName>.
+# The targets are <directory>:<TestName>. A unit row that names the test
+# itself says that the test stays where it is.
 #
 # The reasoning per test is in test/migration-reports/<package>/.
 
@@ -214,3 +215,194 @@ experiments:
     scenario: test/e2e:TestExperimentReplicaSetMissingFromCacheGetError
   TestNewReplicaSetFromTemplate:
     unit: experiments:TestNewReplicaSetFromTemplateFields
+
+# The unit tests of analysis/ stay, all 70, under their names, and none of
+# them uses a fake clientset any more: 22 call functions of the package with
+# plain values and always did; the others call the controller's reconcile, or
+# one sync, on a Controller whose three calls to the API server are functions
+# that the test fixture replaces (analysis/fixture_test.go). 54 bodies are
+# unchanged; what changed in the other 16 is listed, test by test, in
+# test/migration-reports/analysis/body-exceptions.yaml, which CI checks. A
+# row that also names a scenario has that behaviour, as far as it shows from
+# outside, asserted on a cluster as well.
+analysis:
+  # analysis/analysis_test.go
+  TestGenerateMetricTasksInterval:
+    unit: analysis:TestGenerateMetricTasksInterval
+  TestGenerateMetricTasksFailing:
+    unit: analysis:TestGenerateMetricTasksFailing
+  TestGenerateMetricTasksNoIntervalOrCount:
+    unit: analysis:TestGenerateMetricTasksNoIntervalOrCount
+  TestGenerateMetricTasksIncomplete:
+    unit: analysis:TestGenerateMetricTasksIncomplete
+  TestGenerateMetricTasksHonorInitialDelay:
+    unit: analysis:TestGenerateMetricTasksHonorInitialDelay
+  TestGenerateMetricTasksHonorResumeAt:
+    unit: analysis:TestGenerateMetricTasksHonorResumeAt
+  TestGenerateMetricTasksError:
+    unit: analysis:TestGenerateMetricTasksError
+  TestAssessRunStatus:
+    unit: analysis:TestAssessRunStatus
+  TestAssessRunStatusUpdateResult:
+    unit: analysis:TestAssessRunStatusUpdateResult
+  TestAssessMetricStatusNoMeasurements:
+    unit: analysis:TestAssessMetricStatusNoMeasurements
+  TestAssessMetricStatusInFlightMeasurement:
+    unit: analysis:TestAssessMetricStatusInFlightMeasurement
+  TestAssessMetricStatusFailureLimit:
+    unit: analysis:TestAssessMetricStatusFailureLimit
+  TestAssessMetricStatusConsecutiveSuccessLimit:
+    unit: analysis:TestAssessMetricStatusConsecutiveSuccessLimit
+  TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit:
+    unit: analysis:TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
+  TestAssessMetricStatusInconclusiveLimit:
+    unit: analysis:TestAssessMetricStatusInconclusiveLimit
+  TestAssessMetricStatusConsecutiveErrors:
+    unit: analysis:TestAssessMetricStatusConsecutiveErrors
+  TestAssessMetricStatusCountReached:
+    unit: analysis:TestAssessMetricStatusCountReached
+  TestCalculateNextReconcileTimeInterval:
+    unit: analysis:TestCalculateNextReconcileTimeInterval
+  TestCalculateNextReconcileTimeInitialDelay:
+    unit: analysis:TestCalculateNextReconcileTimeInitialDelay
+  TestCalculateNextReconcileTimeNoInterval:
+    unit: analysis:TestCalculateNextReconcileTimeNoInterval
+  TestCalculateNextReconcileEarliestMetric:
+    unit: analysis:TestCalculateNextReconcileEarliestMetric
+  TestCalculateNextReconcileHonorResumeAt:
+    unit: analysis:TestCalculateNextReconcileHonorResumeAt
+  TestCalculateNextReconcileUponError:
+    unit: analysis:TestCalculateNextReconcileUponError
+  TestReconcileAnalysisRunInitial:
+    unit: analysis:TestReconcileAnalysisRunInitial
+    scenario: test/e2e:TestAnalysisRunMeasures
+  TestReconcileAnalysisRunInvalid:
+    unit: analysis:TestReconcileAnalysisRunInvalid
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestReconcileAnalysisRunTerminateSiblingAfterFail:
+    unit: analysis:TestReconcileAnalysisRunTerminateSiblingAfterFail
+    scenario: test/e2e:TestAnalysisRunFailedMetricEndsTheOther
+  TestReconcileAnalysisRunResumeInProgress:
+    unit: analysis:TestReconcileAnalysisRunResumeInProgress
+  TestRunMeasurementsResetConsecutiveErrorCounter:
+    unit: analysis:TestRunMeasurementsResetConsecutiveErrorCounter
+    scenario: test/e2e:TestAnalysisRunErrorMeasurementIsRetried
+  TestTrimMeasurementHistory:
+    unit: analysis:TestTrimMeasurementHistory
+  TestGarbageCollectArgResolution:
+    unit: analysis:TestGarbageCollectArgResolution
+  TestResolveMetricArgsUnableToSubstitute:
+    unit: analysis:TestResolveMetricArgsUnableToSubstitute
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestGetMetadataIsCalled:
+    unit: analysis:TestGetMetadataIsCalled
+  TestSecretContentReferenceSuccess:
+    unit: analysis:TestSecretContentReferenceSuccess
+    scenario: test/e2e:TestAnalysisRunSecretArguments
+  TestSecretContentReferenceProviderError:
+    unit: analysis:TestSecretContentReferenceProviderError
+    scenario: test/e2e:TestAnalysisRunSecretNotInMessages
+    note: >-
+      The unit test reads the message of the measurement and the log. The
+      scenario reads the status and the events of the run; the controller's
+      log is not read on a cluster.
+  TestSecretContentReferenceAndMultipleArgResolutionSuccess:
+    unit: analysis:TestSecretContentReferenceAndMultipleArgResolutionSuccess
+    scenario: test/e2e:TestAnalysisRunSecretArguments
+  TestSecretNotFound:
+    unit: analysis:TestSecretNotFound
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestKeyNotInSecret:
+    unit: analysis:TestKeyNotInSecret
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestSecretResolution:
+    unit: analysis:TestSecretResolution
+    scenario: test/e2e:TestAnalysisRunSecretArguments
+  TestAssessMetricFailureInconclusiveOrError:
+    unit: analysis:TestAssessMetricFailureInconclusiveOrError
+  TestAssessRunStatusErrorMessageAnalysisPhaseFail:
+    unit: analysis:TestAssessRunStatusErrorMessageAnalysisPhaseFail
+  TestAssessRunStatusErrorMessageAnalysisPhaseFailInDryRunMode:
+    unit: analysis:TestAssessRunStatusErrorMessageAnalysisPhaseFailInDryRunMode
+  TestAssessRunStatusErrorMessageFromProvider:
+    unit: analysis:TestAssessRunStatusErrorMessageFromProvider
+  TestAssessRunStatusErrorMessageFromProviderInDryRunMode:
+    unit: analysis:TestAssessRunStatusErrorMessageFromProviderInDryRunMode
+  TestAssessRunStatusMultipleFailures:
+    unit: analysis:TestAssessRunStatusMultipleFailures
+  TestAssessRunStatusMultipleFailuresInDryRunMode:
+    unit: analysis:TestAssessRunStatusMultipleFailuresInDryRunMode
+  TestAssessRunStatusWithOnlyDryRunMetrics:
+    unit: analysis:TestAssessRunStatusWithOnlyDryRunMetrics
+  TestAssessRunStatusWithMixedMetrics:
+    unit: analysis:TestAssessRunStatusWithMixedMetrics
+  TestAssessRunStatusWorstMessageInReconcileAnalysisRun:
+    unit: analysis:TestAssessRunStatusWorstMessageInReconcileAnalysisRun
+  TestAssessRunStatusWorstMessageInReconcileAnalysisRunInDryRunMode:
+    unit: analysis:TestAssessRunStatusWorstMessageInReconcileAnalysisRunInDryRunMode
+  TestTerminateAnalysisRun:
+    unit: analysis:TestTerminateAnalysisRun
+    scenario: test/e2e:TestAnalysisRunTerminatedBeforeFirstMeasurement
+  TestTerminateAnalysisRunInDryRunMode:
+    unit: analysis:TestTerminateAnalysisRunInDryRunMode
+  TestInvalidDryRunConfigThrowsError:
+    unit: analysis:TestInvalidDryRunConfigThrowsError
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestInvalidMeasurementsRetentionConfigThrowsError:
+    unit: analysis:TestInvalidMeasurementsRetentionConfigThrowsError
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestExceededTtlChecked:
+    unit: analysis:TestExceededTtlChecked
+    scenario: test/e2e:TestAnalysisRunTTL
+  TestTtlNotGCInProgressAnalysisRun:
+    unit: analysis:TestTtlNotGCInProgressAnalysisRun
+  TestCompletedTimeFilled:
+    unit: analysis:TestCompletedTimeFilled
+    scenario: test/e2e:TestAnalysisRunMeasures
+  TestReconcileAnalysisRunOnRunNotFound:
+    unit: analysis:TestReconcileAnalysisRunOnRunNotFound
+  TestReconcileAnalysisRunOnOtherRunErrors:
+    unit: analysis:TestReconcileAnalysisRunOnOtherRunErrors
+    scenario: test/e2e:TestAnalysisRunTTLDeleteError
+  TestMaybeGarbageCollectAnalysisRunNoGCIfNotCompleted:
+    unit: analysis:TestMaybeGarbageCollectAnalysisRunNoGCIfNotCompleted
+  TestMaybeGarbageCollectAnalysisRunNoGCIfNoTTLStrategy:
+    unit: analysis:TestMaybeGarbageCollectAnalysisRunNoGCIfNoTTLStrategy
+  TestMaybeGarbageCollectAnalysisRunNoGCIfWithDeletionTimestamp:
+    unit: analysis:TestMaybeGarbageCollectAnalysisRunNoGCIfWithDeletionTimestamp
+  TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt:
+    unit: analysis:TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt
+  TestResolveArgsUsesSharedSecretNamespaceWhenEnabled:
+    unit: analysis:TestResolveArgsUsesSharedSecretNamespaceWhenEnabled
+    scenario: test/e2e:TestAnalysisRunSecretArguments
+  TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled:
+    unit: analysis:TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled
+    scenario: test/e2e:TestAnalysisRunRefused
+  TestResolveArgsDefaultsEmptyModeToLabelFilter:
+    unit: analysis:TestResolveArgsDefaultsEmptyModeToLabelFilter, analysis:TestNewControllerSharedSecretMode
+    note: >-
+      The test stays. That NewController, and not only the fixture, turns an
+      empty mode into the strict one is asserted by the second test, which is
+      new: the fixture no longer builds its Controller with NewController.
+  TestResolveArgsRejectsSharedSecretWhenNamespaceUnset:
+    unit: analysis:TestResolveArgsRejectsSharedSecretWhenNamespaceUnset
+  # analysis/controller_test.go
+  TestNoReconcileForNotFoundAnalysisRun:
+    unit: analysis:TestNoReconcileForNotFoundAnalysisRun
+  TestNoReconcileForAnalysisRunWithDeletionTimestamp:
+    unit: analysis:TestNoReconcileForAnalysisRunWithDeletionTimestamp
+    scenario: test/e2e:TestAnalysisRunMarkedForDeletion
+    note: >-
+      The test stays as it was: one sync of a run that is marked for deletion
+      returns no error and writes nothing. The scenario shows the same of a
+      run on a cluster that is measured every second and held by a finalizer:
+      after the deletion there is no further measurement and no write.
+  TestFailedToCreateProviderError:
+    unit: analysis:TestFailedToCreateProviderError
+    scenario: test/e2e:TestAnalysisRunProviderCannotBeBuilt
+    note: >-
+      The test stays as it was, with a constructor that fails in place of the
+      controller's. The scenario has metrics that the real constructor
+      refuses.
+  TestRun:
+    unit: analysis:TestRun

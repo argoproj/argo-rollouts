@@ -146,3 +146,55 @@ and `e2e_test_options` set to `-run ^TestExperiment`.
 | `exp-38-transition-time-always-now` | `experiments/experiment.go` | The transition time of every template is set to now in every reconcile, so the status is written about once a second for ever. |
 | `exp-39-two-replicasets-per-template-accepted` | `experiments/replicaset.go` | Two ReplicaSets for one template are accepted; the last one listed wins. |
 | `exp-40-inner-template-missing-ignored` | `experiments/experiment.go` | A template that refers to a template that does not exist is used without the missing one. |
+
+## The patches for the analysis controller (`ana-*`)
+
+These were written when the unit tests of the `analysis` package were taken
+off the fake clientset and the tests in `test/e2e/analysis_controller_test.go`
+were added. The unit tests kept their names; what changed under them is the
+fixture. So each patch was run against the unit tests as they are upstream,
+against the unit tests as they are now, and against the e2e tests; the table
+of which caught which is in `test/migration-reports/analysis/seeded-bugs.md`.
+`ana-21` to `ana-30` come from the independent review of that change, which
+looked for what the new fixture no longer caught; the name the review gave
+each is in brackets. They have no result in the `killmatrix` baseline.
+
+Some of them the e2e tests cannot catch and are not meant to: what a single
+sync returns, or a setting the controller of the e2e tests is never started
+with. The table says which.
+
+To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
+and `e2e_test_options` set to `-run Analysis`.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `ana-01-deleted-run-reconciled` | `analysis/controller.go` | A run that is marked for deletion is still reconciled. |
+| `ana-02-provider-error-message-lost` | `analysis/analysis.go` | When no provider can be made for a metric, the measurement does not say why. |
+| `ana-03-provider-error-counted-as-failure` | `analysis/analysis.go` | When no provider can be made for a metric, the measurement is Failed instead of Error. |
+| `ana-04-expired-run-not-deleted` | `analysis/analysis.go` | A run whose time to live has passed is not deleted. |
+| `ana-05-ttl-after-success-ignored` | `analysis/analysis.go` | secondsAfterSuccess is ignored; a successful run goes by secondsAfterCompletion. |
+| `ana-06-terminate-before-measurement-ignored` | `analysis/analysis.go` | A run that is terminated before its first measurement does not end. |
+| `ana-07-secret-not-redacted-in-message` | `analysis/analysis.go` | The value of a Secret is not blanked out in the message of a measurement. |
+| `ana-08-shared-secret-label-not-checked` | `analysis/analysis.go` | A Secret in the namespace for shared Secrets is read whether or not it carries the label. |
+| `ana-09-shared-secret-read-from-own-namespace` | `analysis/analysis.go` | A shared Secret is looked for in the namespace of the run. |
+| `ana-10-failed-measurement-not-counted` | `analysis/analysis.go` | A failed measurement is counted as a measurement and not as a failure. |
+| `ana-11-consecutive-errors-not-reset` | `analysis/analysis.go` | A successful measurement does not set the count of consecutive errors back. |
+| `ana-12-measurement-under-way-not-ended` | `analysis/analysis.go` | When a metric of a run fails, the measurement of another metric that is under way is resumed instead of ended. |
+| `ana-13-invalid-metrics-not-refused` | `analysis/analysis.go` | A run whose metrics are invalid is not refused. |
+| `ana-14-initial-delay-ignored` | `analysis/analysis.go` | A metric with an initial delay is measured at once. |
+| `ana-15-dry-run-rule-without-match-accepted` | `utils/analysis/helpers.go` | A dryRun rule that matches no metric is accepted. |
+| `ana-16-missing-secret-key-tolerated` | `analysis/analysis.go` | A key that the Secret does not have gives an empty value instead of an error. |
+| `ana-17-completed-at-not-set` | `analysis/analysis.go` | A run that ends gets no completedAt. |
+| `ana-18-completion-event-not-recorded` | `analysis/analysis.go` | No event says that a run has ended. |
+| `ana-19-metric-terminated-message-lost` | `analysis/analysis.go` | A measurement that was ended with its run does not say so. |
+| `ana-20-error-not-retried` | `analysis/analysis.go` | A measurement that could not be made counts as a measurement, so it is not tried again. |
+| `ana-21-unknown-secret-mode-kept` | `analysis/controller.go` | [M1] NewController keeps a shared-secret mode that is unset or unknown instead of making it the strict one. |
+| `ana-22-secret-read-namespace-and-name-swapped` | `analysis/controller.go` | [M2] The read of a Secret asks for the namespace as the name and the name as the namespace. |
+| `ana-23-run-deletion-not-sent` | `analysis/controller.go` | [M3b] The deletion of a run whose time is up is not sent. |
+| `ana-24-run-deletion-namespace-and-name-swapped` | `analysis/controller.go` | [M3c] The deletion of a run asks for the namespace as the name and the name as the namespace. |
+| `ana-25-event-with-unredacted-message` | `analysis/analysis.go` | [M9] An event about a measurement that could not be made carries its message as the provider gave it, with the values of Secrets in it. |
+| `ana-26-sync-error-for-run-marked-for-deletion` | `analysis/controller.go` | [S2] The sync of a run that is marked for deletion returns an error, so it is tried again and again. |
+| `ana-27-sync-error-for-missing-run` | `analysis/controller.go` | [S3] The sync of a run that is gone returns an error. |
+| `ana-28-status-write-at-deletion-mark` | `analysis/controller.go` | [S4] The sync of a run that is marked for deletion writes its status once. |
+| `ana-29-requeue-without-the-run` | `analysis/analysis.go` | [M10] The requeue for the next measurement is asked for without the run. |
+| `ana-30-completion-event-without-the-run` | `analysis/analysis.go` | [M12] The event that a run has ended is recorded about no object. |

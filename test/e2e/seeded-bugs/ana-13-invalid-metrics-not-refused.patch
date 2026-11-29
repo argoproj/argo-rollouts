@@ -1,0 +1,13 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..9dc58173 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -91,7 +91,7 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
+ 	}
+ 
+ 	err = analysisutil.ValidateMetrics(resolvedMetrics)
+-	if err != nil {
++	if err != nil && len(resolvedMetrics) == 0 {
+ 		message := fmt.Sprintf("Analysis spec invalid: %v", err)
+ 		logger.Warn(message)
+ 		run.Status.Phase = v1alpha1.AnalysisPhaseError
