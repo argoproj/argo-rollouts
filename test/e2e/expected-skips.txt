@@ -26,12 +26,6 @@ TestExperimentTerminateWithRequiredAnalysis
 TestExperimentShowsRunningAnalysis
 
 # Known failures of the analysis controller, as above.
-TestAnalysisRunRefusedExpires
-TestAnalysisRunDeletedWhenTTLPasses
-TestAnalysisRunSecretReadErrorIsRetried
-TestAnalysisRunSecretNotInMetricMetadata
-TestAnalysisRunDryRunWildcard
-TestAnalysisRunConsecutiveSuccessLimitNotReached
 
 # Known failures of the service controller, as above.
 TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead

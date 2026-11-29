@@ -1,7 +1,13 @@
 # Fix plan: the documented wildcard `*` of dryRun rules is refused
 
-**Status:** open. `TestAnalysisRunDryRunWildcard` shows it and is skipped by
-default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. A `metricName` that is exactly `*` names every metric, in `dryRun`
+rules and in `measurementRetention` rules. `TestAnalysisRunDryRunWildcard`
+runs by default now; the unit tests are `TestMetricNameRuleMatches` and
+`TestWildcardRuleNamesEveryMetric` in `utils/analysis/helpers_test.go`. The
+better error of option B and the anchoring of option C are not done: any
+other rule that is not a regular expression still matches nothing and is
+reported as a rule that matched no metric.
 
 ## The defect
 

@@ -1195,3 +1195,44 @@ func clusterAnalysisTemplate(name string) *v1alpha1.ClusterAnalysisTemplate {
 		},
 	}
 }
+
+// TestMetricNameRuleMatches: the metricName of a dryRun or measurementRetention
+// rule is a regular expression that may match a part of a name, and "*" alone
+// is every metric.
+func TestMetricNameRuleMatches(t *testing.T) {
+	for _, tt := range []struct {
+		rule, metric string
+		want         bool
+	}{
+		{"*", "success-rate", true},
+		{"*", "", true},
+		{".*", "success-rate", true},
+		{"success-rate", "success-rate", true},
+		{"success", "success-rate", true},
+		{"^success$", "success-rate", false},
+		{"error-rate", "success-rate", false},
+		{"rate-(a|b)", "rate-b", true},
+		// Not a regular expression, and not the wildcard: it matches nothing.
+		{"**", "success-rate", false},
+		{"*rate", "success-rate", false},
+	} {
+		assert.Equal(t, tt.want, metricNameRuleMatches(tt.rule, tt.metric), "rule %q, metric %q", tt.rule, tt.metric)
+	}
+}
+
+// TestWildcardRuleNamesEveryMetric: a dryRun rule and a measurementRetention
+// rule with the wildcard apply to every metric of the run.
+func TestWildcardRuleNamesEveryMetric(t *testing.T) {
+	metrics := []v1alpha1.Metric{{Name: "success-rate"}, {Name: "latency"}}
+
+	dryRun, err := GetDryRunMetrics([]v1alpha1.DryRun{{MetricName: "*"}}, metrics)
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]bool{"success-rate": true, "latency": true}, dryRun)
+
+	retention, err := GetMeasurementRetentionMetrics([]v1alpha1.MeasurementRetention{{MetricName: "*", Limit: 3}}, metrics)
+	assert.NoError(t, err)
+	if assert.Len(t, retention, 2) {
+		assert.EqualValues(t, 3, retention["success-rate"].Limit)
+		assert.EqualValues(t, 3, retention["latency"].Limit)
+	}
+}

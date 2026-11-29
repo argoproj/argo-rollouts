@@ -225,6 +225,9 @@ experiments:
 # test/migration-reports/analysis/body-exceptions.yaml, which CI checks. A
 # row that also names a scenario has that behaviour, as far as it shows from
 # outside, asserted on a cluster as well.
+# Tests that came later, with fixes of defects that the cluster tests had
+# found (analysis/redact_test.go, analysis/ttl_test.go), are named on the row
+# of the upstream test that is about the same behaviour.
 analysis:
   # analysis/analysis_test.go
   TestGenerateMetricTasksInterval:
@@ -252,7 +255,8 @@ analysis:
   TestAssessMetricStatusFailureLimit:
     unit: analysis:TestAssessMetricStatusFailureLimit
   TestAssessMetricStatusConsecutiveSuccessLimit:
-    unit: analysis:TestAssessMetricStatusConsecutiveSuccessLimit
+    unit: analysis:TestAssessMetricStatusConsecutiveSuccessLimit, analysis:TestRunSummaryCountsAMetricByItsPhase, analysis:TestConsecutiveSuccessLimitNotReachedMessage
+    scenario: test/e2e:TestAnalysisRunConsecutiveSuccessLimitNotReached
   TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit:
     unit: analysis:TestAssessMetricStatusFailureLimitAndConsecutiveSuccessLimit
   TestAssessMetricStatusInconclusiveLimit:
@@ -277,8 +281,8 @@ analysis:
     unit: analysis:TestReconcileAnalysisRunInitial
     scenario: test/e2e:TestAnalysisRunMeasures
   TestReconcileAnalysisRunInvalid:
-    unit: analysis:TestReconcileAnalysisRunInvalid
-    scenario: test/e2e:TestAnalysisRunRefused
+    unit: analysis:TestReconcileAnalysisRunInvalid, analysis:TestRefusedRunIsCompleted
+    scenario: test/e2e:TestAnalysisRunRefused, test/e2e:TestAnalysisRunRefusedExpires
   TestReconcileAnalysisRunTerminateSiblingAfterFail:
     unit: analysis:TestReconcileAnalysisRunTerminateSiblingAfterFail
     scenario: test/e2e:TestAnalysisRunFailedMetricEndsTheOther
@@ -300,8 +304,8 @@ analysis:
     unit: analysis:TestSecretContentReferenceSuccess
     scenario: test/e2e:TestAnalysisRunSecretArguments
   TestSecretContentReferenceProviderError:
-    unit: analysis:TestSecretContentReferenceProviderError
-    scenario: test/e2e:TestAnalysisRunSecretNotInMessages
+    unit: analysis:TestSecretContentReferenceProviderError, analysis:TestRedactSecrets, analysis:TestSecretNotInMetricMetadataOrValue
+    scenario: test/e2e:TestAnalysisRunSecretNotInMessages, test/e2e:TestAnalysisRunSecretNotInMetricMetadata
     note: >-
       The unit test reads the message of the measurement and the log. The
       scenario reads the status and the events of the run; the controller's
@@ -310,7 +314,7 @@ analysis:
     unit: analysis:TestSecretContentReferenceAndMultipleArgResolutionSuccess
     scenario: test/e2e:TestAnalysisRunSecretArguments
   TestSecretNotFound:
-    unit: analysis:TestSecretNotFound
+    unit: analysis:TestSecretNotFound, analysis:TestSecretReadErrorIsRetried
     scenario: test/e2e:TestAnalysisRunRefused
   TestKeyNotInSecret:
     unit: analysis:TestKeyNotInSecret
@@ -352,8 +356,8 @@ analysis:
     unit: analysis:TestInvalidMeasurementsRetentionConfigThrowsError
     scenario: test/e2e:TestAnalysisRunRefused
   TestExceededTtlChecked:
-    unit: analysis:TestExceededTtlChecked
-    scenario: test/e2e:TestAnalysisRunTTL
+    unit: analysis:TestExceededTtlChecked, analysis:TestTimeUntilAnalysisRunTtlExceeded, analysis:TestCompletedRunComesBackWhenItsTtlIsUp
+    scenario: test/e2e:TestAnalysisRunTTL, test/e2e:TestAnalysisRunDeletedWhenTTLPasses
   TestTtlNotGCInProgressAnalysisRun:
     unit: analysis:TestTtlNotGCInProgressAnalysisRun
   TestCompletedTimeFilled:

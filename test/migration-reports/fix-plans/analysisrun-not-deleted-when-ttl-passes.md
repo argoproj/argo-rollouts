@@ -1,7 +1,11 @@
 # Fix plan: nothing deletes an AnalysisRun when its time to live passes
 
-**Status:** open. `TestAnalysisRunDeletedWhenTTLPasses` shows it and is
-skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. A run that is over and has a time to live that is not yet up is put
+back into the work queue for the moment it is. `TestAnalysisRunDeletedWhenTTLPasses`
+runs by default now; the unit tests are `TestTimeUntilAnalysisRunTtlExceeded`
+and `TestCompletedRunComesBackWhenItsTtlIsUp` in `analysis/ttl_test.go`.
+Options B (the error of a failed deletion) and C (`>=`) are not done.
 
 ## The defect
 

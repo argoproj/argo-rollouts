@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -64,7 +65,26 @@ type metricTask struct {
 	incompleteMeasurement *v1alpha1.Measurement
 }
 
+// reconcileAnalysisRun is reconcile for a caller that has no use for its error.
 func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alpha1.AnalysisRun {
+	run, _ := c.reconcile(origRun)
+	return run
+}
+
+// secretReadError is the error of a read of a Secret that failed: the API server did not answer
+// the question. That the Secret does not exist is an answer, and is not one of these.
+type secretReadError struct {
+	err error
+}
+
+func (e *secretReadError) Error() string { return e.err.Error() }
+func (e *secretReadError) Unwrap() error { return e.err }
+
+// reconcile does what there is to do for the run and returns the run as it is to be stored. It
+// returns an error for what the run can do nothing about and what may pass, which today is a
+// failed read of a Secret: the run is then returned as it was, and the reconcile is to be tried
+// again.
+func (c *Controller) reconcile(origRun *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
 	logger := logutil.WithAnalysisRun(origRun)
 	if origRun.Status.Phase.Completed() {
 		err := c.maybeGarbageCollectAnalysisRun(origRun, logger)
@@ -72,7 +92,12 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 			// TODO(jessesuen): surface errors to controller so they can be retried
 			logger.Warnf("Failed to garbage collect analysis run: %v", err)
 		}
-		return origRun
+		// Nothing else makes the controller look at a run that is over. One that has a time to
+		// live and is not yet due is looked at again when it is.
+		if left, ok := timeUntilAnalysisRunTtlExceeded(origRun); ok && origRun.DeletionTimestamp == nil {
+			c.enqueueAnalysisAfter(origRun, left)
+		}
+		return origRun, nil
 	}
 	run := origRun.DeepCopy()
 
@@ -84,52 +109,45 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 	if err != nil {
 		message := fmt.Sprintf("Unable to resolve metric arguments: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
-		return run
+		return c.refuseAnalysisRun(run, message), nil
 	}
 
 	err = analysisutil.ValidateMetrics(resolvedMetrics)
 	if err != nil {
 		message := fmt.Sprintf("Analysis spec invalid: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
-		return run
+		return c.refuseAnalysisRun(run, message), nil
 	}
 
 	dryRunMetricsMap, err := analysisutil.GetDryRunMetrics(run.Spec.DryRun, resolvedMetrics)
 	if err != nil {
 		message := fmt.Sprintf("Analysis spec invalid: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
-		return run
+		return c.refuseAnalysisRun(run, message), nil
 	}
 
 	measurementRetentionMetricsMap, err := analysisutil.GetMeasurementRetentionMetrics(run.Spec.MeasurementRetention, resolvedMetrics)
 	if err != nil {
 		message := fmt.Sprintf("Analysis spec invalid: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
-		return run
+		return c.refuseAnalysisRun(run, message), nil
 	}
 
 	tasks := generateMetricTasks(run, resolvedMetrics)
 	logger.Infof("Taking %d Measurement(s)...", len(tasks))
 	err = c.runMeasurements(run, tasks, dryRunMetricsMap)
 	if err != nil {
+		var readErr *secretReadError
+		if errors.As(err, &readErr) {
+			// The read of a Secret failed, which says nothing about the Secret or about the
+			// run. Nothing was measured and nothing is stored: the reconcile is tried again.
+			logger.Warnf("Unable to read a Secret of the run, will try again: %v", err)
+			c.recorder.Warnf(origRun, record.EventOptions{EventReason: "SecretReadFailed"}, "Unable to read a Secret that the arguments of the run refer to, will try again: %v", err)
+			return origRun, fmt.Errorf("unable to resolve metric arguments: %w", err)
+		}
 		message := fmt.Sprintf("Unable to resolve metric arguments: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
-		return run
+		return c.refuseAnalysisRun(run, message), nil
 	}
 
 	newStatus, newMessage := c.assessRunStatus(run, resolvedMetrics, dryRunMetricsMap)
@@ -160,7 +178,7 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		logger.Infof("Enqueueing analysis after %v", enqueueSeconds)
 		c.enqueueAnalysisAfter(run, enqueueSeconds)
 	}
-	return run
+	return run, nil
 }
 
 func getResolvedMetricsWithoutSecrets(metrics []v1alpha1.Metric, args []v1alpha1.Argument) ([]v1alpha1.Metric, error) {
@@ -308,7 +326,7 @@ func (c *Controller) resolveArgs(tasks []metricTask, args []v1alpha1.Argument, n
 				if k8serrors.IsNotFound(err) {
 					return nil, nil, fmt.Errorf("secret %s not found in namespace %s", ref.Name, secretNamespace)
 				}
-				return nil, nil, err
+				return nil, nil, &secretReadError{err: fmt.Errorf("failed to read secret %s in namespace %s: %w", ref.Name, secretNamespace, err)}
 			}
 
 			if ref.SharedSecret && c.sharedSecretMode == SharedSecretModeLabelFilter {
@@ -349,6 +367,43 @@ func (c *Controller) resolveArgs(tasks []metricTask, args []v1alpha1.Argument, n
 	}
 
 	return tasks, secrets, nil
+}
+
+// refuseAnalysisRun ends a run that the controller cannot work on: the run is in Error with the
+// message, completed as of now, and the event of its end is recorded. With a completion time, a
+// refused run expires like any other run that ended in Error.
+func (c *Controller) refuseAnalysisRun(run *v1alpha1.AnalysisRun, message string) *v1alpha1.AnalysisRun {
+	run.Status.Phase = v1alpha1.AnalysisPhaseError
+	run.Status.Message = message
+	if run.Status.CompletedAt == nil {
+		now := timeutil.MetaNow()
+		run.Status.CompletedAt = &now
+	}
+	c.recordAnalysisRunCompletionEvent(run)
+	return run
+}
+
+// redactSecrets replaces every value of a Secret in the text by *****.
+func redactSecrets(text string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "*****")
+		}
+	}
+	return text
+}
+
+// redactSecretsInMap returns the map with every value of a Secret in its values replaced by
+// *****. The keys are left as they are.
+func redactSecretsInMap(m map[string]string, secrets []string) map[string]string {
+	if len(m) == 0 || len(secrets) == 0 {
+		return m
+	}
+	redacted := make(map[string]string, len(m))
+	for k, v := range m {
+		redacted[k] = redactSecrets(v, secrets)
+	}
+	return redacted
 }
 
 // runMeasurements iterates a list of metric tasks, and runs, resumes, or terminates measurements
@@ -414,7 +469,9 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
 				}
 
 				if provider != nil && providerErr == nil {
-					metricResult.Metadata = provider.GetMetadata(t.metric)
+					// The provider was given the metric with the values of Secrets filled in, and
+					// may report them back: the Prometheus provider reports its query.
+					metricResult.Metadata = redactSecretsInMap(provider.GetMetadata(t.metric), secrets)
 				}
 			}
 
@@ -449,12 +506,12 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
 				}
 			}
 
-			//redact secret values from measurement message
-			for _, secret := range secrets {
-				if secret != "" {
-					newMeasurement.Message = strings.ReplaceAll(newMeasurement.Message, secret, "*****")
-				}
-			}
+			// Redact the values of Secrets from what is stored of the measurement for people to
+			// read: its message and its value. Its metadata is left as the provider wrote it,
+			// because providers read it back to resume a measurement (the Job provider keeps the
+			// name of its Job there), and a value of a Secret that is short could occur in it.
+			newMeasurement.Message = redactSecrets(newMeasurement.Message, secrets)
+			newMeasurement.Value = redactSecrets(newMeasurement.Value, secrets)
 
 			if t.incompleteMeasurement == nil {
 				metricResult.Measurements = append(metricResult.Measurements, newMeasurement)
@@ -537,7 +594,13 @@ func (c *Controller) assessRunStatus(run *v1alpha1.AnalysisRun, metrics []v1alph
 				// if any metric is in-progress, then entire analysis run will be considered running
 				everythingCompleted = false
 			} else {
-				phase, message := assessMetricFailureInconclusiveOrError(metric, *result)
+				// The phase of the metric is what assessMetricStatus made of it. The limits
+				// that say why are in two places: three of them in the function called here,
+				// and the consecutiveSuccessLimit, which that function does not know.
+				_, message := assessMetricFailureInconclusiveOrError(metric, *result)
+				if message == "" {
+					message = consecutiveSuccessLimitNotReachedMessage(metric, *result, metricStatus)
+				}
 				// NOTE: We don't care about the status if the metric is marked as a Dry-Run
 				// otherwise, remember the worst status of all completed metric results
 				if !dryRunMetricsMap[metric.Name] {
@@ -551,7 +614,7 @@ func (c *Controller) assessRunStatus(run *v1alpha1.AnalysisRun, metrics []v1alph
 						}
 					}
 					// Update Run Summary
-					switch phase {
+					switch metricStatus {
 					case v1alpha1.AnalysisPhaseError:
 						runSummary.Error++
 					case v1alpha1.AnalysisPhaseFailed:
@@ -576,7 +639,7 @@ func (c *Controller) assessRunStatus(run *v1alpha1.AnalysisRun, metrics []v1alph
 						analysisutil.SetResult(run, *result)
 					}
 					// Update DryRun Summary
-					switch phase {
+					switch metricStatus {
 					case v1alpha1.AnalysisPhaseError:
 						dryRunSummary.Error++
 					case v1alpha1.AnalysisPhaseFailed:
@@ -696,6 +759,24 @@ func assessMetricStatus(metric v1alpha1.Metric, result v1alpha1.MetricResult, te
 		return v1alpha1.AnalysisPhaseSuccessful
 	}
 	return v1alpha1.AnalysisPhaseRunning
+}
+
+// consecutiveSuccessLimitNotReachedMessage says why a metric that is over did not succeed, when
+// the reason is its consecutiveSuccessLimit: the one limit that
+// assessMetricFailureInconclusiveOrError does not know. It returns nothing for a metric that
+// succeeded, that has no such limit, or that reached it.
+func consecutiveSuccessLimitNotReachedMessage(metric v1alpha1.Metric, result v1alpha1.MetricResult, status v1alpha1.AnalysisPhase) string {
+	if status != v1alpha1.AnalysisPhaseFailed && status != v1alpha1.AnalysisPhaseInconclusive {
+		return ""
+	}
+	if metric.ConsecutiveSuccessLimit == nil || metric.ConsecutiveSuccessLimit.IntValue() <= 0 {
+		return ""
+	}
+	limit := int32(metric.ConsecutiveSuccessLimit.IntValue())
+	if result.ConsecutiveSuccess >= limit {
+		return ""
+	}
+	return fmt.Sprintf("consecutiveSuccess (%d) < consecutiveSuccessLimit (%d)", result.ConsecutiveSuccess, limit)
 }
 
 func assessMetricFailureInconclusiveOrError(metric v1alpha1.Metric, result v1alpha1.MetricResult) (v1alpha1.AnalysisPhase, string) {
@@ -860,16 +941,18 @@ func (c *Controller) maybeGarbageCollectAnalysisRun(run *v1alpha1.AnalysisRun, l
 	return nil
 }
 
-func isAnalysisRunTtlExceeded(run *v1alpha1.AnalysisRun) bool {
+// analysisRunTtl returns the time to live of a run that is over, counted from its completion,
+// and whether it has one. A run has none while it is not completed, without a ttlStrategy that
+// applies to its phase, and without a completion time.
+func analysisRunTtl(run *v1alpha1.AnalysisRun) (int32, bool) {
 	// TTL only counted for completed runs with TTL strategy.
 	if !run.Status.Phase.Completed() || run.Spec.TTLStrategy == nil {
-		return false
+		return 0, false
 	}
 	// Cannot determine TTL if run has no completion time.
 	if run.Status.CompletedAt == nil {
-		return false
+		return 0, false
 	}
-	secondsCompleted := timeutil.MetaNow().Sub(run.Status.CompletedAt.Time).Seconds()
 	var ttlSeconds *int32
 	if run.Status.Phase == v1alpha1.AnalysisPhaseSuccessful && run.Spec.TTLStrategy.SecondsAfterSuccess != nil {
 		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterSuccess
@@ -879,7 +962,32 @@ func isAnalysisRunTtlExceeded(run *v1alpha1.AnalysisRun) bool {
 		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterCompletion
 	}
 	if ttlSeconds == nil {
+		return 0, false
+	}
+	return *ttlSeconds, true
+}
+
+func isAnalysisRunTtlExceeded(run *v1alpha1.AnalysisRun) bool {
+	ttlSeconds, ok := analysisRunTtl(run)
+	if !ok {
 		return false
 	}
-	return int32(secondsCompleted) > *ttlSeconds
+	secondsCompleted := timeutil.MetaNow().Sub(run.Status.CompletedAt.Time).Seconds()
+	return int32(secondsCompleted) > ttlSeconds
+}
+
+// timeUntilAnalysisRunTtlExceeded returns, for a run that has a time to live and has not yet
+// exceeded it, how long it is until isAnalysisRunTtlExceeded says that it has: the first whole
+// second past the time to live.
+func timeUntilAnalysisRunTtlExceeded(run *v1alpha1.AnalysisRun) (time.Duration, bool) {
+	ttlSeconds, ok := analysisRunTtl(run)
+	if !ok || isAnalysisRunTtlExceeded(run) {
+		return 0, false
+	}
+	exceededAt := run.Status.CompletedAt.Time.Add(time.Duration(ttlSeconds+1) * time.Second)
+	left := exceededAt.Sub(timeutil.MetaNow().Time)
+	if left < 0 {
+		left = 0
+	}
+	return left, true
 }

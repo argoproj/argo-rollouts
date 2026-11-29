@@ -746,7 +746,6 @@ func TestAnalysisRunStatusWriteError(t *testing.T) {
 // what the time to live is counted from; a fix may give it one, or count
 // from something else.
 func TestAnalysisRunRefusedExpires(t *testing.T) {
-	fixtures.KnownFailure(t, "a run that the controller refuses gets no completedAt, so its ttlStrategy never applies (test/migration-reports/fix-plans/analysisrun-refused-run-never-expires.md)")
 	s := fixtures.New(t)
 	const name = "refused-expires"
 	g := s.Given()
@@ -782,7 +781,6 @@ func TestAnalysisRunRefusedExpires(t *testing.T) {
 // Today the run goes at the next resync of the controller's informers, every
 // 15 minutes by default. A run of this test that happens to span one passes.
 func TestAnalysisRunDeletedWhenTTLPasses(t *testing.T) {
-	fixtures.KnownFailure(t, "nothing brings the controller back to a run when its time to live has passed, before the next resync of its informers (test/migration-reports/fix-plans/analysisrun-not-deleted-when-ttl-passes.md)")
 	s := fixtures.New(t)
 	const name = "ttl-passes"
 	server := newMetricServer(t)
@@ -796,7 +794,6 @@ func TestAnalysisRunDeletedWhenTTLPasses(t *testing.T) {
 // the Secret that an argument comes from. That is not the end of the run:
 // the controller reads again.
 func TestAnalysisRunSecretReadErrorIsRetried(t *testing.T) {
-	fixtures.KnownFailure(t, "one failed read of a Secret ends the run in Error (test/migration-reports/fix-plans/analysisrun-secret-read-error-ends-run.md)")
 	fixtures.RequireInProcessController(t)
 	s := fixtures.New(t)
 	const name = "secret-read-error"
@@ -819,7 +816,6 @@ func TestAnalysisRunSecretReadErrorIsRetried(t *testing.T) {
 // query it ran in the status of the run. With the value of a Secret in the
 // query, the status must not have that value.
 func TestAnalysisRunSecretNotInMetricMetadata(t *testing.T) {
-	fixtures.KnownFailure(t, "the query a Prometheus metric ran is stored in the status with the values of Secrets in it (test/migration-reports/fix-plans/analysisrun-secret-in-metric-metadata.md)")
 	s := fixtures.New(t)
 	const name = "secret-in-query"
 	const secret = "TOPSECRET-q4Hn6"
@@ -848,7 +844,6 @@ metrics:
 // the metric name "*" stands for all metrics. A run with that rule and a
 // failing metric ends Successful, with the metric's result as a dry run.
 func TestAnalysisRunDryRunWildcard(t *testing.T) {
-	fixtures.KnownFailure(t, "the documented wildcard \"*\" of dryRun rules matches nothing (test/migration-reports/fix-plans/analysisrun-wildcard-rule-refused.md)")
 	s := fixtures.New(t)
 	const name = "dry-run-wildcard"
 	server := newMetricServer(t, "fail")
@@ -871,7 +866,6 @@ func TestAnalysisRunDryRunWildcard(t *testing.T) {
 // succeed twice in a row, and has not when its count is reached, has failed.
 // The run says so: in its message, and by counting the metric as failed.
 func TestAnalysisRunConsecutiveSuccessLimitNotReached(t *testing.T) {
-	fixtures.KnownFailure(t, "a run that fails by consecutiveSuccessLimit counts its metric as successful and has no message (test/migration-reports/fix-plans/analysisrun-consecutive-success-limit-summary.md)")
 	s := fixtures.New(t)
 	const name = "success-limit"
 	server := newMetricServer(t, "fail", "pass")

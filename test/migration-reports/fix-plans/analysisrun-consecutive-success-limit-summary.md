@@ -1,7 +1,14 @@
 # Fix plan: a run that fails by consecutiveSuccessLimit says it was successful
 
-**Status:** open. `TestAnalysisRunConsecutiveSuccessLimitNotReached` shows it
-and is skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. The summary of a run, and of its dry-run metrics, counts each metric
+by the phase the metric has, and a metric that did not reach its
+`consecutiveSuccessLimit` has a message that says so, which the run takes
+over. `TestAnalysisRunConsecutiveSuccessLimitNotReached` runs by default
+now; the unit tests are `TestRunSummaryCountsAMetricByItsPhase` and
+`TestConsecutiveSuccessLimitNotReachedMessage` in `analysis/summary_test.go`.
+Nothing else changes in the summary: for the three other limits the phase of
+a metric and the count came from the same function already.
 
 ## The defect
 

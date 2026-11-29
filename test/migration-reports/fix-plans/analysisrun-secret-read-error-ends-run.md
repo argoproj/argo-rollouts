@@ -1,7 +1,15 @@
 # Fix plan: one failed read of a Secret ends an AnalysisRun
 
-**Status:** open. `TestAnalysisRunSecretReadErrorIsRetried` shows it and is
-skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. A read of a Secret that fails is an error of the reconcile and not of
+the run: the run is left as it was, a warning event (`SecretReadFailed`) is
+recorded on it, and the work queue tries the reconcile again with its
+back-off. A Secret or a key that is not there, a shared Secret without its
+label and shared Secrets that are switched off end the run as before.
+`TestAnalysisRunSecretReadErrorIsRetried` runs by default now; the unit test
+is `TestSecretReadErrorIsRetried` in `analysis/secretread_test.go`. Options B
+and C are not done: the Secrets are still read at every reconcile of a run
+that is under way.
 
 ## The defect
 

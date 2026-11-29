@@ -238,8 +238,12 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 		return nil
 	}
 
-	newRun := c.reconcileAnalysisRun(run)
-	return c.persistAnalysisRunStatus(run, newRun.Status)
+	newRun, reconcileErr := c.reconcile(run)
+	if err := c.persistAnalysisRunStatus(run, newRun.Status); err != nil {
+		return err
+	}
+	// An error of the reconcile makes the work queue try the run again, with its back-off.
+	return reconcileErr
 }
 
 func (c *Controller) jobParentReference(obj any) (*v1.OwnerReference, string) {

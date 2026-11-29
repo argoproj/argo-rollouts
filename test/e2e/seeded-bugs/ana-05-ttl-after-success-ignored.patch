@@ -1,10 +1,10 @@
 diff --git a/analysis/analysis.go b/analysis/analysis.go
-index b7c10d7f..5b1fd4d0 100644
+index e176d658..759b935e 100644
 --- a/analysis/analysis.go
 +++ b/analysis/analysis.go
-@@ -871,9 +871,7 @@ func isAnalysisRunTtlExceeded(run *v1alpha1.AnalysisRun) bool {
+@@ -903,9 +903,7 @@ func analysisRunTtl(run *v1alpha1.AnalysisRun) (int32, bool) {
+ 		return 0, false
  	}
- 	secondsCompleted := timeutil.MetaNow().Sub(run.Status.CompletedAt.Time).Seconds()
  	var ttlSeconds *int32
 -	if run.Status.Phase == v1alpha1.AnalysisPhaseSuccessful && run.Spec.TTLStrategy.SecondsAfterSuccess != nil {
 -		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterSuccess

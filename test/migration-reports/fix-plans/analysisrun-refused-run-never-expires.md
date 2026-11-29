@@ -1,7 +1,12 @@
 # Fix plan: an AnalysisRun that is refused has no completion time and never expires
 
-**Status:** open. `TestAnalysisRunRefusedExpires` shows it and is skipped by
-default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. The five ways out for a refused run are one function, which also sets
+`completedAt`; a refused run then expires like any other run that ended in
+`Error`. `TestAnalysisRunRefusedExpires` runs by default now; the unit test
+is `TestRefusedRunIsCompleted` in `analysis/ttl_test.go`. Option B, for
+refused runs that are in clusters already, is not done: such a run keeps
+lying there until its owner deletes it.
 
 ## The defect
 

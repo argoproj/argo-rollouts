@@ -1,7 +1,15 @@
 # Fix plan: the value of a Secret is written into the status of an AnalysisRun
 
-**Status:** open. `TestAnalysisRunSecretNotInMetricMetadata` shows it and is
-skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below, less one part of it. What a provider reports about the metric (the
+resolved query of a Prometheus metric) and the value of each measurement are
+stored with the values of Secrets replaced by `*****`, as messages are. The
+metadata of a measurement is not: providers read it back to resume a
+measurement (the Job provider keeps the name of its Job there, Kayenta the
+ID of its run), and a value of a Secret that is short could occur in it and
+be replaced. `TestAnalysisRunSecretNotInMetricMetadata` runs by default now;
+the unit tests are `TestRedactSecrets` and
+`TestSecretNotInMetricMetadataOrValue` in `analysis/redact_test.go`.
 
 ## The defect
 

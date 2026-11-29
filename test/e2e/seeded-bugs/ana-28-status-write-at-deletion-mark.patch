@@ -1,5 +1,5 @@
 diff --git a/analysis/controller.go b/analysis/controller.go
-index 065932d8..3e7a3f25 100644
+index 5336f6d2..d97f41d0 100644
 --- a/analysis/controller.go
 +++ b/analysis/controller.go
 @@ -235,7 +235,7 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
@@ -10,4 +10,4 @@ index 065932d8..3e7a3f25 100644
 +		return c.persistAnalysisRunStatus(run, v1alpha1.AnalysisRunStatus{Phase: run.Status.Phase, Message: "marked for deletion"})
  	}
  
- 	newRun := c.reconcileAnalysisRun(run)
+ 	newRun, reconcileErr := c.reconcile(run)

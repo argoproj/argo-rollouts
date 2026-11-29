@@ -100,6 +100,18 @@ func IsTerminating(run *v1alpha1.AnalysisRun) bool {
 	return false
 }
 
+// metricNameRuleMatches reports whether the metricName of a dryRun or measurementRetention rule
+// names the metric. A rule is a regular expression that may match any part of the name. "*" on
+// its own, which is not a regular expression, is every metric: it is the wildcard the API
+// documents.
+func metricNameRuleMatches(rule, metricName string) bool {
+	if rule == "*" {
+		return true
+	}
+	matched, _ := regexp.MatchString(rule, metricName)
+	return matched
+}
+
 // GetMeasurementRetentionMetrics returns an array of metric names matching the RegEx rules from the MeasurementRetention rules.
 func GetMeasurementRetentionMetrics(measurementRetentionMetrics []v1alpha1.MeasurementRetention, metrics []v1alpha1.Metric) (map[string]*v1alpha1.MeasurementRetention, error) {
 	metricsMap := make(map[string]*v1alpha1.MeasurementRetention)
@@ -110,7 +122,7 @@ func GetMeasurementRetentionMetrics(measurementRetentionMetrics []v1alpha1.Measu
 	for index, measurementRetentionObject := range measurementRetentionMetrics {
 		matchCount := 0
 		for _, metric := range metrics {
-			if matched, _ := regexp.MatchString(measurementRetentionObject.MetricName, metric.Name); matched {
+			if metricNameRuleMatches(measurementRetentionObject.MetricName, metric.Name) {
 				metricsMap[metric.Name] = &measurementRetentionObject
 				matchCount++
 			}
@@ -132,7 +144,7 @@ func GetDryRunMetrics(dryRunMetrics []v1alpha1.DryRun, metrics []v1alpha1.Metric
 	for index, dryRunObject := range dryRunMetrics {
 		matchCount := 0
 		for _, metric := range metrics {
-			if matched, _ := regexp.MatchString(dryRunObject.MetricName, metric.Name); matched {
+			if metricNameRuleMatches(dryRunObject.MetricName, metric.Name) {
 				metricsMap[metric.Name] = true
 				matchCount++
 			}
