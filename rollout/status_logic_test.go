@@ -887,3 +887,64 @@ func TestBlueGreenStatus(t *testing.T) {
 		assert.Contains(t, events.events, fmt.Sprintf("RolloutCompleted: Rollout completed update to revision 1 (%s): Initial deploy", hashOf(rs)))
 	})
 }
+
+// TestAPassStartsFromACopyOfTheStatus: the status a pass builds carries over
+// the restart time, the load balancer entries, the duration and the traffic
+// weights of the Rollout, and shares none of the first three with it:
+// traffic routers write into the entries of the new status, and if those
+// were the Rollout's own, the change would be on both sides of the
+// comparison that decides whether the status is saved, and would never be.
+func TestAPassStartsFromACopyOfTheStatus(t *testing.T) {
+	now := freezeTime(t)
+	ro := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(0), intstr.FromInt(1))
+	ro.Status.RestartedAt = &now
+	ro.Status.ALB = &v1alpha1.ALBStatus{Ingress: "ingress"}
+	ro.Status.ALBs = []v1alpha1.ALBStatus{{Ingress: "first"}, {Ingress: "second"}}
+	ro.Status.Canary.Weights = &v1alpha1.TrafficWeights{Canary: v1alpha1.WeightDestination{Weight: 20}}
+	started := ro.Status.Duration.RolloutStartedAt.DeepCopy()
+	rs := newReplicaSetWithStatus(ro, 1, 1)
+	c, _ := passContext(t, ro, []*appsv1.ReplicaSet{rs})
+
+	// Carried over.
+	assert.Equal(t, &now, c.newStatus.RestartedAt)
+	assert.Equal(t, ro.Status.ALB, c.newStatus.ALB)
+	assert.Equal(t, ro.Status.ALBs, c.newStatus.ALBs)
+	assert.Equal(t, ro.Status.Duration, c.newStatus.Duration)
+	assert.Equal(t, ro.Status.Canary.Weights, c.newStatus.Canary.Weights)
+	// Nothing else is: the rest is worked out by the pass.
+	assert.Empty(t, c.newStatus.CurrentPodHash)
+	assert.Empty(t, c.newStatus.Conditions)
+	assert.Empty(t, c.newStatus.StableRS)
+
+	// Not shared.
+	c.newStatus.ALB.CanaryTargetGroup.Name = "canary-tg"
+	c.newStatus.ALBs[0].CanaryTargetGroup.Name = "canary-tg"
+	c.newStatus.ALBs[1].Ingress = "changed"
+	c.newStatus.Duration.RolloutStartedAt = nil
+	assert.Empty(t, ro.Status.ALB.CanaryTargetGroup.Name)
+	assert.Empty(t, ro.Status.ALBs[0].CanaryTargetGroup.Name)
+	assert.Equal(t, "second", ro.Status.ALBs[1].Ingress)
+	assert.Equal(t, started, ro.Status.Duration.RolloutStartedAt)
+
+	// A Rollout without them gets none.
+	bare := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(0), intstr.FromInt(1))
+	bare.Status.Duration = nil
+	c, _ = passContext(t, bare, []*appsv1.ReplicaSet{rs})
+	assert.Nil(t, c.newStatus.ALB)
+	assert.Empty(t, c.newStatus.ALBs)
+	assert.Nil(t, c.newStatus.Duration)
+	assert.Nil(t, c.newStatus.Canary.Weights)
+
+	// The context has the ReplicaSet in the roles the Rollout gives it, and
+	// knows a new ReplicaSet that is inside a scale-down delay.
+	assert.Same(t, rs, c.newRS)
+	assert.False(t, c.newRSWithinDelay)
+	delayed := rs.DeepCopy()
+	delayed.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey] = now.Add(time.Minute).UTC().Format(time.RFC3339)
+	c, _ = passContext(t, ro, []*appsv1.ReplicaSet{delayed})
+	assert.True(t, c.newRSWithinDelay)
+	passed := rs.DeepCopy()
+	passed.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey] = now.Add(-time.Minute).UTC().Format(time.RFC3339)
+	c, _ = passContext(t, ro, []*appsv1.ReplicaSet{passed})
+	assert.False(t, c.newRSWithinDelay)
+}

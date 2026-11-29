@@ -206,3 +206,14 @@ func TestResolveFromWorkload(t *testing.T) {
 		assert.Empty(t, ro.Annotations)
 	})
 }
+
+// TestWorkloadChangeOfSomethingThatIsNoObject: a change that is reported for
+// something without metadata is passed over, before anything else is looked
+// at: the resolver here has no cache and no client.
+func TestWorkloadChangeOfSomethingThatIsNoObject(t *testing.T) {
+	resolver := &informerBasedTemplateResolver{}
+	assert.NotPanics(t, func() {
+		resolver.updateRolloutsReferenceAnnotation(nil, schema.GroupVersionKind{})
+		resolver.updateRolloutsReferenceAnnotation("not an object", schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"})
+	})
+}

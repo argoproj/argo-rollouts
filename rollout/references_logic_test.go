@@ -266,3 +266,42 @@ func TestReferencedIngresses(t *testing.T) {
 		}
 	})
 }
+
+// TestReferencedMappingsAndMeshesWithoutACluster: what the lookups of
+// Ambassador Mappings and of App Mesh resources say before they ask the
+// cluster. What they say about objects that are missing takes a cluster.
+func TestReferencedMappingsAndMeshesWithoutACluster(t *testing.T) {
+	canary := func(routing *v1alpha1.RolloutTrafficRouting) *v1alpha1.Rollout {
+		ro := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+		ro.Spec.Strategy.Canary.TrafficRouting = routing
+		return ro
+	}
+	for name, ro := range map[string]*v1alpha1.Rollout{
+		"blue-green":                         newBlueGreenRollout("foo", 1, nil, "active", ""),
+		"canary without traffic routing":     canary(nil),
+		"canary with another traffic router": canary(&v1alpha1.RolloutTrafficRouting{SMI: &v1alpha1.SMITrafficRouting{}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			// No client is set: asking the cluster would end the test.
+			c, _ := canaryLogicContext(ro, nil, nil)
+			mappings, err := c.getAmbassadorMappings()
+			require.NoError(t, err)
+			assert.Empty(t, mappings)
+			meshes, err := c.getReferencedAppMeshResources()
+			require.NoError(t, err)
+			assert.Empty(t, meshes)
+		})
+	}
+	t.Run("Ambassador without a mapping", func(t *testing.T) {
+		c, _ := canaryLogicContext(canary(&v1alpha1.RolloutTrafficRouting{Ambassador: &v1alpha1.AmbassadorTrafficRouting{}}), nil, nil)
+		mappings, err := c.getAmbassadorMappings()
+		assert.EqualError(t, err, "spec.strategy.canary.trafficRouting.ambassador.mappings: Invalid value: null: must provide at least one mapping")
+		assert.Nil(t, mappings)
+	})
+	t.Run("App Mesh without a virtual service", func(t *testing.T) {
+		c, _ := canaryLogicContext(canary(&v1alpha1.RolloutTrafficRouting{AppMesh: &v1alpha1.AppMeshTrafficRouting{}}), nil, nil)
+		meshes, err := c.getReferencedAppMeshResources()
+		assert.EqualError(t, err, "spec.strategy.canary.trafficRouting.appmesh.virtualService: Invalid value: null: must provide virtual-service")
+		assert.Nil(t, meshes)
+	})
+}

@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic/dynamiclister"
+	appslisters "k8s.io/client-go/listers/apps/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
@@ -645,4 +646,46 @@ func TestMigratedDeploymentScale(t *testing.T) {
 	assert.Equal(t, int32(3), deploymentReplicasFor(3))
 	assert.Equal(t, int32(0), deploymentReplicasFor(0))
 	assert.Equal(t, int32(0), deploymentReplicasFor(-2))
+}
+
+// TestOwnReplicaSetsAreReturnedAsCopies: the ReplicaSets of a Rollout that a
+// pass works on are copies of the ones in the controller's cache, so that
+// what the pass changes on them is not changed in the cache, which other
+// passes read. The ReplicaSets here are the Rollout's own already: nothing
+// is adopted or released, which would be writes.
+func TestOwnReplicaSetsAreReturnedAsCopies(t *testing.T) {
+	ro := newCanaryRollout("foo", 3, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+	own := newReplicaSetWithStatus(ro, 3, 3)
+	other := newCanaryRollout("other", 3, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+	other.UID = "another-uid"
+	other.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": "other"}}
+	other.Spec.Template.Labels = map[string]string{"app": "other"}
+	foreign := newReplicaSetWithStatus(other, 2, 2)
+	elsewhere := own.DeepCopy()
+	elsewhere.Namespace = "elsewhere"
+
+	store := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	for _, rs := range []*appsv1.ReplicaSet{own, foreign, elsewhere} {
+		assert.NoError(t, store.Add(rs))
+	}
+	c := &Controller{reconcilerBase: reconcilerBase{replicaSetLister: appslisters.NewReplicaSetLister(store)}}
+
+	got, err := c.getReplicaSetsForRollouts(ro)
+	assert.NoError(t, err)
+	if assert.Len(t, got, 1, "its own, not that of another Rollout or of another namespace") {
+		assert.Equal(t, own, got[0])
+		assert.NotSame(t, own, got[0])
+		got[0].Annotations["changed"] = "by a pass"
+		got[0].Spec.Replicas = ptr.To[int32](0)
+		assert.NotContains(t, own.Annotations, "changed")
+		assert.Equal(t, int32(3), *own.Spec.Replicas)
+	}
+
+	t.Run("a selector that is not a selector", func(t *testing.T) {
+		broken := ro.DeepCopy()
+		broken.Spec.Selector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "app", Operator: "Sometimes"}}}
+		got, err := c.getReplicaSetsForRollouts(broken)
+		assert.ErrorContains(t, err, "rollout default/foo has invalid label selector")
+		assert.Nil(t, got)
+	})
 }
