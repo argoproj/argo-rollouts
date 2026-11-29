@@ -1,13 +1,13 @@
 diff --git a/service/service.go b/service/service.go
-index 3891ad35..2f7cfca5 100644
+index e76cc9ae..91bc768f 100644
 --- a/service/service.go
 +++ b/service/service.go
-@@ -187,7 +187,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
- 		return err
- 	}
- 	// Return early if the svc does not have a hash selector
--	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector {
-+	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector && svc == nil {
+@@ -192,7 +192,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 	// Return early if the svc has neither mark of a Rollout: no hash in its selector and no annotation that names
+ 	// one. A Service that has the annotation and has lost the hash is looked at: its Rollout is told, and puts
+ 	// the hash back.
+-	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector && !hasManagedBy {
++	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector && !hasManagedBy && svc == nil {
  		return nil
  	}
- 
+ 	logCtx := log.WithField(logutil.ServiceKey, svc.Name).WithField(logutil.NamespaceKey, svc.Namespace)

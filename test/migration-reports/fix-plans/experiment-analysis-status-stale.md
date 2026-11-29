@@ -1,8 +1,39 @@
 # Fix plan: an Experiment's record of its AnalysisRuns goes stale
 
-**Status:** open. Two tests show it, `TestExperimentTerminateWithRequiredAnalysis`
-and `TestExperimentShowsRunningAnalysis`; both are skipped by default as known
-failures.
+**Status:** fixed, in the commit that changed this line, with the two
+changes proposed below. The Experiment copies the phase and the message of
+each of its AnalysisRuns into its status for as long as the run is not
+over, also after it has told the run to terminate; and it is reconciled
+when the phase of one of its runs changes, not only when the run is
+complete. `TestExperimentTerminateWithRequiredAnalysis` and
+`TestExperimentShowsRunningAnalysis` run by default now;
+`TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns` is new and has the
+case that was reproduced only without a cluster; `TestExperimentTerminate`
+also waits for the Experiment to show how its run ended. The unit test is
+`TestAnalysisRunUpdateConcernsExperiment` in `experiments/logic_test.go`.
+
+What this decides, and what it leaves open (see "Risks" below):
+
+- An Experiment that is terminated and has no required analysis ends
+  `Successful`, as before. Its status then goes on to show how its runs
+  ended.
+- An Experiment that is terminated and has a required analysis ends as
+  that analysis ends, where it used to stay `Running` for ever. A run that
+  is cut short in the middle of a measurement by a Job ends `Inconclusive`,
+  and so does the Experiment. For an experiment step of a Rollout that
+  means a pause for a person to look at, not a step that passes.
+- An Experiment whose required analysis has succeeded while another
+  analysis runs tells the other to terminate and ends with the worse of
+  the two phases, where it used to stay `Running` for ever. When the other
+  run ends `Inconclusive` because it was cut short, the Experiment ends
+  `Inconclusive` although what it required has succeeded. Whether a run
+  that the Experiment stopped itself should count is not decided here; the
+  new test does not assert the phase for that reason.
+- The Experiment records an event for every change of phase of a run, and
+  for an Experiment of a Rollout the same event on the Rollout. That now
+  includes the end of a run that was told to terminate.
+
+What follows describes the controller as it was.
 
 ## The defect
 

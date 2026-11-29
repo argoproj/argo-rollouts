@@ -154,9 +154,10 @@ func newFakeIngressController(t *testing.T, ing *extensionsv1beta1.Ingress, roll
 // no informer, for a cluster that has the Ingresses and the Rollout, if they
 // are given, and nothing else. The Rollout is in the index of Rollouts by
 // Ingress, which is the index of the real controller over a store in
-// memory. The second result has the updates of Ingresses the Controller
-// asked for; the third counts the Rollouts it asked to be reconciled, by
-// key.
+// memory; a read of a Rollout from the API server is answered from the same
+// store, and with "not found" for any other Rollout. The second result has
+// the updates of Ingresses the Controller asked for; the third counts the
+// Rollouts it asked to be reconciled, by key.
 func underlyingControllerBuilder(t *testing.T, ing []*extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *apiCalls, map[string]int) {
 	t.Helper()
 	kubeclient := &apiCalls{}
@@ -184,6 +185,16 @@ func underlyingControllerBuilder(t *testing.T, ing []*extensionsv1beta1.Ingress,
 		}),
 		albClasses:   []string{"alb"},
 		nginxClasses: []string{"nginx"},
+	}
+	c.getRollout = func(ctx context.Context, namespace, name string) (*v1alpha1.Rollout, error) {
+		obj, exists, err := rolloutsIndexer.GetByKey(namespace + "/" + name)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, k8serrors.NewNotFound(v1alpha1.Resource("rollouts"), name)
+		}
+		return obj.(*v1alpha1.Rollout), nil
 	}
 	enqueuedObjects := map[string]int{}
 	var enqueuedObjectsLock sync.Mutex

@@ -94,6 +94,10 @@ func newExperimentContext(
 	return &exCtx
 }
 
+// scaleRetryDelay is how long the controller waits before it tries again to scale a ReplicaSet whose update the
+// API server refused with anything but a conflict. It is where the back-off of the controller's work queue ends.
+const scaleRetryDelay = 10 * time.Second
+
 func (ec *experimentContext) reconcile() *v1alpha1.ExperimentStatus {
 	for _, template := range ec.ex.Spec.Templates {
 		ec.reconcileTemplate(template)
@@ -285,6 +289,9 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
 	if err != nil {
 		templateStatus.Status = v1alpha1.TemplateStatusError
 		templateStatus.Message = fmt.Sprintf("Unable to scale ReplicaSet for template '%s' to desired replica count '%v': %v", templateStatus.Name, desiredReplicaCount, err)
+		// The ReplicaSet does not have the size it should have, and nothing else brings the Experiment back
+		// here: the status above is written once and does not change with the next failure. Look again.
+		ec.enqueueExperimentAfter(ec.ex, scaleRetryDelay)
 	}
 }
 
@@ -515,11 +522,14 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			if err != nil {
 				newStatus.Phase = v1alpha1.AnalysisPhaseError
 				newStatus.Message = err.Error()
+				return
 			}
 		}
-		return
 	}
 
+	// The record follows the run for as long as the run is not over, also while the Experiment is
+	// terminating: an Experiment with an analysis that is required for completion waits for this record,
+	// not for the run, before it ends.
 	newStatus.Phase = run.Status.Phase
 	newStatus.Message = run.Status.Message
 }

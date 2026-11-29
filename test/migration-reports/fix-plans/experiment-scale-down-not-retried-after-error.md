@@ -1,7 +1,21 @@
 # Fix plan: a finished experiment keeps its pods when the scale-down fails once
 
-**Status:** open. `TestExperimentScaleDownRetriedAfterError` shows it and is
-skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. After a scaling of a ReplicaSet that the API server refused with
+anything but a conflict, the controller reconciles the Experiment again ten
+seconds later, and so on for as long as the ReplicaSet does not have its
+size. Ten seconds is where the back-off of the controller's work queue
+ends; the delay does not grow, which option B would give.
+`TestExperimentScaleDownRetriedAfterError` runs by default now, where the
+controller is inside the test binary. There is no unit test: the package
+has none that reaches the API server.
+
+Not done, and not changed: a template whose scale-down failed once stays
+`Error` after a later scale-down has worked, with the message of the
+failure, while its Experiment stays `Successful`. The retry is for a failed
+scale-up too; by then the template is in `Error` and the Experiment is
+terminating, so what is retried is the scale-down of what was scaled up.
+What follows describes the controller as it was.
 
 ## The defect
 

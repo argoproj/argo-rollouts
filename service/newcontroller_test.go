@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -9,9 +11,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/argoproj/argo-rollouts/controller/metrics"
@@ -131,4 +135,72 @@ func TestRemovePatches(t *testing.T) {
 	assert.Equal(t, svc.Spec.Selector, patched.Spec.Selector)
 	assert.Equal(t, map[string]string{"kept": "yes"}, patched.Annotations)
 	assert.Equal(t, svc.Spec.Ports, patched.Spec.Ports)
+}
+
+// managedRollout is a Rollout "rollout" that names the Service "test-service".
+func managedRollout() *v1alpha1.Rollout {
+	return &v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{Name: "rollout", Namespace: metav1.NamespaceDefault},
+		Spec: v1alpha1.RolloutSpec{
+			Strategy: v1alpha1.RolloutStrategy{
+				BlueGreen: &v1alpha1.BlueGreenStrategy{ActiveService: "test-service", PreviewService: "test-service-preview"},
+			},
+		},
+	}
+}
+
+// TestSyncServiceRolloutReadFails: the controller asks for the Rollout that a
+// Service names to see whether the Service is still that Rollout's. When the
+// read fails it does not know: it leaves the Service alone and returns the
+// error, so that the sync is tried again. It used to clean the Service.
+func TestSyncServiceRolloutReadFails(t *testing.T) {
+	svc := newService("test-service", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "abc"})
+	svc.Annotations = map[string]string{v1alpha1.ManagedByRolloutsKey: "rollout"}
+	ctrl, kubeclient, _, enqueuedObjects := newFakeServiceController(svc, managedRollout())
+	ctrl.getRollout = func(context.Context, string, string) (*v1alpha1.Rollout, error) {
+		return nil, k8serrors.NewInternalError(errors.New("the API server is not well"))
+	}
+
+	err := ctrl.syncService(context.Background(), "default/test-service")
+
+	assert.ErrorContains(t, err, "the API server is not well")
+	assert.Empty(t, kubeclient.Actions(), "the Service was patched although its Rollout could not be read")
+	assert.Empty(t, enqueuedObjects)
+}
+
+// TestSyncServiceWithManagedByAndNoHash: a Service that has the annotation and
+// has lost the hash of its selector is not skipped. Its Rollout is told, which
+// puts the hash back; if no Rollout owns it any more, the annotation goes. A
+// Service with neither mark is none of the controller's business.
+func TestSyncServiceWithManagedByAndNoHash(t *testing.T) {
+	managed := func() *corev1.Service {
+		svc := newService("test-service", 80, map[string]string{"app": "x"})
+		svc.Annotations = map[string]string{v1alpha1.ManagedByRolloutsKey: "rollout"}
+		return svc
+	}
+
+	// Its Rollout names it: the Rollout is reconciled, and nothing is patched.
+	ctrl, kubeclient, client, enqueuedObjects := newFakeServiceController(managed(), managedRollout())
+	assert.NoError(t, ctrl.syncService(context.Background(), "default/test-service"))
+	assert.Len(t, client.Actions(), 1, "reads of the Rollout")
+	assert.Empty(t, kubeclient.Actions())
+	assert.Equal(t, map[string]int{"default/rollout": 1}, enqueuedObjects)
+
+	// Its Rollout is gone: the annotation is taken off.
+	ctrl, kubeclient, _, enqueuedObjects = newFakeServiceController(managed(), nil)
+	assert.NoError(t, ctrl.syncService(context.Background(), "default/test-service"))
+	if actions := kubeclient.Actions(); assert.Len(t, actions, 1) {
+		patch, ok := actions[0].(k8stesting.PatchAction)
+		if assert.True(t, ok) {
+			assert.Equal(t, removeSelectorAndManagedByPatch, string(patch.GetPatch()))
+		}
+	}
+	assert.Empty(t, enqueuedObjects)
+
+	// Neither mark: no read, no patch.
+	ctrl, kubeclient, client, enqueuedObjects = newFakeServiceController(newService("test-service", 80, map[string]string{"app": "x"}), managedRollout())
+	assert.NoError(t, ctrl.syncService(context.Background(), "default/test-service"))
+	assert.Empty(t, client.Actions())
+	assert.Empty(t, kubeclient.Actions())
+	assert.Empty(t, enqueuedObjects)
 }

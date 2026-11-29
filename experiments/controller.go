@@ -215,7 +215,7 @@ func NewController(cfg ControllerConfig) *Controller {
 			controller.enqueueIfCompleted(obj)
 		},
 		UpdateFunc: func(oldObj, newObj any) {
-			controller.enqueueIfCompleted(newObj)
+			controller.enqueueOnAnalysisRunUpdate(oldObj, newObj)
 		},
 		DeleteFunc: func(obj any) {
 			controller.enqueueIfCompleted(obj)
@@ -356,6 +356,25 @@ func (ec *Controller) recordEvent(ex *v1alpha1.Experiment, prevStatus v1alpha1.E
 			eventType = corev1.EventTypeWarning
 		}
 		ec.recorder.Eventf(ex, record.EventOptions{EventType: eventType, EventReason: "Experiment" + string(newStatus.Phase)}, "Experiment transitioned from %s -> %s", prevStatus.Phase, newStatus.Phase)
+	}
+}
+
+// analysisRunUpdateConcernsExperiment says whether an update of an AnalysisRun is one that its Experiment has
+// to hear of: the run is complete, or its phase is not what it was. An Experiment shows the phase of each of
+// its runs in its status.
+func analysisRunUpdateConcernsExperiment(oldRun, newRun *v1alpha1.AnalysisRun) bool {
+	return newRun.Status.Phase.Completed() || (oldRun != nil && oldRun.Status.Phase != newRun.Status.Phase)
+}
+
+// enqueueOnAnalysisRunUpdate enqueues the Experiment of an AnalysisRun that was updated, if the update
+// concerns the Experiment.
+func (ec *Controller) enqueueOnAnalysisRunUpdate(oldObj, newObj any) {
+	newRun := unstructuredutil.ObjectToAnalysisRun(newObj)
+	if newRun == nil {
+		return
+	}
+	if analysisRunUpdateConcernsExperiment(unstructuredutil.ObjectToAnalysisRun(oldObj), newRun) {
+		controllerutil.EnqueueParentObject(newRun, register.ExperimentKind, ec.enqueueExperiment)
 	}
 }
 

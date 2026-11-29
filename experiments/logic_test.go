@@ -977,6 +977,74 @@ func TestReplicaSetSemanticallyEqual(t *testing.T) {
 	}
 }
 
+// TestAnalysisRunUpdateConcernsExperiment: which updates of an AnalysisRun
+// make the controller look at the run's Experiment again. Every update of a
+// run that is complete does, as it always did; of a run that is not, the
+// updates that change its phase, so that the Experiment can show it.
+func TestAnalysisRunUpdateConcernsExperiment(t *testing.T) {
+	run := func(phase v1alpha1.AnalysisPhase) *v1alpha1.AnalysisRun {
+		return &v1alpha1.AnalysisRun{Status: v1alpha1.AnalysisRunStatus{Phase: phase}}
+	}
+	tests := []struct {
+		name     string
+		old, new *v1alpha1.AnalysisRun
+		want     bool
+	}{
+		{"gets its first phase", run(""), run(v1alpha1.AnalysisPhasePending), true},
+		{"starts to run", run(v1alpha1.AnalysisPhasePending), run(v1alpha1.AnalysisPhaseRunning), true},
+		{"starts to run without having been pending", run(""), run(v1alpha1.AnalysisPhaseRunning), true},
+		{"goes on running", run(v1alpha1.AnalysisPhaseRunning), run(v1alpha1.AnalysisPhaseRunning), false},
+		{"has no phase yet", run(""), run(""), false},
+		{"completes", run(v1alpha1.AnalysisPhaseRunning), run(v1alpha1.AnalysisPhaseSuccessful), true},
+		{"is complete and changes otherwise", run(v1alpha1.AnalysisPhaseFailed), run(v1alpha1.AnalysisPhaseFailed), true},
+		{"what it was is not known, and it runs", nil, run(v1alpha1.AnalysisPhaseRunning), false},
+		{"what it was is not known, and it is complete", nil, run(v1alpha1.AnalysisPhaseInconclusive), true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, analysisRunUpdateConcernsExperiment(test.old, test.new))
+		})
+	}
+}
+
+// TestReplicaSetNameHolder: a ReplicaSet has the name an Experiment wants for
+// one of its templates, and is not that Experiment's. Whose it is decides
+// what the controller does: it waits for what a deleted Experiment of the
+// same name left behind, which the garbage collector removes, and gives up
+// on anything else, with a message that says whose the ReplicaSet is.
+func TestReplicaSetNameHolder(t *testing.T) {
+	ex := logicExperiment("a")
+	controlledBy := func(kind, name string, uid types.UID) *appsv1.ReplicaSet {
+		isController := true
+		return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
+			Name: "exp-a",
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "Deployment", Name: "not-the-controller", UID: "other-uid"},
+				{Kind: kind, Name: name, UID: uid, Controller: &isController},
+			},
+		}}
+	}
+	tests := []struct {
+		name     string
+		rs       *appsv1.ReplicaSet
+		holder   string
+		leftover bool
+	}{
+		{"no controller", &appsv1.ReplicaSet{}, "controlled by nothing", false},
+		{"another Experiment", controlledBy("Experiment", "ex", "another-uid"), "controlled by Experiment 'ex'", false},
+		{"a Rollout of the same name", controlledBy("Rollout", ex.Name, "another-uid"), "controlled by Rollout 'exp'", false},
+		{"an earlier Experiment of the same name", controlledBy("Experiment", ex.Name, "earlier-uid"), "controlled by an earlier Experiment 'exp'", true},
+		{"this Experiment", controlledBy("Experiment", ex.Name, ex.UID), "this Experiment's, with another pod template or other annotations", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			holder, leftover := replicaSetNameHolder(ex, test.rs)
+			assert.Equal(t, test.holder, holder)
+			assert.Equal(t, test.leftover, leftover)
+		})
+	}
+}
+
 // TestReplicaSetsByTemplate is the table of which ReplicaSets the controller
 // takes for the templates of an experiment.
 func TestReplicaSetsByTemplate(t *testing.T) {

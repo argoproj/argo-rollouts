@@ -179,13 +179,10 @@ func TestServiceRepairedByItsRollout(t *testing.T) {
 // TestServicesNobodyManages: Services that carry the marks of a Rollout and
 // are no Rollout's. One that names a Rollout which does not exist is cleaned:
 // the hash leaves its selector and the annotation goes. So is one that names
-// a Rollout which exists and does not name the Service. One that has a hash
-// in its selector and no annotation is left as it is, which is what keeps
-// the Services of Experiments working. One that has the annotation and no
-// hash is left as it is too: the controller looks only at Services with a
-// hash. (That last one is what the controller does today, and what option A
-// of test/migration-reports/fix-plans/service-without-hash-not-repaired.md
-// would change.)
+// a Rollout which exists and does not name the Service, and one that names a
+// Rollout which does not exist and has no hash in its selector: it loses the
+// annotation. One that has a hash in its selector and no annotation is left
+// as it is, which is what keeps the Services of Experiments working.
 func TestServicesNobodyManages(t *testing.T) {
 	s := fixtures.New(t)
 	const orphan, disowned, unmarked, annotated = "orphan", "disowned", "unmarked", "annotated"
@@ -203,26 +200,22 @@ func TestServicesNobodyManages(t *testing.T) {
 			plainService(disowned, "app: x\n"+hashKey+": abc123", managedBy("other")))
 	w := g.When()
 
-	for _, name := range []string{orphan, disowned} {
+	for _, name := range []string{orphan, disowned, annotated} {
 		w.WaitFor("Service "+name+" to be cleaned", func(w *fixtures.When) bool {
 			return cleaned(w.GetServiceByName(name))
 		})
 		assert.Equal(t, map[string]string{"app": "x"}, s.GetServiceByName(name).Spec.Selector, name)
 	}
 
-	// The other two were there before the ones that were cleaned. Touch them
-	// once more and give the controller another Service to clean: when that
-	// is done it has been through what came before.
-	w.PatchService(unmarked, `{"metadata":{"labels":{"touched":"yes"}}}`).
-		PatchService(annotated, `{"metadata":{"labels":{"touched":"yes"}}}`)
+	// The one that has to stay as it is was there before the ones that were
+	// cleaned. Touch it once more and give the controller another Service to
+	// clean: when that is done it has been through what came before.
+	w.PatchService(unmarked, `{"metadata":{"labels":{"touched":"yes"}}}`)
 	g.ApplyManifests(orphanedService("orphan-later"))
 	w.WaitFor("the last orphaned Service to be cleaned", func(w *fixtures.When) bool {
 		return cleaned(w.GetServiceByName("orphan-later"))
 	})
 	assert.Equal(t, map[string]string{"app": "x", hashKey: "abc123"}, s.GetServiceByName(unmarked).Spec.Selector)
-	left := s.GetServiceByName(annotated)
-	assert.Equal(t, "no-such-rollout", left.Annotations[rov1.ManagedByRolloutsKey])
-	assert.Equal(t, map[string]string{"app": "x"}, left.Spec.Selector)
 	// A patch that the API server refuses leaves a Service as it is, too.
 	s.ExpectNoControllerSyncErrors()
 }
@@ -274,9 +267,6 @@ func TestServiceCleanUpIsRetried(t *testing.T) {
 	assert.Equal(t, 2, failures.Hits())
 }
 
-// What follows are tests of what the controller should do and does not.
-// They are skipped unless run by name; each has a plan for the fix.
-
 // TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead: the service
 // controller asks the API server for the Rollout that a Service names, to
 // see whether the Service is still that Rollout's. When that read fails, the
@@ -287,7 +277,6 @@ func TestServiceCleanUpIsRetried(t *testing.T) {
 // has to ask the API server for, also after a fix that looks in its own
 // cache first.
 func TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead(t *testing.T) {
-	fixtures.KnownFailure(t, "a failed read of the Rollout is taken for a Rollout that no longer names the Service, and the Service loses its selector (test/migration-reports/fix-plans/service-stripped-when-rollout-read-fails.md)")
 	fixtures.RequireInProcessController(t)
 	s := fixtures.New(t)
 	const name = "read-fails"
@@ -323,7 +312,6 @@ func TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead(t *testing.T) {
 // the pods of every revision. As for any other change to the Service, the
 // Rollout puts it right.
 func TestServiceWithoutHashIsRepaired(t *testing.T) {
-	fixtures.KnownFailure(t, "a Service that has lost the hash of its selector is ignored by the service controller, so its Rollout repairs it only at its next reconcile (test/migration-reports/fix-plans/service-without-hash-not-repaired.md)")
 	s := fixtures.New(t)
 	const name = "hash-removed"
 	w, hash := healthyRolloutWithServices(t, s, name)

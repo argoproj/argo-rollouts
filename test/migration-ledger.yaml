@@ -59,7 +59,15 @@ experiments:
     unit: experiments:TestCalculateStatusPhase
     covered: test/e2e:TestExperimentWithMeasurementRetentionMetrics
   TestTerminateAnalysisRuns:
-    scenario: test/e2e:TestExperimentTerminate
+    scenario: test/e2e:TestExperimentTerminate, test/e2e:TestExperimentTerminateWithRequiredAnalysis, test/e2e:TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns, test/e2e:TestExperimentShowsRunningAnalysis
+    unit: experiments:TestAnalysisRunUpdateConcernsExperiment
+    note: >-
+      The old test asserted that the runs of a terminated Experiment are told
+      to terminate, which the first scenario asserts. The other scenarios and
+      the unit test came with a fix of the controller
+      (fix-plans/experiment-analysis-status-stale.md): the Experiment goes on
+      following its runs after it has told them to terminate, and is told
+      when the phase of a run changes.
   TestCreateAnalysisRunWithMetadataAndDryRun:
     scenario: test/e2e:TestExperimentAnalysisRun
     unit: experiments:TestNewAnalysisRunCarriesTheExperiment
@@ -194,14 +202,18 @@ experiments:
   TestTemplateHasMultipleRS:
     unit: experiments:TestReplicaSetsByTemplate
   TestNameCollision:
-    unit: experiments:TestReplicaSetSemanticallyEqual
-    scenario: test/e2e:TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone, test/e2e:TestExperimentReplicaSetNameCollision
+    unit: experiments:TestReplicaSetSemanticallyEqual, experiments:TestReplicaSetNameHolder
+    scenario: test/e2e:TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone, test/e2e:TestExperimentReplicaSetNameCollision, test/e2e:TestExperimentWaitsForTheReplicaSetOfItsPredecessor
     note: >-
       The old test expected the collision count to be written and, in the same
-      reconcile, written away again. The unit test asserts the decision that a
-      ReplicaSet is not the experiment's own. The first scenario asserts that
-      the Experiment that had the ReplicaSet keeps it; the second, a known
-      failure today, that the other one comes to rest.
+      reconcile, written away again. The first unit test asserts the decision
+      that a ReplicaSet is not the experiment's own. The first scenario asserts
+      that the Experiment that had the ReplicaSet keeps it. The controller no
+      longer writes a collision count
+      (fix-plans/experiment-replicaset-name-collision-loop.md): the second
+      scenario asserts that the other Experiment ends in Error and says why,
+      the second unit test and the third scenario that it waits when the
+      ReplicaSet is what a deleted Experiment of its name left behind.
   TestNameCollisionWithEquivalentPodTemplateAndControllerUID:
     unit: experiments:TestReplicaSetSemanticallyEqual
   TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI:
@@ -448,20 +460,26 @@ service:
       the informer, which this test showed while its fixture called
       NewController, is asserted by TestNewController.
   TestSyncServiceWithManagedByWithNoRolloutReference:
-    unit: service:TestSyncServiceWithManagedByWithNoRolloutReference, service:TestRemovePatches
-    scenario: test/e2e:TestServicesNobodyManages
+    unit: service:TestSyncServiceWithManagedByWithNoRolloutReference, service:TestRemovePatches, service:TestSyncServiceRolloutReadFails
+    scenario: test/e2e:TestServicesNobodyManages, test/e2e:TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead
     note: >-
       The scenario's Service "disowned" is this case: it names a Rollout
       that exists and does not name it. Its Service "orphan" names a Rollout
-      that does not exist, which no unit test has.
+      that does not exist, which no unit test has. The third unit test and
+      the second scenario came with a fix of the controller
+      (fix-plans/service-stripped-when-rollout-read-fails.md): a read of the
+      Rollout that fails is not a Rollout that does not name the Service.
   TestSyncServiceReferencedByRollout:
-    unit: service:TestSyncServiceReferencedByRollout
-    scenario: test/e2e:TestServiceRepairedByItsRollout, test/e2e:TestServiceOfAnotherInstanceIsLeftAlone
+    unit: service:TestSyncServiceReferencedByRollout, service:TestSyncServiceWithManagedByAndNoHash
+    scenario: test/e2e:TestServiceRepairedByItsRollout, test/e2e:TestServiceOfAnotherInstanceIsLeftAlone, test/e2e:TestServiceWithoutHashIsRepaired
     note: >-
       The unit test asserts that the Rollout is enqueued. The first scenario
       shows it by its effect, for a Rollout the controller has in its cache;
       the second has a Rollout the controller has to ask the API server for,
-      and asserts that the Service is left as it is.
+      and asserts that the Service is left as it is. The second unit test
+      and the third scenario came with a fix of the controller
+      (fix-plans/service-without-hash-not-repaired.md): the same for a
+      Service that has the annotation and has lost the hash.
   TestRun:
     unit: service:TestRun, service:TestNewController
     note: >-
@@ -506,14 +524,26 @@ ingress:
   TestALBIngressNoModifications:
     unit: ingress:TestALBIngressNoModifications, ingress:TestNewController
   TestALBIngressResetAction:
-    unit: ingress:TestALBIngressResetAction
-    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+    unit: ingress:TestALBIngressResetAction, ingress:TestALBIngressOfARolloutNotInTheCache, ingress:TestALBIngressOfTwoRolloutsOneUnreadable
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone, test/e2e:TestIngressALBOfAnotherInstanceIsLeftAlone
+    note: >-
+      The second and third unit test and the second scenario came with a
+      fix of the controller
+      (fix-plans/ingress-alb-reset-for-rollout-of-another-instance.md): a
+      Rollout that is not in the controller's cache is looked for on the API
+      server before the action is reset.
   TestALBIngressResetActionWithStickyConfig:
     unit: ingress:TestALBIngressResetActionWithStickyConfig
     scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
   # ingress/ingress_test.go
   TestSyncMissingIngress:
-    unit: ingress:TestSyncMissingIngress
+    unit: ingress:TestSyncMissingIngress, ingress:TestSyncDeletedCanaryIngress
+    scenario: test/e2e:TestIngressCanaryIngressRecreated
+    note: >-
+      The second unit test and the scenario came with a fix of the
+      controller (fix-plans/ingress-deleted-canary-ingress-not-recreated.md):
+      when the Ingress that is gone is the canary Ingress of a Rollout, the
+      Rollout is told.
   TestSyncIngressNotReferencedByRollout:
     unit: ingress:TestSyncIngressNotReferencedByRollout
   TestSyncIngressReferencedByRollout:

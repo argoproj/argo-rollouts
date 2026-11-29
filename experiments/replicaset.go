@@ -2,7 +2,6 @@ package experiments
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -27,11 +26,6 @@ import (
 )
 
 const (
-	CollisionCountPatch = `{
-	"status" : {
-		"templateStatuses" : %s
-	}
-}`
 	addScaleDownAtAnnotationsPatch    = `[{ "op": "add", "path": "/metadata/annotations/%s", "value": "%s"}]`
 	removeScaleDownAtAnnotationsPatch = `[{ "op": "remove", "path": "/metadata/annotations/%s"}]`
 )
@@ -126,34 +120,18 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
 			break
 		}
 
-		// Since the replicaset is a collision, the experiment will not have a status for that rs and
-		// the controller needs to create a new template status for it
-		newTemplate := v1alpha1.TemplateStatus{
-			Name:           template.Name,
-			CollisionCount: new(int32),
+		// A ReplicaSet has the name this template's ReplicaSet has to have, and it is not this Experiment's.
+		// The name is made of the names of the Experiment and of the template and of nothing else, so trying
+		// again gives the same name.
+		holder, leftover := replicaSetNameHolder(ec.ex, rs)
+		if leftover {
+			// What is left of an Experiment of this name that was deleted: the garbage collector removes
+			// it. Look again shortly, and write nothing until then.
+			ec.log.Warnf("ReplicaSet '%s' exists and is %s: waiting for it to be gone", rs.Name, holder)
+			ec.enqueueExperimentAfter(ec.ex, time.Second)
+			return nil, err
 		}
-
-		// Matching ReplicaSet is not equal - increment the collisionCount in the ExperimentStatus
-		// and requeue the Experiment.
-		preCollisionCount := *newTemplate.CollisionCount
-		*newTemplate.CollisionCount++
-
-		statusCpy := ec.ex.Status.DeepCopy()
-		statusCpy.TemplateStatuses = append(statusCpy.TemplateStatuses, newTemplate)
-		templateStatusBytes, marshalErr := json.Marshal(statusCpy.TemplateStatuses)
-		if marshalErr != nil {
-			return nil, marshalErr
-		}
-
-		patch := fmt.Sprintf(CollisionCountPatch, string(templateStatusBytes))
-		_, patchErr := ec.argoProjClientset.ArgoprojV1alpha1().Experiments(ec.ex.Namespace).Patch(ctx, ec.ex.Name, patchtypes.MergePatchType, []byte(patch), metav1.PatchOptions{})
-		ec.log.WithField("patch", patch).Debug("Applied Patch")
-		if patchErr != nil {
-			ec.log.Errorf("Error patching service %s", err.Error())
-			return nil, patchErr
-		}
-		ec.log.Warnf("Found a hash collision - bumped collisionCount (%d->%d) to resolve it", preCollisionCount, *newTemplate.CollisionCount)
-		return nil, err
+		return nil, fmt.Errorf("a ReplicaSet named '%s' exists and is %s", rs.Name, holder)
 	case err != nil:
 		msg := fmt.Sprintf(conditions.FailedRSCreateMessage, newRS.Name, err)
 		ec.recorder.Eventf(ec.ex, record.EventOptions{EventReason: conditions.FailedRSCreateReason}, msg)
@@ -167,6 +145,24 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
 	}
 
 	return createdRS, nil
+}
+
+// replicaSetNameHolder says whose a ReplicaSet is that has the name an Experiment wants for the ReplicaSet of one
+// of its templates and is not that Experiment's own. leftover is true when it is controlled by an Experiment of
+// the same name and another UID: by an Experiment that was deleted before this one was made, whose ReplicaSets
+// the garbage collector has not removed yet. Any other holder stays.
+func replicaSetNameHolder(ex *v1alpha1.Experiment, rs *appsv1.ReplicaSet) (holder string, leftover bool) {
+	ref := metav1.GetControllerOf(rs)
+	if ref == nil {
+		return "controlled by nothing", false
+	}
+	if ref.UID == ex.UID {
+		return "this Experiment's, with another pod template or other annotations", false
+	}
+	if ref.Kind == controllerKind.Kind && ref.Name == ex.Name {
+		return fmt.Sprintf("controlled by an earlier %s '%s'", ref.Kind, ref.Name), true
+	}
+	return fmt.Sprintf("controlled by %s '%s'", ref.Kind, ref.Name), false
 }
 
 // newReplicaSetFromTemplate is a helper to formulate a replicaset from an experiment's template

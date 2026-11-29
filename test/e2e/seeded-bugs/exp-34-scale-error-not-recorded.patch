@@ -1,13 +1,13 @@
 diff --git a/experiments/experiment.go b/experiments/experiment.go
-index b3981874..318ca369 100644
+index ceb54224..1e456c19 100644
 --- a/experiments/experiment.go
 +++ b/experiments/experiment.go
-@@ -282,7 +282,7 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
- 		rs = updatedRS
+@@ -287,8 +287,6 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
  	}
  	_, _, err := ec.scaleReplicaSetAndRecordEvent(rs, desiredReplicaCount)
--	if err != nil {
-+	if err != nil && rs == nil {
- 		templateStatus.Status = v1alpha1.TemplateStatusError
- 		templateStatus.Message = fmt.Sprintf("Unable to scale ReplicaSet for template '%s' to desired replica count '%v': %v", templateStatus.Name, desiredReplicaCount, err)
- 	}
+ 	if err != nil {
+-		templateStatus.Status = v1alpha1.TemplateStatusError
+-		templateStatus.Message = fmt.Sprintf("Unable to scale ReplicaSet for template '%s' to desired replica count '%v': %v", templateStatus.Name, desiredReplicaCount, err)
+ 		// The ReplicaSet does not have the size it should have, and nothing else brings the Experiment back
+ 		// here: the status above is written once and does not change with the next failure. Look again.
+ 		ec.enqueueExperimentAfter(ec.ex, scaleRetryDelay)

@@ -186,14 +186,15 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	// Return early if the svc does not have a hash selector
-	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector {
-		return nil
-	}
-
 	// Handles case where the controller is not watching all Rollouts in the cluster due to instance-ids by making an
 	// API call to get Rollout and confirm it references the service.
 	rolloutName, hasManagedBy := serviceutil.HasManagedByAnnotation(svc)
+	// Return early if the svc has neither mark of a Rollout: no hash in its selector and no annotation that names
+	// one. A Service that has the annotation and has lost the hash is looked at: its Rollout is told, and puts
+	// the hash back.
+	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector && !hasManagedBy {
+		return nil
+	}
 	logCtx := log.WithField(logutil.ServiceKey, svc.Name).WithField(logutil.NamespaceKey, svc.Namespace)
 	if rolloutName != "" {
 		logCtx = logCtx.WithField(logutil.RolloutKey, rolloutName)
@@ -202,6 +203,11 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 
 	if hasManagedBy {
 		rollout, err := c.getRollout(ctx, svc.Namespace, rolloutName)
+		if err != nil && !errors.IsNotFound(err) {
+			// The read failed, so it is not known whether the Service is still the Rollout's. The Service
+			// is left alone, and the sync is tried again.
+			return err
+		}
 		if err == nil {
 			if serviceutil.CheckRolloutForService(rollout, svc) {
 				c.enqueueRollout(rollout)

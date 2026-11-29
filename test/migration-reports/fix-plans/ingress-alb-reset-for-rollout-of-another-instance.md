@@ -1,7 +1,18 @@
 # Fix plan: the ALB Ingress of another controller's Rollout is reset
 
-**Status:** open. `TestIngressALBOfAnotherInstanceIsLeftAlone` shows it and
-is skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. Before it resets the action of a Rollout that is not in its cache for
+the Ingress, the controller reads the Rollout from the API server. The
+action is reset when the Rollout does not exist, or exists and does not name
+the Ingress. A Rollout that exists and names the Ingress is left its
+action. Any other answer to the read, "forbidden" among them, is the error
+of the sync: nothing is written and the work queue tries again.
+`TestIngressALBOfAnotherInstanceIsLeftAlone` runs by default now; the unit
+tests are `TestALBIngressOfARolloutNotInTheCache` and
+`TestALBIngressOfTwoRolloutsOneUnreadable` in
+`ingress/newcontroller_test.go`. The ingress controller has a client for
+Rollouts now (`ControllerConfig.Argoprojclientset`). Option B is not done.
+What follows describes the controller as it was.
 
 ## The defect
 

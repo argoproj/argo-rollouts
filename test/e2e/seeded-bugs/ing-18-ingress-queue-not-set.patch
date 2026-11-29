@@ -1,10 +1,10 @@
 diff --git a/ingress/ingress.go b/ingress/ingress.go
-index aaffc621..d8a96f35 100644
+index db47fa69..f0732138 100644
 --- a/ingress/ingress.go
 +++ b/ingress/ingress.go
-@@ -82,7 +82,7 @@ func NewController(cfg ControllerConfig) *Controller {
- 		rolloutsIndexer: cfg.RolloutsInformer.Informer().GetIndexer(),
- 		ingressWrapper:  cfg.IngressWrap,
+@@ -90,7 +90,7 @@ func NewController(cfg ControllerConfig) *Controller {
+ 		rolloutsIndexer:   cfg.RolloutsInformer.Informer().GetIndexer(),
+ 		ingressWrapper:    cfg.IngressWrap,
  
 -		ingressWorkqueue: cfg.IngressWorkQueue,
 +		ingressWorkqueue: nil,

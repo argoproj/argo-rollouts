@@ -146,6 +146,41 @@ func (c *Common) ReleaseExperimentOnCleanup(name string) {
 	})
 }
 
+// ReleaseReplicaSetOnCleanup removes the finalizers of the ReplicaSet when
+// the test ends, for the reason given at ReleaseExperimentOnCleanup. A test
+// that gives a ReplicaSet a finalizer calls this before it creates the
+// ReplicaSet.
+func (c *Common) ReleaseReplicaSetOnCleanup(name string) {
+	c.t.Cleanup(func() {
+		if os.Getenv(EnvVarE2EDebug) == "true" {
+			return
+		}
+		// The context of the test is cancelled by now.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, err := c.kubeClient.AppsV1().ReplicaSets(c.namespace).Patch(ctx, name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
+		if err != nil && !k8serrors.IsNotFound(err) {
+			c.t.Errorf("could not remove the finalizers of ReplicaSet %s: %v", name, err)
+		}
+	})
+}
+
+// ReleaseReplicaSet deletes the ReplicaSet and removes its finalizers, so
+// that it is gone. It does not wait for that.
+func (w *When) ReleaseReplicaSet(name string) *When {
+	w.t.Helper()
+	w.log.Infof("Deleting ReplicaSet %s and removing its finalizers", name)
+	replicaSets := w.kubeClient.AppsV1().ReplicaSets(w.namespace)
+	if err := replicaSets.Delete(w.Context, name, metav1.DeleteOptions{}); err != nil && !k8serrors.IsNotFound(err) {
+		w.CheckError(err)
+	}
+	_, err := replicaSets.Patch(w.Context, name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		w.CheckError(err)
+	}
+	return w
+}
+
 // GetExperimentServices returns the Services the Experiment controls. There
 // may be none.
 func (c *Common) GetExperimentServices(exp *rov1.Experiment) []corev1.Service {

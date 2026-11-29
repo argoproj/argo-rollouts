@@ -444,9 +444,10 @@ func newManager(
 	})
 
 	ingressController := ingress.NewController(ingress.ControllerConfig{
-		Client:           kubeclientset,
-		IngressWrap:      ingressWrap,
-		IngressWorkQueue: ingressWorkqueue,
+		Client:            kubeclientset,
+		Argoprojclientset: argoprojclientset,
+		IngressWrap:       ingressWrap,
+		IngressWorkQueue:  ingressWorkqueue,
 
 		RolloutsInformer: rolloutsInformer,
 		RolloutWorkQueue: rolloutWorkqueue,

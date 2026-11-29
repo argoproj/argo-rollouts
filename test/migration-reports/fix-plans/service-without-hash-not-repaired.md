@@ -1,7 +1,16 @@
 # Fix plan: a Service that has lost its selector hash is not repaired
 
-**Status:** open. `TestServiceWithoutHashIsRepaired` shows it and is skipped
-by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. A Service that carries the annotation is looked at whether or not it
+has a hash in its selector: its Rollout is told, and puts the hash back.
+`TestServiceWithoutHashIsRepaired` runs by default now; the unit test is
+`TestSyncServiceWithManagedByAndNoHash` in `service/newcontroller_test.go`.
+As the risks below say, a Service with the annotation, no hash and a Rollout
+that is gone now loses its annotation; the assertion of
+`TestServicesNobodyManages` on its Service `annotated` is turned round.
+Option B is not done: a Service that has lost both the hash and the
+annotation is still ignored until its Rollout reconciles for another reason.
+What follows describes the controller as it was.
 
 ## The defect
 

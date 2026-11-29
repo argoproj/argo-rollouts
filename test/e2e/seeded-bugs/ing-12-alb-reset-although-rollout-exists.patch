@@ -1,13 +1,20 @@
 diff --git a/ingress/alb.go b/ingress/alb.go
-index 9f13e4ad..7f402917 100644
+index 24e1723e..23910d39 100644
 --- a/ingress/alb.go
 +++ b/ingress/alb.go
-@@ -33,7 +33,7 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
+@@ -33,13 +33,13 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
  	newIngress := ingress.DeepCopy()
  	modified := false
  	for roName := range managedActions {
 -		if _, ok := actionHasExistingRollout[roName]; !ok {
 +		if _, ok := actionHasExistingRollout[roName]; !ok || roName != "" {
+ 			// Not in the cache is not the same as gone: see rolloutManagesIngress.
+ 			managed, err := c.rolloutManagesIngress(ctx, ingress, roName)
+ 			if err != nil {
+ 				return err
+ 			}
+-			if managed {
++			if managed && roName == "" {
+ 				continue
+ 			}
  			modified = true
- 			actionKeys := managedActions[roName]
- 			delete(managedActions, roName)

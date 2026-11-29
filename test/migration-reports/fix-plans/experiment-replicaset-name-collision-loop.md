@@ -1,7 +1,29 @@
 # Fix plan: a ReplicaSet name collision puts the experiment controller in a loop
 
-**Status:** open. `TestExperimentReplicaSetNameCollision` shows it and is
-skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below and one addition. When a ReplicaSet of the wanted name exists and is
+not the Experiment's own, the template is set to `Error` with a message
+that names the ReplicaSet and whose it is, for example
+`Failed to create ReplicaSet for template 'b': a ReplicaSet named 'collide-a-b' exists and is controlled by Experiment 'collide'`,
+and the Experiment ends in `Error`. Nothing is written per attempt any
+more, and the collision count is no longer written at all.
+
+The addition: a ReplicaSet that is controlled by an Experiment of the same
+name with another UID is what a deleted Experiment left behind, and the
+garbage collector removes it. For that one the controller writes nothing
+and looks again every second. Without this, deleting an Experiment and
+making it again under its name would have ended the new one in `Error`
+whenever the old ReplicaSet was still there; before the fix it ran after a
+short burst of the loop described below.
+
+`TestExperimentReplicaSetNameCollision` runs by default now and asserts the
+final phase, the message, one status entry and that the Experiment is not
+written again. `TestExperimentWaitsForTheReplicaSetOfItsPredecessor` is new
+and has the addition. The unit test is `TestReplicaSetNameHolder` in
+`experiments/logic_test.go`. Option B is not done. Not done either: an
+Experiment that was looping when the controller is upgraded keeps its long
+list of template statuses. What follows describes the controller as it
+was.
 
 ## The defect
 

@@ -1,7 +1,12 @@
 # Fix plan: a deleted canary Ingress is not made again
 
-**Status:** open. `TestIngressCanaryIngressRecreated` shows it and is skipped
-by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. When an Ingress that is gone has the name of a canary Ingress, the
+Rollouts that name it are enqueued, and make it again.
+`TestIngressCanaryIngressRecreated` runs by default now; the unit test is
+`TestSyncDeletedCanaryIngress` in `ingress/newcontroller_test.go`. Option B
+is not done: a deleted stable Ingress is still ignored with a warning. What
+follows describes the controller as it was.
 
 ## The defect
 

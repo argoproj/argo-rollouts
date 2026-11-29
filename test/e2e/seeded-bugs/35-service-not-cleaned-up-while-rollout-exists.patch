@@ -1,17 +1,13 @@
 diff --git a/service/service.go b/service/service.go
-index 3891ad35..2ddb71ee 100644
+index e76cc9ae..55d1e061 100644
 --- a/service/service.go
 +++ b/service/service.go
-@@ -203,10 +203,8 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
- 	if hasManagedBy {
- 		rollout, err := c.getRollout(ctx, svc.Namespace, rolloutName)
+@@ -209,7 +209,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 			return err
+ 		}
  		if err == nil {
 -			if serviceutil.CheckRolloutForService(rollout, svc) {
--				c.enqueueRollout(rollout)
--				return nil
--			}
-+			c.enqueueRollout(rollout)
-+			return nil
- 		}
- 	} else {
- 		// Checks if a service without a managed-by but has a hash selector doesn't have any rollouts reference it. If
++			if serviceutil.CheckRolloutForService(rollout, svc) || rollout != nil {
+ 				c.enqueueRollout(rollout)
+ 				return nil
+ 			}

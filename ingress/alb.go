@@ -34,6 +34,14 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
 	modified := false
 	for roName := range managedActions {
 		if _, ok := actionHasExistingRollout[roName]; !ok {
+			// Not in the cache is not the same as gone: see rolloutManagesIngress.
+			managed, err := c.rolloutManagesIngress(ctx, ingress, roName)
+			if err != nil {
+				return err
+			}
+			if managed {
+				continue
+			}
 			modified = true
 			actionKeys := managedActions[roName]
 			delete(managedActions, roName)

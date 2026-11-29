@@ -275,14 +275,10 @@ func TestIngressRepairedByItsRollout(t *testing.T) {
 	assert.Equal(t, "0", s.GetIngressByName(canary).Annotations[nginxCanaryWeight])
 }
 
-// What follows are tests of what the controller should do and does not.
-// They are skipped unless run by name; each has a plan for the fix.
-
 // TestIngressCanaryIngressRecreated: someone deletes the canary Ingress of a
 // Rollout that is at rest. As for a change to it, the Rollout hears of it
 // and makes the Ingress again.
 func TestIngressCanaryIngressRecreated(t *testing.T) {
-	fixtures.KnownFailure(t, "the ingress controller ignores an Ingress that is gone, so a deleted canary Ingress comes back only at its Rollout's next reconcile (test/migration-reports/fix-plans/ingress-deleted-canary-ingress-not-recreated.md)")
 	s := fixtures.New(t)
 	const name = "recreated"
 	w, canary := healthyNginxRollout(t, s, name)
@@ -303,7 +299,6 @@ func TestIngressCanaryIngressRecreated(t *testing.T) {
 // fix that puts the instance ID into the annotation (option B of the plan)
 // needs the annotation of this test written the new way.
 func TestIngressALBOfAnotherInstanceIsLeftAlone(t *testing.T) {
-	fixtures.KnownFailure(t, "an ALB Ingress whose Rollout belongs to a controller with another instance ID is reset as if the Rollout were gone (test/migration-reports/fix-plans/ingress-alb-reset-for-rollout-of-another-instance.md)")
 	s := fixtures.New(t)
 	g := s.Given()
 	// A Rollout of another controller: it exists, with another instance ID

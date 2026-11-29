@@ -11,6 +11,7 @@ TestExperimentAnalysisRunCreateError
 TestExperimentReplicaSetCreateError
 TestExperimentServiceCreateError
 TestExperimentScaleDownError
+TestExperimentScaleDownRetriedAfterError
 TestExperimentScaleUpConflict
 TestExperimentReplicaSetGetError
 TestExperimentReplicaSetMissingFromCache
@@ -22,3 +23,4 @@ TestAnalysisRunStatusWriteError
 TestAnalysisRunSecretReadErrorIsRetried
 # The same for the service controller (service_controller_test.go).
 TestServiceCleanUpIsRetried
+TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead

@@ -299,8 +299,11 @@ func SweepTestNamespaces(ctx context.Context) error {
 		if err := releaseExperiments(ctx, sh, ns.Name); err != nil {
 			return err
 		}
-		// The same for AnalysisRuns.
+		// The same for AnalysisRuns and for ReplicaSets.
 		if err := releaseAnalysisRuns(ctx, sh, ns.Name); err != nil {
+			return err
+		}
+		if err := releaseReplicaSets(ctx, sh, ns.Name); err != nil {
 			return err
 		}
 		if ns.DeletionTimestamp != nil {
@@ -326,6 +329,28 @@ func SweepTestNamespaces(ctx context.Context) error {
 		metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: E2ELabelKeyTestName})
 	if err != nil && !k8serrors.IsNotFound(err) {
 		return err
+	}
+	return nil
+}
+
+// releaseReplicaSets removes the finalizers of the ReplicaSets in a
+// namespace.
+func releaseReplicaSets(ctx context.Context, sh *sharedEnv, namespace string) error {
+	replicaSets, err := sh.kubeClient.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	for _, rs := range replicaSets.Items {
+		if len(rs.Finalizers) == 0 {
+			continue
+		}
+		_, err := sh.kubeClient.AppsV1().ReplicaSets(namespace).Patch(ctx, rs.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
+		if err != nil && !k8serrors.IsNotFound(err) {
+			return err
+		}
 	}
 	return nil
 }

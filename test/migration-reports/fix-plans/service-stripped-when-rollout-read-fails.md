@@ -1,7 +1,15 @@
 # Fix plan: one failed read of a Rollout strips its Service of the selector hash
 
-**Status:** open. `TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead`
-shows it and is skipped by default as a known failure.
+**Status:** fixed, in the commit that changed this line, with option A
+below. A read of the Rollout that fails for another reason than "not found"
+is returned as the error of the sync: the Service is left as it is, and the
+work queue tries it again with its back-off.
+`TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead` runs by default now,
+where the controller is inside the test binary; the unit test is
+`TestSyncServiceRolloutReadFails` in `service/newcontroller_test.go`. Option
+B is not done: the Rollout a Service names is still read from the API server
+at every sync of the Service. What follows describes the controller as it
+was.
 
 ## The defect
 

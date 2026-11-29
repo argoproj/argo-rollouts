@@ -1,13 +1,13 @@
 diff --git a/ingress/ingress.go b/ingress/ingress.go
-index aaffc621..fe2b4fa4 100644
+index db47fa69..e3814176 100644
 --- a/ingress/ingress.go
 +++ b/ingress/ingress.go
-@@ -146,7 +146,7 @@ func (c *Controller) syncIngress(ctx context.Context, key string) error {
+@@ -156,7 +156,7 @@ func (c *Controller) syncIngress(ctx context.Context, key string) error {
+ 		if !strings.HasSuffix(name, ingressutil.CanaryIngressSuffix) {
  			// a primary ingress was deleted, simply ignore the event
  			log.WithField(logutil.IngressKey, key).Warn("primary ingress has been deleted")
+-			return nil
++			return err
  		}
--		return nil
-+		return err
- 	}
- 	rollouts, err := c.getRolloutsByIngress(ingress.GetNamespace(), ingress.GetName())
- 	if err != nil {
+ 		// A canary Ingress was deleted. The Rollouts that name it make it again when they reconcile, and
+ 		// nothing else tells them. The class of the Ingress is not known any more; an Ingress that merely

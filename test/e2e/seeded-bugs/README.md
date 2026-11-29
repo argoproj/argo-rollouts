@@ -262,7 +262,7 @@ and `e2e_test_options` set to `-run Ingress`.
 
 | Patch | File | Behaviour it breaks |
 |---|---|---|
-| `ing-01-missing-ingress-is-error` | `ingress/ingress.go` | The sync of an Ingress that is gone returns an error. |
+| `ing-01-missing-ingress-is-error` | `ingress/ingress.go` | The sync of an Ingress that is gone, and is not a canary Ingress, returns an error. |
 | `ing-02-nginx-rollout-not-enqueued` | `ingress/ingress.go` | A change to an nginx Ingress does not make the Rollout that uses it reconcile. |
 | `ing-03-ingress-without-class-taken-for-nginx` | `ingress/ingress.go` | An Ingress without a class is treated as an nginx Ingress. |
 | `ing-04-alb-rollout-not-enqueued` | `ingress/alb.go` | A change to an ALB Ingress does not make the Rollout that manages it reconcile. |

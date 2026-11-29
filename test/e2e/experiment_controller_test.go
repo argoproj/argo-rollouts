@@ -666,7 +666,6 @@ func TestExperimentScaleDownError(t *testing.T) {
 // TestExperimentScaleDownError ends: the API server accepts updates again,
 // and the ReplicaSet of the finished Experiment has to be scaled down.
 func TestExperimentScaleDownRetriedAfterError(t *testing.T) {
-	fixtures.KnownFailure(t, "the scale-down of a finished experiment is not tried again after an error (test/migration-reports/fix-plans/experiment-scale-down-not-retried-after-error.md)")
 	fixtures.RequireInProcessController(t)
 	s := newExperimentTest(t)
 	const name = "scale-down-retried"
@@ -674,10 +673,10 @@ func TestExperimentScaleDownRetriedAfterError(t *testing.T) {
 
 	// What the controller does after the updates work again has to come from
 	// its own retry, not from an event that was still on its way when the
-	// update failed. So wait until it has either gone quiet, as it does
-	// today, or shown that it retries: the first failed update is the
-	// scale-down and the second the reconcile that its status write set off,
-	// so a fourth is a retry.
+	// update failed. So wait until it has either gone quiet for a while, as
+	// it does between two tries, or shown that it retries: the first failed
+	// update is the scale-down and the second the reconcile that its status
+	// write set off, so a fourth is a retry.
 	hits, since := failures.Hits(), time.Now()
 	w.WaitFor("the controller to stop trying, or to retry", func(w *fixtures.When) bool {
 		if now := failures.Hits(); now != hits {
@@ -922,18 +921,35 @@ analyses:
 func TestExperimentTerminate(t *testing.T) {
 	s := newExperimentTest(t)
 	const name = "terminate"
-	terminateExperiment(t, s, name, false).
+	w := terminateExperiment(t, s, name, false).
 		WaitForExperiment(name, "a final phase", func(ex *rov1.Experiment) bool {
 			return ex.Status.Phase.Completed()
 		})
 	assert.Equal(t, rov1.AnalysisPhaseSuccessful, s.GetExperimentByName(name).Status.Phase)
+
+	// The Experiment goes on showing what becomes of its AnalysisRun, and
+	// that does not change how the Experiment itself has ended.
+	w.WaitFor("the Experiment to show how its AnalysisRun ended", experimentShowsItsRunEnded(s, name, "check"))
+	assert.Equal(t, rov1.AnalysisPhaseSuccessful, s.GetExperimentByName(name).Status.Phase)
+}
+
+// experimentShowsItsRunEnded is true once the one AnalysisRun of the
+// Experiment has ended and the Experiment's status has the phase it ended
+// in.
+func experimentShowsItsRunEnded(s *fixtures.Test, name, analysis string) func(w *fixtures.When) bool {
+	return func(w *fixtures.When) bool {
+		ex := w.GetExperimentByName(name)
+		runs := s.GetExperimentAnalysisRuns(ex)
+		return len(runs) == 1 && runs[0].Status.Phase.Completed() && analysisRunStatus(ex, analysis).Phase == runs[0].Status.Phase
+	}
 }
 
 // TestExperimentTerminateWithRequiredAnalysis is TestExperimentTerminate with
-// an analysis that is required for completion. The Experiment has to come to
-// an end all the same once its AnalysisRun has.
+// an analysis that is required for completion. The Experiment comes to an
+// end all the same once its AnalysisRun has, and ends as the run has ended:
+// the outcome of an Experiment with a required analysis is that of the
+// analysis.
 func TestExperimentTerminateWithRequiredAnalysis(t *testing.T) {
-	fixtures.KnownFailure(t, "after spec.terminate the Experiment no longer follows its AnalysisRuns, and with a required one it never ends (test/migration-reports/fix-plans/experiment-analysis-status-stale.md)")
 	s := newExperimentTest(t)
 	const name = "terminate-required"
 	terminateExperiment(t, s, name, true).
@@ -944,12 +960,70 @@ func TestExperimentTerminateWithRequiredAnalysis(t *testing.T) {
 		WaitForExperiment(name, "a final phase", func(ex *rov1.Experiment) bool {
 			return ex.Status.Phase.Completed()
 		})
+	ex := s.GetExperimentByName(name)
+	runs := s.GetExperimentAnalysisRuns(ex)
+	require.Len(t, runs, 1)
+	assert.Equal(t, runs[0].Status.Phase, analysisRunStatus(ex, "check").Phase, "what the Experiment shows of its AnalysisRun")
+	assert.Equal(t, runs[0].Status.Phase, ex.Status.Phase)
+}
+
+// TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns: an Experiment has
+// an analysis that is required for completion and one that is not. The
+// required one succeeds while the other would run for ten minutes. The
+// Experiment tells the other to terminate, scales down, and comes to an
+// end, with the phase of each run in its status.
+//
+// Which phase the Experiment ends in is not asserted. Today it is the phase
+// of the run that was cut short, and whether a run that the Experiment
+// stopped itself should count is an open question
+// (test/migration-reports/fix-plans/experiment-analysis-status-stale.md).
+func TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns(t *testing.T) {
+	s := newExperimentTest(t)
+	const name = "required-first"
+	g := s.Given()
+	g.ApplyManifests(
+		jobTemplate("AnalysisTemplate", "pass", "pass", "exit 0", "") +
+			jobTemplate("AnalysisTemplate", "long", "long", "sleep 600", "") +
+			experiment(name, `
+scaleDownDelaySeconds: 0
+analyses:
+- name: required-check
+  templateName: pass
+  requiredForCompletion: true
+- name: other
+  templateName: long`,
+				experimentTemplate(name, "pod", "", "")))
+	w := g.When()
+
+	w.WaitForExperiment(name, "a final phase", func(ex *rov1.Experiment) bool {
+		return ex.Status.Phase.Completed()
+	})
+	ex := s.GetExperimentByName(name)
+	runs := s.GetExperimentAnalysisRuns(ex)
+	require.Len(t, runs, 2)
+	for _, run := range runs {
+		analysis := strings.TrimPrefix(run.Name, name+"-")
+		assert.True(t, run.Status.Phase.Completed(), "AnalysisRun %s is %s", run.Name, run.Status.Phase)
+		assert.Equal(t, run.Status.Phase, analysisRunStatus(ex, analysis).Phase, "what the Experiment shows of AnalysisRun %s", run.Name)
+		switch analysis {
+		case "required-check":
+			assert.Equal(t, rov1.AnalysisPhaseSuccessful, run.Status.Phase)
+			assert.False(t, run.Spec.Terminate, "the required AnalysisRun was told to terminate")
+		case "other":
+			assert.True(t, run.Spec.Terminate, "the other AnalysisRun was not told to terminate")
+		default:
+			t.Errorf("an AnalysisRun the Experiment did not ask for: %s", run.Name)
+		}
+	}
+	w.WaitFor("the ReplicaSet to be scaled down", func(w *fixtures.When) bool {
+		rs := templateReplicaSet(s, ex, "pod")
+		return rs != nil && *rs.Spec.Replicas == 0
+	})
 }
 
 // TestExperimentShowsRunningAnalysis: while the AnalysisRun of an Experiment
 // runs, the Experiment's status says so.
 func TestExperimentShowsRunningAnalysis(t *testing.T) {
-	fixtures.KnownFailure(t, "the Experiment is not told when its AnalysisRun starts to run, so its status can show no phase for it (test/migration-reports/fix-plans/experiment-analysis-status-stale.md)")
 	s := newExperimentTest(t)
 	const name = "shows-running"
 	g := s.Given()
@@ -1269,23 +1343,86 @@ func TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone(t *testing.T) {
 }
 
 // TestExperimentReplicaSetNameCollision: the Experiment that comes second
-// has to come to rest: either with a ReplicaSet of its own, running, or in a
-// final phase that says it cannot have one. Today it does neither. It stays
-// Pending and the controller reconciles it without end.
+// cannot have its ReplicaSet, and nothing the controller can do changes
+// that. It ends in Error, with a message that names the ReplicaSet and
+// whose it is, and the controller leaves it at that.
 func TestExperimentReplicaSetNameCollision(t *testing.T) {
-	fixtures.KnownFailure(t, "a ReplicaSet name collision is never resolved and the controller loops on it (test/migration-reports/fix-plans/experiment-replicaset-name-collision-loop.md)")
 	s := newExperimentTest(t)
 	w, firstRS := nameCollision(t, s)
 
-	w.WaitForExperiment("collide-a", "phase Running, or a final phase", func(ex *rov1.Experiment) bool {
-		return ex.Status.Phase == rov1.AnalysisPhaseRunning || ex.Status.Phase.Completed()
+	w.WaitForExperiment("collide-a", "a final phase", func(ex *rov1.Experiment) bool {
+		return ex.Status.Phase.Completed()
 	})
 	second := s.GetExperimentByName("collide-a")
-	assert.LessOrEqual(t, len(second.Status.TemplateStatuses), 1, "one template, one status")
-	if second.Status.Phase == rov1.AnalysisPhaseRunning {
-		assert.NotEqual(t, firstRS.Name, s.GetReplicaSetFromExperiment(second, "b").Name)
-	} else {
-		assert.NotEmpty(t, second.Status.Message, "the Experiment ended without saying why")
-	}
+	assert.Equal(t, rov1.AnalysisPhaseError, second.Status.Phase)
+	assert.Contains(t, second.Status.Message, "a ReplicaSet named 'collide-a-b' exists and is controlled by Experiment 'collide'")
+	assert.Len(t, second.Status.TemplateStatuses, 1, "one template, one status")
+	assert.Empty(t, s.GetExperimentReplicaSets(second))
+	// It is not written again and again.
+	w.WaitForUnchanged("the second Experiment", 3*time.Second, func(w *fixtures.When) string {
+		return w.GetExperimentByName("collide-a").ResourceVersion
+	})
+	assert.Len(t, s.GetExperimentByName("collide-a").Status.TemplateStatuses, 1, "one template, one status")
 	assert.Equal(t, firstRS.UID, s.GetReplicaSetFromExperiment(s.GetExperimentByName("collide"), "a-b").UID)
+}
+
+// TestExperimentWaitsForTheReplicaSetOfItsPredecessor: an Experiment is
+// deleted and made again under its name. Until the garbage collector has
+// removed the ReplicaSet of the first, the second cannot have its own. That
+// passes, so the second waits and then runs; it does not end in Error.
+//
+// The ReplicaSet of the first is made by hand here: it is controlled by an
+// Experiment of the same name with a UID that no Experiment has, and a
+// finalizer keeps it until the test lets go of it.
+func TestExperimentWaitsForTheReplicaSetOfItsPredecessor(t *testing.T) {
+	s := newExperimentTest(t)
+	const name, leftover = "again", "again-pod"
+	g := s.Given()
+	g.ReleaseReplicaSetOnCleanup(leftover)
+	g.ApplyManifests(fmt.Sprintf(`
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: %[2]s
+  finalizers: [e2e.argoproj.io/hold]
+  ownerReferences:
+  - apiVersion: argoproj.io/v1alpha1
+    kind: Experiment
+    name: %[1]s
+    uid: 11111111-2222-3333-4444-555555555555
+    controller: true
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: leftover
+  template:
+    metadata:
+      labels:
+        app: leftover
+    spec:
+      containers:
+      - name: main
+        image: nginx:1.19-alpine
+`, name, leftover))
+	g.ApplyManifests(experiment(name, "", experimentTemplate(name, "pod", "", "")))
+	w := g.When()
+
+	// The controller has been at the Experiment once it has written a status
+	// for its template. After that it writes nothing while it waits.
+	w.WaitForExperiment(name, "the controller has reconciled it", func(ex *rov1.Experiment) bool {
+		return len(ex.Status.TemplateStatuses) > 0 || ex.Status.Phase.Completed()
+	})
+	w.WaitForUnchanged("the Experiment", 3*time.Second, func(w *fixtures.When) string {
+		return w.GetExperimentByName(name).ResourceVersion
+	})
+	ex := s.GetExperimentByName(name)
+	assert.Equal(t, rov1.AnalysisPhasePending, ex.Status.Phase, ex.Status.Message)
+	assert.Len(t, ex.Status.TemplateStatuses, 1, "one template, one status")
+	assert.Empty(t, s.GetExperimentReplicaSets(ex))
+
+	w.ReleaseReplicaSet(leftover).
+		WaitForExperiment(name, "phase Running", experimentPhase(rov1.AnalysisPhaseRunning))
+	// Its own ReplicaSet has the name the other one had.
+	assert.Equal(t, leftover, s.GetReplicaSetFromExperiment(s.GetExperimentByName(name), "pod").Name)
 }
