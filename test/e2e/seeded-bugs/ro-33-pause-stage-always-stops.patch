@@ -1,0 +1,13 @@
+diff --git a/rollout/stages.go b/rollout/stages.go
+index 7c689fa2..13f52df1 100644
+--- a/rollout/stages.go
++++ b/rollout/stages.go
+@@ -211,7 +211,7 @@ func canaryStageCanaryPause(c *rolloutContext) stageResult {
+ 		c.log.Infof("Not finished reconciling Canary Pause")
+ 		return stageResult{outcome: stageStop}
+ 	}
+-	return stageResult{outcome: stageContinue}
++	return stageResult{outcome: stageStop}
+ }
+ 
+ func canaryStageStepPlugins(c *rolloutContext) stageResult {

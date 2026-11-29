@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,6 +312,9 @@ spec:
 		UpdateSpec().
 		WaitForRolloutStatus("Degraded").
 		Then().
+		ExpectRollout("the message of the aborted Rollout to say which analysis failed", func(ro *v1alpha1.Rollout) bool {
+			return strings.Contains(ro.Status.Message, "Blue/green pre-promotion analysis phase error/failed")
+		}).
 		ExpectAnalysisRunCount(1).
 		ExpectStableRevision("1").
 		ExpectActiveRevision("1").
@@ -397,7 +401,7 @@ spec:
 		ExpectPreviewRevision("2").
 		When().
 		PromoteRollout().
-		Sleep(2 * time.Second). // checking service selectors too fast causes test to flake
+		Sleep(2*time.Second). // checking service selectors too fast causes test to flake
 		Then().
 		ExpectStableRevision("1").
 		ExpectActiveRevision("2").
@@ -405,6 +409,9 @@ spec:
 		When().
 		WaitForRolloutStatus("Degraded").
 		Then().
+		ExpectRollout("the message of the aborted Rollout to say which analysis failed", func(ro *v1alpha1.Rollout) bool {
+			return strings.Contains(ro.Status.Message, "Blue/green post-promotion analysis phase error/failed")
+		}).
 		ExpectAnalysisRunCount(1).
 		ExpectStableRevision("1").
 		ExpectActiveRevision("1").

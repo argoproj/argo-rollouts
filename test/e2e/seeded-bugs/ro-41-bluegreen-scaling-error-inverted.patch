@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..17ab9028 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -293,7 +293,7 @@ func (c *rolloutContext) syncReplicasOnly() error {
+ 		if err != nil {
+ 			return nil
+ 		}
+-		if err := c.reconcileBlueGreenReplicaSets(activeSvc); err != nil {
++		if err := c.reconcileBlueGreenReplicaSets(activeSvc); err == nil {
+ 			// If we get an error while trying to scale, the rollout will be requeued
+ 			// so we can abort this resync
+ 			return fmt.Errorf("failed to reconcileBlueGreenReplicaSets in syncReplicasOnly: %w", err)

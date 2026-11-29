@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -350,19 +351,6 @@ func TestReplicasChanged(t *testing.T) {
 			name: "no stable ReplicaSet, and the new one was sized for another number", want: true,
 			change: func(c *rolloutContext) { c.stableRS = nil; c.newRS.Annotations[annotation] = "5" },
 		},
-		{
-			// A ReplicaSet in between, of an update that was itself
-			// replaced, keeps the number it was last sized for. It does not
-			// count: nothing would ever bring its annotation up to date.
-			name: "another ReplicaSet was sized for another number",
-			change: func(c *rolloutContext) {
-				other := c.stableRS.DeepCopy()
-				other.Name = "in-between"
-				other.Annotations[annotation] = "5"
-				c.otherRSs = append(c.otherRSs, other)
-				c.allRSs = append(c.allRSs, other)
-			},
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -373,6 +361,34 @@ func TestReplicasChanged(t *testing.T) {
 			assert.Equal(t, test.want, replicasChanged(c.rollout, c.newRS, c.stableRS))
 		})
 	}
+}
+
+// TestScalingEventIsAboutTheNewAndTheStableReplicaSet: a ReplicaSet in
+// between, of an update that was itself replaced, keeps the number it was
+// last sized for. It does not make a pass a scaling pass: nothing would ever
+// bring its annotation up to date, and the Rollout would do nothing but
+// scale from then on.
+func TestScalingEventIsAboutTheNewAndTheStableReplicaSet(t *testing.T) {
+	const annotation = "rollout.argoproj.io/desired-replicas"
+	c := abortedCanary()
+	inBetween := c.stableRS.DeepCopy()
+	inBetween.Name = "in-between"
+	inBetween.Annotations[annotation] = "5"
+	c.otherRSs = []*appsv1.ReplicaSet{inBetween}
+	c.olderRSs = []*appsv1.ReplicaSet{c.stableRS, inBetween}
+	c.allRSs = []*appsv1.ReplicaSet{c.stableRS, inBetween, c.newRS}
+
+	// The context has no client: the new ReplicaSet has the revision and
+	// the annotations it is to have, so there is nothing to write.
+	scaling, err := c.isScalingEvent()
+	require.NoError(t, err)
+	assert.False(t, scaling)
+
+	// The same number on the stable ReplicaSet does.
+	c.stableRS.Annotations[annotation] = "5"
+	scaling, err = c.isScalingEvent()
+	require.NoError(t, err)
+	assert.True(t, scaling)
 }
 
 // failingServices is a lister of Services whose every read fails.
@@ -512,6 +528,14 @@ func TestReplicaSetIsReferenced(t *testing.T) {
 			name: "the Services cannot be read", world: world{rollout: canary(nil), servicesFail: true}, want: true,
 		},
 
+		{
+			// Traffic routing that is not Istio's has no DestinationRule
+			// to look at.
+			name: "traffic routing without Istio",
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				ro.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{}
+			}), services: others, rules: []*unstructured.Unstructured{destinationRule(subset("canary", hash))}},
+		},
 		{name: "a subset of the DestinationRule has its hash", want: true, world: world{rollout: canary(withRule), services: others,
 			rules: []*unstructured.Unstructured{destinationRule(subset("stable", "stable-hash"), subset("canary", hash))}}},
 		{name: "the subsets have other hashes", world: world{rollout: canary(withRule), services: others,

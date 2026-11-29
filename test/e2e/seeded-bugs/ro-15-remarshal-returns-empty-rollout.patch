@@ -1,0 +1,13 @@
+diff --git a/rollout/controller.go b/rollout/controller.go
+index 153a590d..d735abbd 100644
+--- a/rollout/controller.go
++++ b/rollout/controller.go
+@@ -1020,7 +1020,7 @@ func remarshalRollout(r *v1alpha1.Rollout) *v1alpha1.Rollout {
+ 		panic(err)
+ 	}
+ 	var remarshalled v1alpha1.Rollout
+-	err = json.Unmarshal(rolloutBytes, &remarshalled)
++	err = json.Unmarshal(append([]byte("{}"), rolloutBytes[:0]...), &remarshalled)
+ 	if err != nil {
+ 		panic(err)
+ 	}

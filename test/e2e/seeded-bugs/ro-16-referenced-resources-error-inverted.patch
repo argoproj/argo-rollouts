@@ -1,0 +1,13 @@
+diff --git a/rollout/controller.go b/rollout/controller.go
+index 153a590d..8c8be236 100644
+--- a/rollout/controller.go
++++ b/rollout/controller.go
+@@ -627,7 +627,7 @@ func (c *rolloutContext) getRolloutValidationErrors() error {
+ 	}
+ 
+ 	refResources, err := c.getRolloutReferencedResources()
+-	if err != nil {
++	if err == nil {
+ 		return err
+ 	}
+ 

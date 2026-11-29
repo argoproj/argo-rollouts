@@ -349,3 +349,70 @@ the `killmatrix` baseline.
 | `met-07-no-experiment-listed` | `controller/metrics/experiments.go` | The collector of Experiments lists none. |
 | `met-08-failed-phase-from-error` | `controller/metrics/analysis.go` | The gauge of the Failed phase of an AnalysisRun is set when the run is in Error. |
 | `met-09-experiment-info-is-zero` | `controller/metrics/experiments.go` | The info gauge of an Experiment is 0. |
+
+## The patches for the rollout controller (`ro-*`)
+
+These were written when the unit tests of the `rollout` package that ran the
+controller on fake clientsets were replaced. The numbered patches above are
+mostly in that package too; they were chosen for behaviour a cluster test
+asserts. These were not chosen: 45 blocks of code were drawn at random from
+the 1554 blocks of `rollout/*.go`, without `trafficrouting.go`, that the old
+unit tests execute, and one mistake was written into each. Three of the
+blocks gave none, a log line and two returns at the end of a function, so
+there are 42. Some break every Rollout (`ro-15`, `ro-43`), which the rule
+above would not allow for a patch that is written by hand; they are what the
+draw gave.
+
+`ro-46` is not of the sample. It takes back the fix that the unit test
+`TestPersistRolloutStatusDurationMetricEmittedAfterPatch` came with.
+
+Each was run against the old unit tests, against the unit tests that remain
+and, where no unit test that remains catches it, on a cluster; the table is
+in `test/migration-reports/rollout/seeded-bugs.md`. They have no result in
+the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `ro-01-analysis-skip-inverted` | `rollout/analysis.go` | Analysis runs are cancelled while an update is in progress and reconciled when there is nothing to analyse. |
+| `ro-02-bluegreen-analysis-never-reconciled` | `rollout/analysis.go` | The pre- and post-promotion analysis of a blue-green Rollout are never started or followed. |
+| `ro-03-current-runs-not-remembered` | `rollout/analysis.go` | The runs of this pass are not put into the context, so the status does not name the runs just created. |
+| `ro-04-prepromotion-run-restarted-while-inconclusive` | `rollout/analysis.go` | A blue-green Rollout paused for an inconclusive pre-promotion run starts another run. |
+| `ro-05-prepromotion-needs-new-run-inverted` | `rollout/analysis.go` | A pre-promotion run is started when one is there and not when none is. |
+| `ro-07-failed-background-run-does-not-abort` | `rollout/analysis.go` | A failed background AnalysisRun no longer aborts the canary. |
+| `ro-08-step-run-of-previous-step-kept` | `rollout/analysis.go` | The run of an earlier analysis step is taken for the run of the current one. |
+| `ro-09-failed-step-run-does-not-abort` | `rollout/analysis.go` | A failed AnalysisRun of a step no longer aborts the canary. |
+| `ro-10-runs-of-rollout-not-returned` | `rollout/analysis.go` | The controller finds none of the Rollout's AnalysisRuns. |
+| `ro-11-bluegreen-pause-never-removed` | `rollout/bluegreen.go` | The pause before a blue-green promotion is not taken away when it is over. |
+| `ro-12-pause-step-completion-inverted` | `rollout/canary.go` | A pause step counts as done while it lasts and as not done when it is over. |
+| `ro-13-status-goes-on-after-promotion` | `rollout/canary.go` | After the new version is made stable the pass goes on to the step bookkeeping of an update in progress. |
+| `ro-14-abort-step-index-one` | `rollout/canary.go` | An aborted canary is put at step 1 instead of step 0. |
+| `ro-15-remarshal-returns-empty-rollout` | `rollout/controller.go` | The copy of the Rollout a pass works on is empty. |
+| `ro-16-referenced-resources-error-inverted` | `rollout/controller.go` | The objects a Rollout refers to are never validated. |
+| `ro-17-one-reference-error-ignored` | `rollout/controller.go` | A Rollout with exactly one invalid reference is not reported as invalid. |
+| `ro-18-invalid-spec-written-only-when-both-changed` | `rollout/controller.go` | The InvalidSpec condition is written only when the generation and the message have both changed. |
+| `ro-19-nginx-stable-ingress-not-collected` | `rollout/controller.go` | The stable Ingress of an nginx canary is not among the objects that are validated. |
+| `ro-20-ephemeral-metadata-retry-without-wait` | `rollout/ephemeralmetadata.go` | The second attempt to update a pod's ephemeral metadata does not wait. |
+| `ro-21-pause-step-always-over` | `rollout/pause.go` | A pause step that has not been reached, or whose time is not up, counts as over. |
+| `ro-22-replicasets-of-the-cache-not-copied` | `rollout/replicaset.go` | The controller works on the ReplicaSets of its cache instead of copies. |
+| `ro-23-scaledown-deadline-never-removed` | `rollout/replicaset.go` | The scale-down deadline is never taken off the new and stable ReplicaSets. |
+| `ro-24-unhealthy-cleanup-newest-first` | `rollout/replicaset.go` | Unhealthy pods of old ReplicaSets are cleaned up newest ReplicaSet first. |
+| `ro-25-scaledown-delay-count-inverted` | `rollout/replicaset.go` | ReplicaSets inside their scale-down delay are not counted against scaleDownDelayRevisionLimit, and the others are. |
+| `ro-26-replicaset-reference-check-inverted` | `rollout/replicaset.go` | A ReplicaSet counts as referenced when the status names another hash. |
+| `ro-27-restart-requeue-for-past-times` | `rollout/restart.go` | A restart at a future time is not scheduled, and one in the past is. |
+| `ro-28-deployment-scale-zero-for-positive` | `rollout/scale_utils.go` | The Deployment of a workloadRef is scaled to zero for any positive target. |
+| `ro-29-deployment-scale-floor-one` | `rollout/scale_utils.go` | The Deployment of a workloadRef is scaled to one where the target is below zero. |
+| `ro-30-target-group-verification-skipped` | `rollout/service.go` | AWS target groups are never verified. |
+| `ro-32-service-patched-without-annotation-check` | `rollout/service.go` | A Service that selects the right hash and lacks the managed-by annotation is left without it. |
+| `ro-33-pause-stage-always-stops` | `rollout/stages.go` | The canary reconcile stops after the pause stage in every pass. |
+| `ro-35-revision-sync-inverted` | `rollout/stages.go` | A changed pod template is not acted on in the pass that sees it. |
+| `ro-36-rollback-window-reason-inverted` | `rollout/sync.go` | A fast rollback inside the window is recorded as outside it, and the other way round. |
+| `ro-37-target-verification-inverted` | `rollout/sync.go` | A blue-green Rollout is made stable while its targets are unverified, and not once they are. |
+| `ro-38-bluegreen-full-promotion-ignored` | `rollout/sync.go` | A full promotion of a blue-green Rollout does not make the new version stable. |
+| `ro-39-bluegreen-never-completed` | `rollout/sync.go` | A blue-green update is never completed. |
+| `ro-40-completion-status-only-overwritten` | `rollout/sync.go` | A promotion does not record how the update ended. |
+| `ro-41-bluegreen-scaling-error-inverted` | `rollout/sync.go` | Scaling a blue-green Rollout fails when its ReplicaSets were scaled without an error. |
+| `ro-42-scaledown-deadline-kept-on-full-scaledown` | `rollout/sync.go` | The scale-down deadline stays on a ReplicaSet that is scaled to zero. |
+| `ro-43-duration-tracking-skipped` | `rollout/sync.go` | status.duration is not kept. |
+| `ro-44-waiting-for-scaledown-inverted` | `rollout/sync.go` | A Rollout counts as waiting for a scale-down when an old ReplicaSet has no deadline. |
+| `ro-45-progressing-message-inverted` | `rollout/sync.go` | The Progressing condition names the Rollout where it should name the new ReplicaSet. |
+| `ro-46-duration-metric-counted-before-the-status-write` | `rollout/sync.go` | The duration of an update that has ended is counted in the metric before the status that records the end is written, so an end whose write fails is counted again in every pass that finds it. |

@@ -293,12 +293,27 @@ func TestExperimentsAction(t *testing.T) {
 			want: leaveExperiments,
 		},
 		{
-			name: "paused for an inconclusive Experiment",
+			// The pass in which the Experiment is found inconclusive: the
+			// status still names it.
+			name: "the Experiment of the step has ended without a verdict",
 			change: func(c *rolloutContext) {
 				c.currentEx = experimentInPhase("current", v1alpha1.AnalysisPhaseInconclusive, "")
-				c.rollout.Status.PauseConditions = pausedSince(v1alpha1.PauseReasonInconclusiveExperiment, time.Now())
 			},
 			want: followExperiments,
+		},
+		{
+			// The passes after it. The status names no Experiment any more
+			// (TestExperimentOutcome), and the pause for an inconclusive
+			// Experiment is not asked about here as the one for an
+			// inconclusive analysis run is: the Rollout that waits for a
+			// person gets another Experiment. This is what the code does and
+			// a defect; on a cluster it goes on without end
+			// (test/migration-reports/fix-plans/rollout-inconclusive-experiment-starts-experiments-without-end.md).
+			name: "paused for an inconclusive Experiment",
+			change: func(c *rolloutContext) {
+				c.rollout.Status.PauseConditions = pausedSince(v1alpha1.PauseReasonInconclusiveExperiment, time.Now())
+			},
+			want: createExperiment,
 		},
 	}
 	for _, test := range tests {

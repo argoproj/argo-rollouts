@@ -74,10 +74,11 @@ current Experiment, the answer is to create one. The name is taken, by an
 Experiment that is equal and finished, so the creation moves on to the name
 with the next number.
 
-Without a cluster the same shows in the decision alone: the table
-`TestExperimentsAction` (`rollout/experiment_logic_test.go`) has a row for a
-Rollout that is paused for an inconclusive Experiment and still has the
-Experiment at hand, which a pass on a cluster does not.
+Without a cluster the same shows in the decision alone: the row "paused for
+an inconclusive Experiment" of `TestExperimentsAction`
+(`rollout/experiment_logic_test.go`) has the state of the pass after the
+pause, with no current Experiment, and states what the code answers: create
+one.
 
 ## Options
 
@@ -108,8 +109,8 @@ follow A.
 
 Remove the `KnownFailure` line from
 `TestRolloutPausedForAnInconclusiveExperimentStartsNoOther` and its entry in
-`test/e2e/expected-skips.txt`; the test has to pass with reruns off. Add the
-row the table lacks to `TestExperimentsAction`: paused for an inconclusive
-Experiment, no current Experiment, at an experiment step, wanting
-`leaveExperiments`. `TestRolloutExperimentOutcomeDecidesTheCanary` and
+`test/e2e/expected-skips.txt`; the test has to pass with reruns off. The row
+"paused for an inconclusive Experiment" of `TestExperimentsAction` turns
+round: it wants `leaveExperiments`.
+`TestRolloutExperimentOutcomeDecidesTheCanary` and
 `TestRolloutExperimentsEndWhenTheCanaryMovesOn` have to pass as before.

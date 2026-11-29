@@ -287,6 +287,7 @@ canary:
 	}
 	assert.ElementsMatch(t, []string{"ns-inner-metric", "inner-metric"}, analysisRunMetricNames(step))
 	assert.Equal(t, rov1.AnalysisPhaseSuccessful, step.Status.Phase)
+	assert.False(t, step.Spec.Terminate, "a run that had ended by itself was told to end")
 }
 
 // TestRolloutInvalidAnalysisReference: a Rollout whose analysis cannot be put
@@ -344,7 +345,6 @@ canary:
 	want = fmt.Sprintf(`The Rollout %q is invalid: spec.strategy.canary.steps[0].analysis.templates: Invalid value: "templateNames: [one two]": two metrics have the same name 'same'`, second)
 	assert.Equal(t, want, invalidSpec(ro))
 	assert.Equal(t, "InvalidSpec: "+want, ro.Status.Message)
-	assert.Empty(t, w.GetRolloutAnalysisRuns().Items)
 }
 
 // TestRolloutAnalysisRunsFollowTheCanary takes a canary with two analysis
@@ -444,14 +444,14 @@ canary:
 
 	// 7. A full promotion: no run is left running.
 	w.PromoteRolloutFull().WaitForRolloutStatus("Healthy")
-	w.WaitFor("every run of the Rollout to have ended", func(w *fixtures.When) bool {
+	w.WaitFor("every run of the Rollout to have ended, and the status to name none", allOf(statusNames("", ""), func(w *fixtures.When) bool {
 		for _, run := range w.GetRolloutAnalysisRuns().Items {
 			if !run.Status.Phase.Completed() {
 				return false
 			}
 		}
 		return true
-	})
+	}))
 	assert.True(t, w.GetAnalysisRunByName(retriedStep).Spec.Terminate)
 	var names []string
 	for _, run := range w.GetRolloutAnalysisRuns().Items {
@@ -940,6 +940,7 @@ canary:
 		assert.Equal(t, rov1.PauseReasonInconclusiveExperiment, reasons[0])
 	}
 	assert.Equal(t, rov1.AnalysisPhaseFailed, experimentOfRollout(w, first).Status.Phase, "the first Experiment is left as it ended")
+	assert.False(t, experimentOfRollout(w, first).Spec.Terminate, "an Experiment that had ended by itself was told to end")
 	// How many Experiments there are from here on is the subject of
 	// TestRolloutPausedForAnInconclusiveExperimentStartsNoOther.
 }

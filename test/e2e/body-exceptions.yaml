@@ -123,3 +123,14 @@ TestCanaryProgressDeadlineExceededWithPause: >-
   again, after 130 seconds. What makes the Rollout Degraded before it is
   Healthy, which is what the test is about, is initialDelaySeconds 10 against
   progressDeadlineSeconds 5, and both are unchanged.
+TestBlueGreenPrePromotionFail: >-
+  One expectation was added after the Rollout is Degraded: its status message
+  says "Blue/green pre-promotion analysis phase error/failed". The unit test
+  that asserted the message, on a fake clientset, is being deleted, and
+  nothing else did: which of the two analyses the message names is decided
+  where the run is reconciled, which only a whole reconcile reaches. Nothing
+  else changed.
+TestBlueGreenPostPromotionFail: >-
+  The same for the analysis after the promotion: the message says
+  "Blue/green post-promotion analysis phase error/failed". gofmt also
+  respaced `Sleep(2*time.Second)` in the chain, which is longer now.

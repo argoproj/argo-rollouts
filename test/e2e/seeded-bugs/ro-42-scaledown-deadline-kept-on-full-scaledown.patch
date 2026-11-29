@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..514bf0c9 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -387,7 +387,7 @@ func (c *rolloutContext) scaleReplicaSet(rs *appsv1.ReplicaSet, newScale int32,
+ 		oldScale := defaults.GetReplicasOrDefault(rs.Spec.Replicas)
+ 		*(rsCopy.Spec.Replicas) = newScale
+ 		annotations.SetReplicasAnnotations(rsCopy, rolloutReplicas)
+-		if fullScaleDown && !c.shouldDelayScaleDownOnAbort() {
++		if fullScaleDown && c.shouldDelayScaleDownOnAbort() {
+ 			// This bypasses the normal call to removeScaleDownDelay and then depends on the removal via an update in updateReplicaSet
+ 			delete(rsCopy.Annotations, v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey)
+ 		}

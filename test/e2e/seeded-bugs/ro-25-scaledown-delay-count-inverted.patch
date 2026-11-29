@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index ee03f305..1a82fcb3 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -461,7 +461,7 @@ func (c *rolloutContext) carryOutScaleDownDelay(rs *appsv1.ReplicaSet, plan scal
+ 
+ func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) (int32, int32, error) {
+ 	plan := c.scaleDownDelayPlan(rs, annotationedRSs, rolloutReplicas)
+-	if plan.counted {
++	if !plan.counted {
+ 		annotationedRSs++
+ 	}
+ 	return annotationedRSs, plan.replicas, c.carryOutScaleDownDelay(rs, plan)

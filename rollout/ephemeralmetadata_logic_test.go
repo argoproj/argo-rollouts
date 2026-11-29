@@ -6,14 +6,17 @@ package rollout
 // the ReplicaSets and the pods on a cluster is tested in test/e2e.
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 )
 
 // TestEphemeralMetadataPlan: the ReplicaSets whose pods get ephemeral
@@ -184,4 +187,26 @@ func TestIsZeroReplicaReplicaSet(t *testing.T) {
 	draining := sized(ptr.To[int32](0))
 	draining.Status.Replicas = 3
 	assert.True(t, isZeroReplicaReplicaSet(draining))
+}
+
+// TestSyncEphemeralMetadataOfAReplicaSetThatHasIt: a ReplicaSet whose pod
+// template has the metadata already is not written, and when it is to have
+// no pods its pods are not asked for either. The context has no client: a
+// write or a read ends the test. With a pod to have, the sync does go to
+// the API server for the pods, which here ends in a panic.
+func TestSyncEphemeralMetadataOfAReplicaSetThatHasIt(t *testing.T) {
+	metadata := &v1alpha1.PodTemplateMetadata{Labels: map[string]string{"role": "stable"}}
+	ro := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+	ro.Spec.Strategy.Canary.StableMetadata = metadata
+	withMetadata := func(replicas int) *appsv1.ReplicaSet {
+		rs := newReplicaSetWithStatus(ro, replicas, replicas)
+		changed, modified := replicasetutil.SyncReplicaSetEphemeralPodMetadata(rs, metadata)
+		require.True(t, modified)
+		return changed
+	}
+	c, _ := canaryLogicContext(ro, nil, nil)
+
+	assert.NoError(t, c.syncEphemeralMetadata(context.Background(), nil, metadata))
+	assert.NoError(t, c.syncEphemeralMetadata(context.Background(), withMetadata(0), metadata))
+	assert.Panics(t, func() { _ = c.syncEphemeralMetadata(context.Background(), withMetadata(1), metadata) })
 }

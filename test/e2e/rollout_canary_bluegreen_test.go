@@ -5,6 +5,7 @@ package e2e
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,26 @@ func stepIndexOf(ro *rov1.Rollout) int32 {
 	return *ro.Status.CurrentStepIndex
 }
 
+// reconciledWithoutAWrite gives the controller a reason to reconcile the
+// Rollout, by a label that means nothing to it, waits until the controller
+// has begun a reconcile of the Rollout as it is after that, and fails the
+// test if the controller writes anything in the test's namespace then. A
+// controller that is merely quiet has not shown that a reconcile of the
+// Rollout has nothing to write.
+func reconciledWithoutAWrite(s *fixtures.Test, w *fixtures.When) {
+	writes := len(s.ControllerWrites())
+	version := w.PokeRollout()
+	w.WaitFor("the controller to reconcile the Rollout once more", func(*fixtures.When) bool {
+		for _, line := range s.ControllerLog() {
+			if strings.Contains(line, "Started syncing rollout") && strings.Contains(line, "resourceVersion="+version) {
+				return true
+			}
+		}
+		return false
+	})
+	w.Then().ExpectNoControllerWritesSince(writes, 3*time.Second)
+}
+
 // scaledTo reports whether the ReplicaSet is to have n pods and has n
 // available.
 func scaledTo(rs *appsv1.ReplicaSet, n int32) bool {
@@ -199,6 +220,7 @@ func TestCanaryPausedAtAStepIsLeftAlone(t *testing.T) {
 	// seen, seeing none below would mean nothing.
 	require.NotEmpty(t, s.ControllerWrites(), "none of the controller's writes was recorded")
 	then.ExpectControllerQuiet(5 * time.Second)
+	reconciledWithoutAWrite(s, w)
 
 	after := w.GetRollout()
 	assert.EqualValues(t, 1, stepIndexOf(after))
@@ -238,6 +260,7 @@ func TestBlueGreenPausedBeforePromotionIsLeftAlone(t *testing.T) {
 
 	require.NotEmpty(t, s.ControllerWrites(), "none of the controller's writes was recorded")
 	then.ExpectControllerQuiet(5 * time.Second)
+	reconciledWithoutAWrite(s, w)
 
 	after := w.GetRollout()
 	assert.Equal(t, rov1.RolloutPhasePaused, after.Status.Phase)
@@ -625,6 +648,58 @@ postPromotionAnalysis:
 		ExpectStableRevision("2").
 		ExpectActiveRevision("2").
 		ExpectRevisionPodCount("2", 2)
+}
+
+// TestPingPongServicesFollowTheVersions: a canary with a ping and a pong
+// Service. The one that does not have the stable version is given the new
+// version at an update, and keeps it at the promotion, with which it becomes
+// the one that has the stable version. The other is left where it is, and
+// is the one that gets the version after that.
+func TestPingPongServicesFollowTheVersions(t *testing.T) {
+	s := newRolloutScenarioTest(t)
+	selected := func(w *fixtures.When, service string) string {
+		return w.GetServiceByName(service).Spec.Selector[hashKey]
+	}
+	w := s.Given().
+		RolloutTemplate("@functional/alb-pingpong-rollout.yaml", map[string]string{
+			"pause: {duration: 5s}": "pause: {}",
+		}).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy")
+	ro := w.GetRollout()
+	first := ro.Status.StableRS
+	assert.Equal(t, rov1.PPPing, ro.Status.Canary.StablePingPong)
+	assert.Equal(t, first, selected(w, "ping-service"))
+
+	// The second version goes to the pong Service.
+	w.UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		WaitFor("the pong Service to select the second version", func(w *fixtures.When) bool {
+			hash := w.GetRollout().Status.CurrentPodHash
+			return hash != first && selected(w, "pong-service") == hash
+		})
+	second := w.GetRollout().Status.CurrentPodHash
+	assert.Equal(t, first, selected(w, "ping-service"), "the Service of the stable version was moved by the update")
+	assert.Equal(t, rov1.PPPing, w.GetRollout().Status.Canary.StablePingPong)
+
+	w.PromoteRollout().
+		WaitFor("the second version to be the stable one, with the pong Service", func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			return status.StableRS == second && status.Canary.StablePingPong == rov1.PPPong && status.Phase == rov1.RolloutPhaseHealthy
+		})
+	assert.Equal(t, second, selected(w, "pong-service"))
+	assert.Equal(t, first, selected(w, "ping-service"), "the ping Service was moved by the promotion")
+
+	// The third version goes to the ping Service.
+	w.UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		WaitFor("the ping Service to select the third version", func(w *fixtures.When) bool {
+			hash := w.GetRollout().Status.CurrentPodHash
+			return hash != second && selected(w, "ping-service") == hash
+		})
+	assert.Equal(t, second, selected(w, "pong-service"), "the Service of the stable version was moved by the update")
+	assert.Equal(t, rov1.PPPong, w.GetRollout().Status.Canary.StablePingPong)
 }
 
 // TestBlueGreenNextVersionWaitsForItsOwnPromotion: a blue-green Rollout with

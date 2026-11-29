@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..78618fad 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -949,7 +949,7 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
+ 			// If there is any progress made, continue by not checking if the rollout failed. This
+ 			// behavior emulates the rolling updater progressDeadline check.
+ 			msg := fmt.Sprintf(conditions.RolloutProgressingMessage, c.rollout.Name)
+-			if c.newRS != nil {
++			if c.newRS == nil {
+ 				msg = fmt.Sprintf(conditions.ReplicaSetProgressingMessage, c.newRS.Name)
+ 			}
+ 

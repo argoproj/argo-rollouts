@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index ee03f305..e5cf1a08 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -486,7 +486,7 @@ func (c *rolloutContext) isReplicaSetReferenced(rs *appsv1.ReplicaSet) bool {
+ 		referencesToCheck = append(referencesToCheck, ro.Status.Canary.Weights.Canary.PodTemplateHash, ro.Status.Canary.Weights.Stable.PodTemplateHash)
+ 	}
+ 	for _, ref := range referencesToCheck {
+-		if ref == rsPodHash {
++		if ref != rsPodHash {
+ 			return true
+ 		}
+ 	}

@@ -174,8 +174,18 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 		return err
 	}
 
+	return c.noteTargetGroupVerification(svc, tgBindings, func(tgb aws.TargetGroupBinding) (*aws.TargetGroupVerifyResult, error) {
+		return aws.VerifyTargetGroupBinding(ctx, c.log, awsClnt, tgb, endpoints, svc)
+	})
+}
+
+// noteTargetGroupVerification asks verify about each TargetGroupBinding of the Service in turn and notes what
+// it says: an event for each answer, the request to look at the Rollout again when a target group does not have
+// all the endpoints yet, and, when every one has them, that the targets are verified. It stops at the first
+// binding that is not verified or cannot be verified.
+func (c *rolloutContext) noteTargetGroupVerification(svc *corev1.Service, tgBindings []aws.TargetGroupBinding, verify func(aws.TargetGroupBinding) (*aws.TargetGroupVerifyResult, error)) error {
 	for _, tgb := range tgBindings {
-		verifyRes, err := aws.VerifyTargetGroupBinding(ctx, c.log, awsClnt, tgb, endpoints, svc)
+		verifyRes, err := verify(tgb)
 		if err != nil {
 			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: conditions.TargetGroupVerifyErrorReason}, conditions.TargetGroupVerifyErrorMessage, svc.Name, tgb.Spec.TargetGroupARN, err)
 			return err

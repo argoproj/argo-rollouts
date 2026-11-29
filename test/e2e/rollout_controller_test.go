@@ -228,9 +228,10 @@ func TestRolloutInvalidSpec(t *testing.T) {
 		// want is the message after `The Rollout "<name>" is invalid: `.
 		want string
 		// loosely is for a message whose exact text this test does not
-		// know: it has to end with want.
-		loosely bool
-		w       *fixtures.When
+		// know: it has to end with want and to have mentions in it.
+		loosely  bool
+		mentions string
+		w        *fixtures.When
 	}{
 		{
 			// This one has a pod to run once it is valid, at the end.
@@ -308,7 +309,30 @@ spec:
   strategy:
     canary: {}
 `,
-			want:    "not found",
+			want:     "not found",
+			loosely:  true,
+			mentions: "rc-invalid-no-such-deployment",
+		},
+		{
+			// A kind the controller can take a template from, in a version
+			// of its group that the API server does not serve. The message
+			// is the API server's.
+			name: "rc-invalid-workload-version",
+			manifest: `
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: rc-invalid-workload-version
+spec:
+  replicas: 0
+  workloadRef:
+    apiVersion: apps/v1beta2
+    kind: Deployment
+    name: rc-invalid-no-such-deployment
+  strategy:
+    canary: {}
+`,
+			want:    "the server could not find the requested resource",
 			loosely: true,
 		},
 	}
@@ -331,7 +355,9 @@ spec:
 		prefix := fmt.Sprintf("The Rollout %q is invalid: ", row.name)
 		if row.loosely {
 			assert.True(t, strings.HasPrefix(cond.Message, prefix) && strings.HasSuffix(cond.Message, row.want), "%s: %s", row.name, cond.Message)
-			assert.Contains(t, cond.Message, "rc-invalid-no-such-deployment", row.name)
+			assert.Greater(t, len(cond.Message), len(prefix), "%s: the message does not say what is wrong", row.name)
+			assert.Contains(t, cond.Message, row.mentions, row.name)
+			t.Logf("%s: %s", row.name, cond.Message)
 		} else {
 			assert.Equal(t, prefix+row.want, cond.Message, row.name)
 		}
@@ -402,7 +428,9 @@ func TestRolloutFirstStatusWriteFails(t *testing.T) {
 		fault := s.FailControllerCalls(fixtures.Fault{
 			Verb: "update", Resource: "rollouts", Subresource: "status", Name: tc.name, Status: tc.status, Times: 1,
 		})
-		said := fmt.Sprintf(" %s newRolloutContext returned nil", tc.level)
+		// The line says what the error was; "injected by the e2e test" is
+		// how the error of a fault begins.
+		said := fmt.Sprintf(" %s newRolloutContext returned nil: ", tc.level)
 		w := s.Given().
 			RolloutObjects(rcRollout(tc.name, "replicas: 1\nstrategy:\n  canary: {}", "")).
 			When().
@@ -411,8 +439,13 @@ func TestRolloutFirstStatusWriteFails(t *testing.T) {
 				return fault.Hits() == 1
 			}).
 			// Looked for now: the log keeps its last lines only.
-			WaitFor("the controller to say so in its log", func(w *fixtures.When) bool {
-				return rcLogLines(s, said) > 0
+			WaitFor("the controller to say so in its log, with the error", func(w *fixtures.When) bool {
+				for _, line := range s.ControllerLog() {
+					if strings.Contains(line, said) && strings.Contains(line, "injected by the e2e test") && strings.Contains(line, tc.name) {
+						return true
+					}
+				}
+				return false
 			}).
 			WaitForRolloutStatus("Healthy")
 		assert.Equal(t, 1, fault.Hits(), tc.name)
@@ -428,6 +461,64 @@ func TestRolloutFirstStatusWriteFails(t *testing.T) {
 			assert.EqualValues(t, 1, *own[0].Spec.Replicas, tc.name)
 		}
 	}
+}
+
+// TestRolloutNotesItsReplicaSetInTheProgressingCondition: the first thing a
+// Rollout's status says about a ReplicaSet is the Progressing condition, with
+// the time from which the progress deadline is counted: "Created new replica
+// set" for one the controller makes, "Found new replica set" for one that was
+// there with the Rollout's pod template.
+//
+// The condition lasts until the next status write. The controller writes it
+// with an update of the status and everything after it with a patch, so the
+// test has the patches fail and reads what the update left.
+func TestRolloutNotesItsReplicaSetInTheProgressingCondition(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newRolloutControllerTest(t)
+	progressing := func(w *fixtures.When) *rov1.RolloutCondition {
+		return conditions.GetRolloutCondition(w.GetRollout().Status, rov1.RolloutProgressing)
+	}
+	noted := func(name, strategy string) *fixtures.When {
+		fault := s.FailControllerCalls(fixtures.Fault{
+			Verb: "patch", Resource: "rollouts", Subresource: "status", Name: name, Status: http.StatusInternalServerError,
+		})
+		w := s.Given().
+			RolloutObjects(rcRollout(name, "replicas: 1\nstrategy:\n  "+strategy, "")).
+			When().
+			ApplyManifests().
+			WaitFor("the status of "+name+" to have a Progressing condition, and a status patch to have failed", func(w *fixtures.When) bool {
+				return progressing(w) != nil && fault.Hits() > 0
+			})
+		t.Cleanup(fault.Remove)
+		return w
+	}
+
+	// A ReplicaSet the controller makes.
+	const created = "rc-condition-created"
+	w := noted(created, "canary: {}")
+	var own []appsv1.ReplicaSet
+	for _, rs := range s.NamespaceReplicaSets() {
+		if rs.Labels["app"] == created {
+			own = append(own, rs)
+		}
+	}
+	require.Len(t, own, 1)
+	if cond := progressing(w); assert.NotNil(t, cond) {
+		assert.Equal(t, corev1.ConditionTrue, cond.Status)
+		assert.Equal(t, conditions.NewReplicaSetReason, cond.Reason)
+		assert.Equal(t, fmt.Sprintf("Created new replica set %q", own[0].Name), cond.Message)
+	}
+
+	// A ReplicaSet that was there.
+	const found = "rc-condition-found"
+	s.ApplyManifests(rcReplicaSet(found+"-fakepodhash", "app: "+found+"\n"+hashKey+": fakepodhash"))
+	w = noted(found, "canary: {}")
+	if cond := progressing(w); assert.NotNil(t, cond) {
+		assert.Equal(t, corev1.ConditionTrue, cond.Status)
+		assert.Equal(t, conditions.FoundNewRSReason, cond.Reason)
+		assert.Equal(t, fmt.Sprintf("Found new replica set %q", found+"-fakepodhash"), cond.Message)
+	}
+	assert.ElementsMatch(t, []string{own[0].Name, found + "-fakepodhash"}, rcReplicaSetNames(s), "a ReplicaSet was made for a Rollout that had one")
 }
 
 // rcAdoption has ReplicaSets waiting for a Rollout before the Rollout is
@@ -604,9 +695,54 @@ func TestRolloutBlueGreenToCanarySameTemplate(t *testing.T) {
 	assert.Equal(t, "app="+name, after.Status.Selector)
 	assert.Equal(t, before.Status.CurrentPodHash, after.Status.CurrentPodHash)
 	assert.Equal(t, before.Status.CurrentPodHash, after.Status.StableRS)
+	assert.Equal(t, conditions.ComputeStepHash(after), after.Status.CurrentStepHash, "the status does not have the hash of the steps the Rollout has now")
+	if cond := conditions.GetRolloutCondition(after.Status, rov1.RolloutCompleted); assert.NotNil(t, cond) {
+		assert.Equal(t, corev1.ConditionTrue, cond.Status)
+	}
 	// Nothing was rolled out.
 	assert.Equal(t, pods, rcPodUIDs(w))
 	assert.Equal(t, replicaSets, rcReplicaSetNames(s))
+}
+
+// TestRolloutEphemeralMetadataIsInThePodTemplates: the ephemeral metadata of
+// a role is written into the pod template of the ReplicaSet that has the
+// role, so that a pod the ReplicaSet makes later has it from the start. The
+// ReplicaSet of a new version is made with the metadata of a canary; when
+// the version becomes the stable one, the template of that ReplicaSet is
+// rewritten.
+func TestRolloutEphemeralMetadataIsInThePodTemplates(t *testing.T) {
+	s := newRolloutControllerTest(t)
+	const name = "rc-metadata-template"
+	role := func(w *fixtures.When, revision string) string {
+		return w.GetReplicaSetByRevision(revision).Spec.Template.Labels["role"]
+	}
+	w := s.Given().
+		RolloutObjects(rcRollout(name, `replicas: 1
+strategy:
+  canary:
+    stableMetadata:
+      labels:
+        role: stable
+    canaryMetadata:
+      labels:
+        role: canary
+    steps:
+    - pause: {}`, "")).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy")
+	assert.Equal(t, "stable", role(w, "1"))
+
+	w.UpdateSpec().WaitForRolloutStatus("Paused")
+	assert.Equal(t, "canary", role(w, "2"))
+	assert.Equal(t, "stable", role(w, "1"))
+
+	w.PromoteRollout().
+		WaitForRolloutStatus("Healthy").
+		WaitFor("the pod template of the promoted ReplicaSet, and its pod, to have the metadata of the stable version", func(w *fixtures.When) bool {
+			pods := w.RolloutPods()
+			return role(w, "2") == "stable" && len(pods) == 1 && pods[0].Labels["role"] == "stable"
+		})
 }
 
 // rcEphemeralMetadataPutBack: the pods of a Rollout that is done have the
@@ -724,12 +860,10 @@ func TestRolloutScaledDuringAbortDelay(t *testing.T) {
 	canary := w.GetReplicaSetByRevision("2")
 	deadline, err := time.Parse(time.RFC3339, canary.Annotations[deadlineKey])
 	require.NoError(t, err)
-	if time.Until(deadline) > 2*time.Second {
-		// Read well before the deadline: the ReplicaSet is held at its size.
-		assert.EqualValues(t, 1, *canary.Spec.Replicas, "the canary ReplicaSet was not held at its size until its deadline")
-	} else {
-		t.Logf("the deadline of the canary ReplicaSet, %s, was too close when it was read to say that it was held until then", deadline)
-	}
+	// Read well before the deadline, or the test has shown nothing about
+	// the time until then.
+	require.Greater(t, time.Until(deadline), 2*time.Second, "the deadline of the canary ReplicaSet, %s, was too close when it was read", deadline)
+	assert.EqualValues(t, 1, *canary.Spec.Replicas, "the canary ReplicaSet was not held at its size until its deadline")
 	assert.True(t, w.GetRollout().Status.Abort)
 
 	w.WaitFor("the canary ReplicaSet to be scaled down after its deadline, and the stable one to have its pods", func(w *fixtures.When) bool {
@@ -741,6 +875,63 @@ func TestRolloutScaledDuringAbortDelay(t *testing.T) {
 	w.Then().
 		ExpectRevisionPodCount("1", 3).
 		ExpectRevisionPodCount("2", 0)
+}
+
+// TestRolloutAbortedCanaryWhoseDeadlineCannotBeWritten: after an abort the
+// canary ReplicaSet is to get a scale-down deadline, and here the write of
+// it fails. The controller goes on trying and does not scale the ReplicaSet
+// down meanwhile. When the size of the Rollout changes in that state, the
+// canary ReplicaSet is told the new size and is held as it is. Once the
+// write goes through, the ReplicaSet has its deadline.
+func TestRolloutAbortedCanaryWhoseDeadlineCannotBeWritten(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newRolloutControllerTest(t)
+	const deadlineKey = rov1.DefaultReplicaSetScaleDownDeadlineAnnotationKey
+	w := s.Given().
+		RolloutTemplate("@functional/canary-scaledownonabort.yaml", map[string]string{
+			"abortScaleDownDelaySeconds: 1": "abortScaleDownDelaySeconds: 30",
+		}).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused")
+	canary := w.GetReplicaSetByRevision("2").Name
+
+	// The deadline is written with a patch, the size and the other
+	// annotations of a ReplicaSet with an update.
+	fault := s.FailControllerCalls(fixtures.Fault{
+		Verb: "patch", Resource: "replicasets", Name: canary, Status: http.StatusInternalServerError,
+	})
+	w.AbortRollout().
+		WaitFor("the controller to have failed twice to write the deadline", func(w *fixtures.When) bool {
+			return fault.Hits() >= 2
+		})
+	held := w.ReplicaSetNamed(canary)
+	require.NotNil(t, held)
+	assert.Empty(t, held.Annotations[deadlineKey])
+	assert.EqualValues(t, 1, *held.Spec.Replicas, "the canary ReplicaSet was scaled although it has no deadline yet")
+
+	w.ScaleRollout(3).
+		WaitFor("the stable ReplicaSet to get the new size and the canary ReplicaSet to be told it", func(w *fixtures.When) bool {
+			return *w.GetReplicaSetByRevision("1").Spec.Replicas == 3 &&
+				w.ReplicaSetNamed(canary).Annotations[annotations.DesiredReplicasAnnotation] == "3"
+		})
+	held = w.ReplicaSetNamed(canary)
+	assert.Empty(t, held.Annotations[deadlineKey])
+	assert.EqualValues(t, 1, *held.Spec.Replicas, "the canary ReplicaSet was not held at its size")
+
+	fault.Remove()
+	w.WaitFor("the canary ReplicaSet to have its deadline", func(w *fixtures.When) bool {
+		return w.ReplicaSetNamed(canary).Annotations[deadlineKey] != ""
+	})
+	held = w.ReplicaSetNamed(canary)
+	deadline, err := time.Parse(time.RFC3339, held.Annotations[deadlineKey])
+	require.NoError(t, err)
+	require.Greater(t, time.Until(deadline), 2*time.Second, "the deadline, %s, was too close when it was read", deadline)
+	assert.EqualValues(t, 1, *held.Spec.Replicas)
+	assert.Equal(t, "3", held.Annotations[annotations.DesiredReplicasAnnotation])
+	assert.True(t, w.GetRollout().Status.Abort)
 }
 
 // TestRolloutAbortDelayOfAnHourHoldsTheCanary: an aborted canary with
@@ -906,6 +1097,12 @@ func TestRolloutRestartAtASetTime(t *testing.T) {
 	evictions := s.FailControllerCalls(fixtures.Fault{
 		Verb: "create", Resource: "pods", Subresource: "eviction", Status: http.StatusInternalServerError, Times: 1,
 	})
+	// The restart reads the pods from the API server. A read that fails
+	// ends that pass of the restart: no pod is taken for restarted because
+	// none was listed.
+	lists := s.FailControllerCalls(fixtures.Fault{
+		Verb: "list", Resource: "pods", Status: http.StatusInternalServerError, Times: 2,
+	})
 	restartAt := metav1.NewTime(time.Now().Add(8 * time.Second).Truncate(time.Second))
 	w.UpdateSpec(fmt.Sprintf(`{"spec":{"restartAt":"%s"}}`, restartAt.UTC().Format(time.RFC3339)))
 
@@ -923,6 +1120,9 @@ func TestRolloutRestartAtASetTime(t *testing.T) {
 			if evictions.Hits() > 0 {
 				early = "the controller tried to evict a pod"
 			}
+			if lists.Hits() > 0 {
+				early = "the controller listed the pods for a restart"
+			}
 			return false
 		}
 		return !time.Now().Before(restartAt.Time)
@@ -935,6 +1135,7 @@ func TestRolloutRestartAtASetTime(t *testing.T) {
 	}).
 		WaitForRolloutStatus("Healthy")
 	assert.Equal(t, 1, evictions.Hits(), "the first eviction did not fail: the test has not shown the retry")
+	assert.Equal(t, 2, lists.Hits(), "the first two reads of the pods did not fail: the test has not shown what a failed read does")
 	ro := w.GetRollout()
 	assert.True(t, ro.Status.RestartedAt.Equal(&restartAt), "status.restartedAt is %s and spec.restartAt %s", ro.Status.RestartedAt, restartAt)
 	pods := w.RolloutPods()

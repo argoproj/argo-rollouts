@@ -28,6 +28,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	listers "github.com/argoproj/argo-rollouts/pkg/client/listers/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
+	analysisutil "github.com/argoproj/argo-rollouts/utils/analysis"
 	"github.com/argoproj/argo-rollouts/utils/annotations"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	"github.com/argoproj/argo-rollouts/utils/record"
@@ -99,6 +100,31 @@ func conditionOf(status v1alpha1.RolloutStatus, kind v1alpha1.RolloutConditionTy
 	return string(cond.Status) + " " + cond.Reason
 }
 
+// conditionSaying is the condition with its message: "True ReplicaSetUpdated:
+// ReplicaSet \"foo-abc\" is progressing.", and empty when the status has no
+// such condition.
+func conditionSaying(status v1alpha1.RolloutStatus, kind v1alpha1.RolloutConditionType) string {
+	cond := conditions.GetRolloutCondition(status, kind)
+	if cond == nil {
+		return ""
+	}
+	return string(cond.Status) + " " + cond.Reason + ": " + cond.Message
+}
+
+// The Available condition says whether the Rollout has the pods it may not
+// go below. The Progressing condition of a pass in which something moved
+// names the new ReplicaSet; a pass in which nothing moved leaves the
+// condition as it was, which in these tests names the Rollout.
+const (
+	isAvailable       = "True AvailableReason: Rollout has minimum availability"
+	notAvailable      = "False AvailableReason: Rollout does not have minimum availability"
+	progressUnchanged = `True ReplicaSetUpdated: Rollout "foo" is progressing.`
+)
+
+func progressOf(rs *appsv1.ReplicaSet) string {
+	return fmt.Sprintf("True ReplicaSetUpdated: ReplicaSet %q is progressing.", rs.Name)
+}
+
 // TestCanaryStatus: the status a pass over a canary Rollout works out.
 func TestCanaryStatus(t *testing.T) {
 	now := freezeTime(t)
@@ -132,6 +158,8 @@ func TestCanaryStatus(t *testing.T) {
 		ro, stableRS, newRS := updating(pause, 1, 0, 10)
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressOf(newRS), conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, hashOf(newRS), status.StableRS)
 		assert.Equal(t, hashOf(newRS), status.CurrentPodHash)
@@ -152,6 +180,8 @@ func TestCanaryStatus(t *testing.T) {
 		ro, stableRS, newRS := updating(pause, 1, 9, 4)
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressUnchanged, conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, hashOf(stableRS), status.StableRS)
 		assert.Equal(t, ptr.To[int32](1), status.CurrentStepIndex)
@@ -168,6 +198,8 @@ func TestCanaryStatus(t *testing.T) {
 		stableRS.Status.Replicas, stableRS.Status.ReadyReplicas, stableRS.Status.AvailableReplicas = 8, 6, 5
 		c, _ := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		// 6 pods are available, and the Rollout asks for 10.
+		assert.Equal(t, notAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
 
 		assert.Equal(t, int32(9), status.Replicas)
 		assert.Equal(t, int32(9), status.HPAReplicas)
@@ -181,6 +213,8 @@ func TestCanaryStatus(t *testing.T) {
 		ro, stableRS, newRS := updating(append(setWeight, pause...), 0, 9, 1)
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressOf(newRS), conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, ptr.To[int32](1), status.CurrentStepIndex)
 		assert.Equal(t, hashOf(stableRS), status.StableRS)
@@ -192,9 +226,36 @@ func TestCanaryStatus(t *testing.T) {
 		newRS.Status.AvailableReplicas = 0
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, notAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressUnchanged, conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, ptr.To[int32](0), status.CurrentStepIndex)
 		assert.Empty(t, events.events)
+	})
+
+	t.Run("an analysis step: the status names its run while it runs, and no more once the step is done", func(t *testing.T) {
+		analysis := []v1alpha1.CanaryStep{{Analysis: &v1alpha1.RolloutAnalysis{Templates: templateRefs("bar")}}}
+		stepRun := func(phase v1alpha1.AnalysisPhase) analysisutil.CurrentAnalysisRuns {
+			return analysisutil.CurrentAnalysisRuns{CanaryStep: &v1alpha1.AnalysisRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "step-run"},
+				Status:     v1alpha1.AnalysisRunStatus{Phase: phase},
+			}}
+		}
+		ro, stableRS, newRS := updating(append(analysis, pause...), 0, 9, 1)
+
+		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
+		c.SetCurrentAnalysisRuns(stepRun(v1alpha1.AnalysisPhaseRunning))
+		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, ptr.To[int32](0), status.CurrentStepIndex)
+		assert.Equal(t, &v1alpha1.RolloutAnalysisRunStatus{Name: "step-run", Status: v1alpha1.AnalysisPhaseRunning}, status.Canary.CurrentStepAnalysisRunStatus)
+		assert.Empty(t, events.events)
+
+		c, events = passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
+		c.SetCurrentAnalysisRuns(stepRun(v1alpha1.AnalysisPhaseSuccessful))
+		status = canaryStatusOfPass(t, c)
+		assert.Equal(t, ptr.To[int32](1), status.CurrentStepIndex)
+		assert.Nil(t, status.Canary.CurrentStepAnalysisRunStatus)
+		assert.Equal(t, []string{"RolloutStepCompleted: Rollout step 1/2 completed (analysis)"}, events.events)
 	})
 
 	t.Run("a pause step that someone ended: the next step, and the controller's pause is over", func(t *testing.T) {
@@ -203,6 +264,8 @@ func TestCanaryStatus(t *testing.T) {
 		ro.Status.ControllerPause = true
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressOf(newRS), conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, ptr.To[int32](1), status.CurrentStepIndex)
 		assert.False(t, status.ControllerPause)
@@ -270,6 +333,8 @@ func TestCanaryStatus(t *testing.T) {
 		// The stage before the status sync notes the pause.
 		assert.True(t, c.reconcileCanaryPause())
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressUnchanged, conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, ptr.To[int32](0), status.CurrentStepIndex)
 		assert.True(t, status.ControllerPause)
@@ -398,6 +463,8 @@ func TestCanaryStatus(t *testing.T) {
 		ro.Status.AbortedAt = &now
 		c, _ := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, "False RolloutAborted: Rollout aborted update to revision 2", conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.True(t, status.Abort)
 		assert.Equal(t, ptr.To[int32](0), status.CurrentStepIndex)
@@ -451,6 +518,7 @@ func TestCanaryStatus(t *testing.T) {
 		ro, rs := first(nil)
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{rs})
 		status := canaryStatusOfPass(t, c)
+		assert.Equal(t, notAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
 
 		assert.Equal(t, hashOf(rs), status.CurrentPodHash)
 		assert.Empty(t, status.StableRS)
@@ -630,6 +698,8 @@ func TestBlueGreenStatus(t *testing.T) {
 		ro.Status.BlueGreen.ActiveSelector, ro.Status.BlueGreen.PreviewSelector = "", ""
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := blueGreenStatusOfPass(t, c, selecting("preview", ro, hashOf(newRS)), selecting("active", ro, hashOf(stableRS)))
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressOf(newRS), conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, hashOf(stableRS), status.BlueGreen.ActiveSelector)
 		assert.Equal(t, hashOf(newRS), status.BlueGreen.PreviewSelector)
@@ -646,6 +716,8 @@ func TestBlueGreenStatus(t *testing.T) {
 		ro, stableRS, newRS := updating()
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
 		status := blueGreenStatusOfPass(t, c, selecting("preview", ro, hashOf(newRS)), selecting("active", ro, hashOf(newRS)))
+		assert.Equal(t, isAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		assert.Equal(t, progressOf(newRS), conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, hashOf(newRS), status.BlueGreen.ActiveSelector)
 		assert.Equal(t, hashOf(newRS), status.StableRS)
@@ -871,12 +943,32 @@ func TestBlueGreenStatus(t *testing.T) {
 		assert.False(t, status.BlueGreen.ScaleUpPreviewCheckPoint)
 	})
 
+	t.Run("previewReplicaCount: the checkpoint goes when the version becomes the stable one", func(t *testing.T) {
+		ro, stableRS, newRS := updating()
+		ro.Spec.Strategy.BlueGreen.PreviewReplicaCount = ptr.To[int32](1)
+		ro.Status.BlueGreen.ScaleUpPreviewCheckPoint = true
+		c, _ := passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
+		status := blueGreenStatusOfPass(t, c, selecting("preview", ro, hashOf(newRS)), selecting("active", ro, hashOf(newRS)))
+		assert.Equal(t, hashOf(newRS), status.StableRS)
+		assert.False(t, status.BlueGreen.ScaleUpPreviewCheckPoint)
+
+		// It stays while the active Service is not on the new version yet.
+		c, _ = passContext(t, ro, []*appsv1.ReplicaSet{stableRS, newRS})
+		status = blueGreenStatusOfPass(t, c, selecting("preview", ro, hashOf(newRS)), selecting("active", ro, hashOf(stableRS)))
+		assert.Equal(t, hashOf(stableRS), status.StableRS)
+		assert.True(t, status.BlueGreen.ScaleUpPreviewCheckPoint)
+	})
+
 	t.Run("the first version: stable in the first pass, although no Service selects it yet", func(t *testing.T) {
 		ro := newBlueGreenRollout("foo", 3, nil, "active", "preview")
 		rs := newReplicaSetWithStatus(ro, 0, 0)
 		ro.Status = v1alpha1.RolloutStatus{}
 		c, events := passContext(t, ro, []*appsv1.ReplicaSet{rs})
 		status := blueGreenStatusOfPass(t, c, selecting("preview", ro, ""), selecting("active", ro, ""))
+		assert.Equal(t, notAvailable, conditionSaying(status, v1alpha1.RolloutAvailable))
+		// The condition that says the ReplicaSet was created is written
+		// where it is created, not here.
+		assert.Empty(t, conditionSaying(status, v1alpha1.RolloutProgressing))
 
 		assert.Equal(t, hashOf(rs), status.CurrentPodHash)
 		assert.Equal(t, hashOf(rs), status.StableRS)

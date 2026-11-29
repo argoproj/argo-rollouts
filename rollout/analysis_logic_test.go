@@ -155,6 +155,12 @@ func TestAnalysisRunOfARollout(t *testing.T) {
 		analysisTemplate("plain-again"),
 		analysisTemplateWithNamespacedAnalysisRefs("refers-to-nothing", "missing"),
 		clusterAnalysisTemplateWithAnalysisRefs("cluster-refers-to-nothing", "missing"),
+		// Two levels down: a cluster template that refers to one that
+		// refers to one that is missing, and the same with all of them
+		// there.
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-two-above-nothing", "cluster-refers-to-nothing"),
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-above-good", "cluster-good"),
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-two-above-good", "cluster-above-good"),
 	}
 	clusterRef := func(name string) v1alpha1.AnalysisTemplateRef {
 		return v1alpha1.AnalysisTemplateRef{TemplateName: name, ClusterScope: ptr.To(true)}
@@ -863,6 +869,12 @@ func TestInvalidAnalysisReferences(t *testing.T) {
 		clusterAnalysisTemplate("cluster-good", "cluster-metric"),
 		clusterAnalysisTemplate("cluster-example", "example"),
 		clusterAnalysisTemplateWithAnalysisRefs("cluster-refers-to-nothing", "missing"),
+		// Two levels down: a cluster template that refers to one that
+		// refers to one that is missing, and the same with all of them
+		// there.
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-two-above-nothing", "cluster-refers-to-nothing"),
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-above-good", "cluster-good"),
+		clusterAnalysisTemplateWithAnalysisRefs("cluster-two-above-good", "cluster-above-good"),
 	}
 	clusterRef := func(name string) v1alpha1.AnalysisTemplateRef {
 		return v1alpha1.AnalysisTemplateRef{TemplateName: name, ClusterScope: ptr.To(true)}
@@ -941,6 +953,11 @@ func TestInvalidAnalysisReferences(t *testing.T) {
 			name: "a cluster template refers to one that is missing", rollout: background(clusterRef("cluster-refers-to-nothing")),
 			want: `spec.templates: Invalid value: "missing": ClusterAnalysisTemplate 'missing' not found`,
 		},
+		{
+			name: "a cluster template refers to one that refers to one that is missing", rollout: background(clusterRef("cluster-two-above-nothing")),
+			want: `spec.templates: Invalid value: "missing": ClusterAnalysisTemplate 'missing' not found`,
+		},
+		{name: "cluster templates that refer to each other two levels down, all there", rollout: background(clusterRef("cluster-two-above-good"))},
 
 		{
 			name: "a step's template has two metrics of one name", rollout: stepAnalysis(templateRefs("bad-template")...),

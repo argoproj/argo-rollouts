@@ -1,0 +1,13 @@
+diff --git a/rollout/pause.go b/rollout/pause.go
+index e5f87997..e8132a6b 100644
+--- a/rollout/pause.go
++++ b/rollout/pause.go
+@@ -206,7 +206,7 @@ func (pCtx *pauseContext) CompletedCanaryPauseStep(pause v1alpha1.RolloutPause)
+ 			return true
+ 		}
+ 	}
+-	return false
++	return true
+ }
+ 
+ func (c *rolloutContext) checkEnqueueRolloutDuringWait(startTime metav1.Time, durationInSeconds int32) {

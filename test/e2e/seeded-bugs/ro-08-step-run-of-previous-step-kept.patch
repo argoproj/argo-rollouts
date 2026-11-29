@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..b47d5af6 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -485,7 +485,7 @@ func (c *rolloutContext) stepAnalysisRunAction() analysisRunAction {
+ 	// for promotion cases
+ 	analysisRunFromPreviousStep := step != nil && step.Analysis != nil && currentAr != nil && currentAr.GetLabels()[v1alpha1.RolloutCanaryStepIndexLabel] != strconv.Itoa(int(*index))
+ 
+-	if step == nil || step.Analysis == nil || len(step.Analysis.Templates) == 0 || index == nil || analysisRunFromPreviousStep {
++	if step == nil || step.Analysis == nil || len(step.Analysis.Templates) == 0 || index == nil || (analysisRunFromPreviousStep && false) {
+ 		return cancelAndForgetAnalysisRun
+ 	}
+ 	c.log.Infof("Reconciling analysis step (stepIndex: %d)", *index)

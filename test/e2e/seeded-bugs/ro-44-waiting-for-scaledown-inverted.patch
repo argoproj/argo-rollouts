@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..625d3269 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -850,7 +850,7 @@ func isWaitingForReplicaSetScaleDown(r *v1alpha1.Rollout, newRS, stableRS *appsv
+ 	otherRSs := replicasetutil.GetOtherRSs(r, newRS, stableRS, allRSs)
+ 
+ 	for _, rs := range otherRSs {
+-		if replicasetutil.HasScaleDownDeadline(rs) {
++		if !replicasetutil.HasScaleDownDeadline(rs) {
+ 			return true
+ 		}
+ 	}

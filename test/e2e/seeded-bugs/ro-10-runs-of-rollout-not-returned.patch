@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..1b7b20be 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -67,7 +67,7 @@ func (c *Controller) getAnalysisRunsForRollout(rollout *v1alpha1.Rollout) ([]*v1
+ 			ownedByRollout = append(ownedByRollout, ar)
+ 		}
+ 	}
+-	return ownedByRollout, nil
++	return nil, nil
+ }
+ 
+ // analysisRunAction is what a reconcile does about the current AnalysisRun of one analysis of a Rollout: of a

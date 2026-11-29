@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..c5aaf19b 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -1356,7 +1356,7 @@ func (c *rolloutContext) shouldFullPromote(newStatus v1alpha1.RolloutStatus) str
+ 				return ""
+ 			}
+ 		}
+-		return "Completed blue-green update"
++		return ""
+ 	}
+ 	return ""
+ }

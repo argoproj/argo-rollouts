@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..cf304460 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -125,7 +125,7 @@ func (c *rolloutContext) reconcileAnalysisRuns() error {
+ 			return err
+ 		}
+ 		newCurrentAnalysisRuns.CanaryBackground = backgroundAnalysisRun
+-	} else if c.rollout.Spec.Strategy.BlueGreen != nil {
++	} else if c.rollout.Spec.Strategy.BlueGreen != nil && false {
+ 		prePromotionAr, err := c.reconcilePrePromotionAnalysisRun()
+ 		if err != nil {
+ 			return err

@@ -1,0 +1,12 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..9aa9cb84 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -1090,6 +1090,7 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
+ 		return nil
+ 	}
+ 
++	c.emitPendingRolloutDuration()
+ 	newRollout, err := c.argoprojclientset.ArgoprojV1alpha1().Rollouts(c.rollout.Namespace).Patch(ctx, c.rollout.Name, patchtypes.MergePatchType, patch, metav1.PatchOptions{}, "status")
+ 	if err != nil {
+ 		logCtx.Warningf("Error updating rollout: %v", err)

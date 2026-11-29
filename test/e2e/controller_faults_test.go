@@ -103,17 +103,10 @@ func TestHealthyRolloutControllerQuiet(t *testing.T) {
 // One failed update is not enough to show the defect: when a change event for
 // the Rollout is still waiting, the controller syncs once more and succeeds.
 // So the updates fail until the controller has nothing left to do on its own.
-func TestScaleDownOnSuccessUpdateConflict(t *testing.T) {
-	fixtures.RequireInProcessController(t)
-	s := newFunctionalTest(t)
-
-	conflicts := s.FailControllerCalls(fixtures.Fault{
-		Verb:     "update",
-		Resource: "deployments",
-		Status:   http.StatusConflict,
-	})
-	w := s.Given().
-		RolloutObjects(`
+// scaleDownOnSuccessManifest is a blue-green Rollout that takes its pod
+// template from a Deployment and is to scale the Deployment down once it is
+// Healthy itself.
+const scaleDownOnSuccessManifest = `
 kind: Service
 apiVersion: v1
 metadata:
@@ -158,7 +151,19 @@ spec:
       containers:
         - name: rollouts-demo
           image: argoproj/rollouts-demo:green
-`).
+`
+
+func TestScaleDownOnSuccessUpdateConflict(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newFunctionalTest(t)
+
+	conflicts := s.FailControllerCalls(fixtures.Fault{
+		Verb:     "update",
+		Resource: "deployments",
+		Status:   http.StatusConflict,
+	})
+	w := s.Given().
+		RolloutObjects(scaleDownOnSuccessManifest).
 		When().
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy").
@@ -170,6 +175,35 @@ spec:
 		WaitForControllerQuiet(3 * time.Second)
 
 	conflicts.Remove()
+	w.Then().
+		ExpectDeploymentReplicasCount("The deployment has been scaled to 0 replicas", "rollout-ref-deployment", 0)
+}
+
+// TestScaleDownOnSuccessWaitsForAReadableDeployment: the controller reads
+// the Deployment before it scales it down. While that read fails the
+// Deployment keeps its pods, and the controller goes on trying; once the
+// read works, the Deployment is scaled down.
+func TestScaleDownOnSuccessWaitsForAReadableDeployment(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newFunctionalTest(t)
+
+	reads := s.FailControllerCalls(fixtures.Fault{
+		Verb:     "get",
+		Resource: "deployments",
+		Status:   http.StatusInternalServerError,
+	})
+	w := s.Given().
+		RolloutObjects(scaleDownOnSuccessManifest).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		WaitFor("the controller to have tried twice to read the Deployment", func(w *fixtures.When) bool {
+			return reads.Hits() >= 2
+		})
+	w.Then().
+		ExpectDeploymentReplicasCount("The deployment still has its replicas", "rollout-ref-deployment", 2)
+
+	reads.Remove()
 	w.Then().
 		ExpectDeploymentReplicasCount("The deployment has been scaled to 0 replicas", "rollout-ref-deployment", 0)
 }
