@@ -574,3 +574,10 @@ Not acted on, from the parts of the review that are not numbered findings:
   `ctl-11`).
 - The metrics server now lists the objects a test passed, not copies of
   them. No test changes an object after it built the configuration.
+
+After this resolution, on 2026-11-29, the maintainer decided the two
+questions that `results.md` put: the two five-second tests are dropped, and
+so are `TestNewManager` and `TestNewAnalysisManager` with the two
+constructors that only they called. `body-exceptions.yaml`, which the review
+and the rows above refer to, had no entry left and is gone; what its header
+said is in the comment of the ledger section and in `results.md`.

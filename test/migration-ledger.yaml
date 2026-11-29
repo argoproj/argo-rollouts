@@ -529,70 +529,83 @@ ingress:
       its fixture called NewController it failed for a Controller without a
       queue; TestNewController asserts the queue.
 
-# The unit tests of controller/ stay, all 7 that the package has upstream,
-# under their names. Three never used a clientset. The two that run a Manager
-# keep their bodies; the Manager they get from the fixture has no clientset
-# any more. The two that call NewManager and NewAnalysisManager cannot do
-# without something that answers a read: see
-# test/migration-reports/controller/body-exceptions.yaml.
+# The package has 7 tests upstream. Three never used a clientset and stay as
+# they are. The other four are gone, by the maintainer's decision of
+# 2026-11-29; their rows name what asserts now what they asserted or only
+# ran:
+# - TestNewManager and TestNewAnalysisManager called two constructors that
+#   nothing else called. The constructors are gone with them.
+# - TestPrimaryController and TestPrimaryControllerSingleInstanceWithShutdown
+#   ran a Manager for five seconds each and asserted nothing.
 #
-# The package has more tests, in controller/options_test.go, that were
+# The other tests of the package, in controller/options_test.go, were
 # written on this branch with the code they test (NewManagerFromOptions, and
 # a Run that returns its errors). They are not upstream, so they have no row
 # of their own and their bodies are compared with nothing; each is named on
 # the row of the upstream test whose ground it covers. Three of them ran
-# their Manager on the fake clientsets of the old fixture until this change:
-# TestRunReturnsLeaderElectionErrors, TestRunReturnsErrorWhenCachesDoNotSync
-# and TestRunReturnsNilWhenLeaseIsLost. What changed in their bodies is in
-# test/migration-reports/controller/body-exceptions.yaml.
+# their Manager on the fake clientsets of an earlier fixture, and their
+# bodies changed when that fixture lost its clientsets:
+# - TestRunReturnsNilWhenLeaseIsLost made the Lease impossible to renew with
+#   a reactor on the fake kube clientset; it makes the lock of the fixture,
+#   a record in the test, refuse the update. The elector makes the same
+#   calls either way.
+# - TestRunReturnsLeaderElectionErrors and
+#   TestRunReturnsErrorWhenCachesDoNotSync asserted that a server was shut
+#   down by reading what its ListenAndServe returns. For a server that was
+#   not shut down that call does not return; they wait two seconds for it
+#   and fail (assertShutDown).
+# What the Manager of the fixture is made of now, and what the tests on it
+# no longer run, is in test/migration-reports/controller/results.md.
 controller:
   # controller/controller_test.go
   TestNewManager:
-    unit: controller:TestNewManager, controller:TestNewManagerFromOptions, controller:TestNewManagerFromOptionsReturnsErrors, controller:TestManagerAsksItsCluster
+    unit: controller:TestNewManagerFromOptions, controller:TestNewManagerFromOptionsReturnsErrors, controller:TestManagerAsksItsCluster
     note: >-
-      The test stays, on real clients for a server that only knows its
-      version in place of five fakes. NewManager has no caller but this
-      test: the binary and the harness of the e2e tests build their Manager
-      with NewManagerFromOptions, which the three other tests are about.
+      The test is gone, and NewManager with it: the function had no caller
+      but this test. The binary and the harness of the e2e tests build
+      their Manager with NewManagerFromOptions, which the three tests are
+      about. What this test asserted that could fail, that the Manager for
+      all controllers knows its instance ID and has a notifications
+      controller, moved into TestNewManagerFromOptions.
   TestObjectToUnstructured:
     unit: controller:TestObjectToUnstructured
   TestNewAnalysisManager:
-    unit: controller:TestNewAnalysisManager, controller:TestNewManagerFromOptions
+    unit: controller:TestNewManagerFromOptions
     note: >-
-      As TestNewManager. NewAnalysisManager has no caller but this test;
-      TestNewManagerFromOptions builds the analysis-only Manager the way the
-      binary does.
+      The test is gone, and NewAnalysisManager with it, as above. It
+      asserted that a Manager came back. TestNewManagerFromOptions builds
+      the Manager for the analysis controller alone the way the binary does
+      and asserts its mode and its controller; TestRunAnalysisOnly runs one.
   TestPrimaryController:
-    unit: controller:TestPrimaryController, controller:TestRunTakesTheLeaseOfItsInstance, controller:TestRunReturnsLeaderElectionErrors, controller:TestRunReturnsNilWhenLeaseIsLost
+    unit: controller:TestRunTakesTheLeaseOfItsInstance, controller:TestRunReturnsLeaderElectionErrors, controller:TestRunReturnsNilWhenLeaseIsLost
     note: >-
-      The test runs a Manager with leader election for five seconds and
-      asserts nothing. The fake clientset was its Lease; now the lock is a
-      record in the test. The three other tests assert what this one only
+      The test is gone. It ran a Manager with leader election for five
+      seconds and asserted nothing. The three tests assert what it only
       ran: which lock the Manager asks for and as whom, that it becomes its
       holder and goes on to start its controllers; that leader election
       that cannot be set up is an error; and that Run returns when the Lease
-      is lost. One thing this test ran and no test of the package runs any
-      more: the rollout controller, started by the Manager, found Istio on
-      the fake dynamic client and started its Istio workers. That path is
-      run by rollout/trafficrouting/istio:TestRun, which stands on fake
-      clientsets itself and has to keep a run of it when it is migrated.
+      is lost. One thing it ran on the fake clientsets that no test of the
+      package runs: the rollout controller, started by the Manager, found
+      Istio on the fake dynamic client and started its Istio workers. That
+      path is run by rollout/trafficrouting/istio:TestRun, which stands on
+      fake clientsets itself and has to keep a run of it when it is
+      migrated.
   TestPrimaryControllerSingleInstanceWithShutdown:
-    unit: controller:TestPrimaryControllerSingleInstanceWithShutdown, controller:TestRunReturnsErrorWhenCachesDoNotSync, controller:TestRunStartsItsInformersAndRunsUntilItsContextIsDone, controller:TestRunStartsTheIstioInformersOnlyWithIstio, controller:TestRunAnalysisOnly
+    unit: controller:TestRunReturnsErrorWhenCachesDoNotSync, controller:TestRunStartsItsInformersAndRunsUntilItsContextIsDone, controller:TestRunStartsTheIstioInformersOnlyWithIstio, controller:TestRunAnalysisOnly
     note: >-
-      The test runs a Manager without leader election for five seconds and
-      asserts nothing. The other four assert what Run returns when it cannot
-      start; that it starts each of its informer factories once and does not
-      return before its context is done; that the informers for Istio are
-      started when the Manager's answer to "does the cluster have Istio" is
-      yes and not otherwise (the Manager of the old fixture always found
-      Istio, and nothing looked; the answer itself is asserted of a real
-      Manager by TestManagerAsksItsCluster); and that a Manager for the
-      analysis controller alone runs. The same Istio path of the rollout
-      controller as in TestPrimaryController is no longer run by this test.
-      That a Manager starts and stops against a real cluster
-      is checked on every e2e run by the harness, not by a test: it fails
-      the run when the Manager has not started or returns an error when it
-      is stopped (test/fixtures/controller.go).
+      The test is gone. It ran a Manager without leader election for five
+      seconds and asserted nothing. The four tests assert what Run returns
+      when it cannot start; that it starts each of its informer factories
+      once and does not return before its context is done; that the
+      informers for Istio are started when the Manager's answer to "does
+      the cluster have Istio" is yes and not otherwise (the answer itself is
+      asserted of a real Manager by TestManagerAsksItsCluster); and that a
+      Manager for the analysis controller alone runs. The Istio path of the
+      rollout controller, as on the row above, went with the fake
+      clientsets. That a Manager starts and stops against a real cluster is
+      checked on every e2e run by the harness, not by a test: it fails the
+      run when the Manager has not started or returns an error when it is
+      stopped (test/fixtures/controller.go).
   TestLeaseLockName:
     unit: controller:TestLeaseLockName
   # controller/healthz_test.go

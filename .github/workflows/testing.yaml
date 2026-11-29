@@ -175,11 +175,9 @@ jobs:
       - name: No unit test body of ingress/ changed
         run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir ingress -renames "" -exceptions ""
       # The comparison is with upstream: the tests of controller/ that were
-      # written on this branch are not in it.
-      - name: No upstream unit test body of controller/ changed without a recorded reason
-        run: >-
-          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir controller -renames ""
-          -exceptions test/migration-reports/controller/body-exceptions.yaml
+      # written on this branch are not in it. It takes in controller/metrics.
+      - name: No upstream unit test body of controller/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir controller -renames "" -exceptions ""
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows

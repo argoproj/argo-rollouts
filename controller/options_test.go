@@ -51,6 +51,7 @@ func TestNewManagerFromOptions(t *testing.T) {
 			opts := DefaultOptions()
 			opts.RESTConfig = config
 			opts.AnalysisOnly = analysisOnly
+			opts.InstanceID = "test"
 			cm, err := NewManagerFromOptions(opts)
 
 			require.NoError(t, err)
@@ -58,6 +59,13 @@ func TestNewManagerFromOptions(t *testing.T) {
 			assert.Equal(t, analysisOnly, cm.onlyAnalysisMode)
 			assert.NotNil(t, cm.analysisController)
 			assert.Equal(t, !analysisOnly, cm.rolloutController != nil)
+			if !analysisOnly {
+				// The Manager for all controllers knows its instance ID, which names its Lease,
+				// and has a notifications controller. The one for the analysis controller alone
+				// is given neither.
+				assert.Equal(t, "test", cm.instanceID)
+				assert.NotNil(t, cm.notificationsController)
+			}
 			// The config of the caller is left as it was, without the metrics transport wrapper.
 			assert.Equal(t, &rest.Config{Host: server.URL}, config)
 		})

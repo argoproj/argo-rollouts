@@ -12,7 +12,6 @@ import (
 
 	notificationapi "github.com/argoproj/notifications-engine/pkg/api"
 	notificationcontroller "github.com/argoproj/notifications-engine/pkg/controller"
-	smiclientset "github.com/servicemeshinterface/smi-sdk-go/pkg/gen/client/split/clientset/versioned"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -20,11 +19,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	kubeinformers "k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 	k8srecord "k8s.io/client-go/tools/record"
@@ -35,7 +32,6 @@ import (
 	experimentsController "github.com/argoproj/argo-rollouts/experiments"
 	"github.com/argoproj/argo-rollouts/ingress"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	clientset "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned"
 	informers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	rolloutController "github.com/argoproj/argo-rollouts/rollout"
 	"github.com/argoproj/argo-rollouts/service"
@@ -298,109 +294,6 @@ func (f *fixture) newManager(t *testing.T) *Manager {
 	return cm
 }
 
-// apiClients are real clients for an API server that only knows its version
-// and answers that nothing else exists (newTestAPIServer). NewManager and
-// NewAnalysisManager read the controller's ConfigMap when they are called,
-// and end the process when the read fails; "not found" is an answer they go
-// on with.
-type apiClients struct {
-	kube      kubernetes.Interface
-	argoproj  clientset.Interface
-	dynamic   dynamic.Interface
-	smi       smiclientset.Interface
-	discovery discovery.DiscoveryInterface
-}
-
-func newAPIClients(t *testing.T) apiClients {
-	t.Helper()
-	config := &rest.Config{Host: newTestAPIServer(t, "", 0).URL}
-	var c apiClients
-	var err error
-	c.kube, err = kubernetes.NewForConfig(config)
-	require.NoError(t, err)
-	c.argoproj, err = clientset.NewForConfig(config)
-	require.NoError(t, err)
-	c.dynamic, err = dynamic.NewForConfig(config)
-	require.NoError(t, err)
-	c.smi, err = smiclientset.NewForConfig(config)
-	require.NoError(t, err)
-	c.discovery, err = discovery.NewDiscoveryClientForConfig(config)
-	require.NoError(t, err)
-	return c
-}
-
-func TestNewManager(t *testing.T) {
-	// Constructor selection between NewController (global config) and
-	// NewControllerWithNamespaceSupport (per-namespace configs) is driven by
-	// selfServiceNotificationEnabled; both flag values must yield a usable Manager.
-	for _, selfService := range []bool{false, true} {
-		t.Run(fmt.Sprintf("selfService=%v", selfService), func(t *testing.T) {
-			c := newAPIClients(t)
-
-			i := informers.NewSharedInformerFactory(c.argoproj, noResyncPeriodFunc())
-			k8sI := kubeinformers.NewSharedInformerFactory(c.kube, noResyncPeriodFunc())
-
-			dynamicClient := c.dynamic
-			dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
-			istioVirtualServiceInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer()
-			istioDestinationRuleInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer()
-
-			mode, err := ingressutil.DetermineIngressMode("extensions/v1beta1", c.discovery)
-			assert.NoError(t, err)
-			ingressWrapper, err := ingressutil.NewIngressWrapper(mode, c.kube, k8sI)
-			assert.NoError(t, err)
-
-			k8sRequestProvider := &metrics.K8sRequestsCountProvider{}
-			cm := NewManager(
-				"default",
-				c.kube,
-				c.argoproj,
-				dynamicClient,
-				c.smi,
-				c.discovery,
-				k8sI.Apps().V1().ReplicaSets(),
-				k8sI.Core().V1().Services(),
-				ingressWrapper,
-				k8sI.Batch().V1().Jobs(),
-				k8sI.Core().V1().Pods(),
-				i.Argoproj().V1alpha1().Rollouts(),
-				i.Argoproj().V1alpha1().Experiments(),
-				i.Argoproj().V1alpha1().AnalysisRuns(),
-				i.Argoproj().V1alpha1().AnalysisTemplates(),
-				i.Argoproj().V1alpha1().ClusterAnalysisTemplates(),
-				dynamicClient,
-				istioVirtualServiceInformer,
-				istioDestinationRuleInformer,
-				k8sI,
-				k8sI,
-				noResyncPeriodFunc(),
-				"test",
-				8090,
-				8080,
-				k8sRequestProvider,
-				nil,
-				nil,
-				dynamicInformerFactory,
-				nil,
-				nil,
-				false,
-				nil,
-				nil,
-				nil,
-				rolloutController.DefaultEphemeralMetadataThreads,
-				rolloutController.DefaultEphemeralMetadataPodRetries,
-				selfService,
-				"",
-				analysis.SharedSecretModeLabelFilter,
-			)
-
-			assert.NotNil(t, cm)
-			assert.NotNil(t, cm.notificationsController)
-			assert.Equal(t, "test", cm.instanceID)
-		})
-	}
-}
-
 func TestObjectToUnstructured(t *testing.T) {
 	obj := &v1alpha1.Rollout{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "argoproj.io/v1alpha1", Kind: "Rollout"},
@@ -412,67 +305,6 @@ func TestObjectToUnstructured(t *testing.T) {
 	assert.Equal(t, "foo", u.GetName())
 	assert.Equal(t, "bar", u.GetNamespace())
 	assert.Equal(t, "demo", u.GetLabels()["app"])
-}
-
-func TestNewAnalysisManager(t *testing.T) {
-	c := newAPIClients(t)
-
-	i := informers.NewSharedInformerFactory(c.argoproj, noResyncPeriodFunc())
-	k8sI := kubeinformers.NewSharedInformerFactory(c.kube, noResyncPeriodFunc())
-
-	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(c.dynamic, 0)
-
-	k8sRequestProvider := &metrics.K8sRequestsCountProvider{}
-	cm := NewAnalysisManager(
-		"default",
-		c.kube,
-		c.argoproj,
-		k8sI.Batch().V1().Jobs(),
-		k8sI.Core().V1().Pods(),
-		i.Argoproj().V1alpha1().AnalysisRuns(),
-		i.Argoproj().V1alpha1().AnalysisTemplates(),
-		i.Argoproj().V1alpha1().ClusterAnalysisTemplates(),
-		noResyncPeriodFunc(),
-		8090,
-		8080,
-		k8sRequestProvider,
-		nil,
-		dynamicInformerFactory,
-		false,
-		nil,
-		nil,
-		"",
-		analysis.SharedSecretModeLabelFilter,
-	)
-
-	assert.NotNil(t, cm)
-}
-
-func TestPrimaryController(t *testing.T) {
-	f := newFixture(t)
-
-	cm := f.newManager(t)
-	electOpts := NewLeaderElectionOptions()
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(5 * time.Second)
-		cancel()
-	}()
-	cm.Run(ctx, 1, 1, 1, 1, 1, electOpts)
-}
-
-func TestPrimaryControllerSingleInstanceWithShutdown(t *testing.T) {
-	f := newFixture(t)
-
-	cm := f.newManager(t)
-	electOpts := NewLeaderElectionOptions()
-	electOpts.LeaderElect = false
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(5 * time.Second)
-		cancel()
-	}()
-	cm.Run(ctx, 1, 1, 1, 1, 1, electOpts)
 }
 
 func TestLeaseLockName(t *testing.T) {
