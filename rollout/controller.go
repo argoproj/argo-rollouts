@@ -497,22 +497,80 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 		return nil, err
 	}
 
-	newRS := replicasetutil.FindNewReplicaSet(rollout, rsList)
-	olderRSs := replicasetutil.FindOldReplicaSets(rollout, rsList, newRS)
-	stableRS := replicasetutil.GetStableRS(rollout, newRS, olderRSs)
-	otherRSs := replicasetutil.GetOtherRSs(rollout, newRS, stableRS, rsList)
-
 	exList, err := c.getExperimentsForRollout(rollout)
 	if err != nil {
 		return nil, err
 	}
-	currentEx := experimentutil.GetCurrentExperiment(rollout, exList)
-	otherExs := experimentutil.GetOldExperiments(rollout, exList)
 
 	arList, err := c.getAnalysisRunsForRollout(rollout)
 	if err != nil {
 		return nil, err
 	}
+
+	roCtx := c.assembleRolloutContext(rollout, rsList, exList, arList)
+
+	if resolveErr != nil {
+		err := roCtx.createInvalidRolloutCondition(resolveErr, rollout)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create invalid rollout condition when resolving the rollout: %w", err)
+		}
+
+		return roCtx, validation.InvalidWorkloadRef(roCtx.rollout, resolveErr)
+	}
+
+	// Get Rollout Validation errors
+	err = roCtx.getRolloutValidationErrors()
+	if err != nil {
+		if vErr, ok := err.(*field.Error); ok {
+			err := roCtx.createInvalidRolloutCondition(vErr, roCtx.rollout)
+			if err != nil {
+				return nil, err
+			}
+			return nil, vErr
+		}
+		return nil, err
+	}
+
+	if roCtx.newRS == nil {
+		roCtx.newRS, err = roCtx.createDesiredReplicaSet()
+		if err != nil {
+			return nil, err
+		}
+		roCtx.olderRSs = replicasetutil.FindOldReplicaSets(roCtx.rollout, rsList, roCtx.newRS)
+		roCtx.stableRS = replicasetutil.GetStableRS(roCtx.rollout, roCtx.newRS, roCtx.olderRSs)
+		roCtx.otherRSs = replicasetutil.GetOtherRSs(roCtx.rollout, roCtx.newRS, roCtx.stableRS, rsList)
+		roCtx.allRSs = append(rsList, roCtx.newRS)
+	}
+
+	roCtx.beginPass(rollout)
+	return roCtx, nil
+}
+
+// beginPass is the last of the preparations of a pass: an abort that is left on a Rollout which is fully promoted
+// is taken off, and the weights the traffic had are carried over into the status the pass builds. rollout is the
+// Rollout as the pass found it.
+func (c *rolloutContext) beginPass(rollout *v1alpha1.Rollout) {
+	if rolloututil.IsFullyPromoted(rollout) && c.pauseContext.IsAborted() {
+		c.log.Warnf("Removing abort condition from fully promoted rollout")
+		c.pauseContext.RemoveAbort()
+	}
+	// carry over existing recorded weights
+	c.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+}
+
+// assembleRolloutContext builds the context of a pass from the Rollout and from the ReplicaSets, Experiments and
+// AnalysisRuns that are its own: which ReplicaSet is the new one, which the stable one, which runs and which
+// Experiment are the current ones, and the status the pass starts from. It reads nothing else and writes
+// nothing.
+func (c *Controller) assembleRolloutContext(rollout *v1alpha1.Rollout, rsList []*appsv1.ReplicaSet, exList []*v1alpha1.Experiment, arList []*v1alpha1.AnalysisRun) *rolloutContext {
+	newRS := replicasetutil.FindNewReplicaSet(rollout, rsList)
+	olderRSs := replicasetutil.FindOldReplicaSets(rollout, rsList, newRS)
+	stableRS := replicasetutil.GetStableRS(rollout, newRS, olderRSs)
+	otherRSs := replicasetutil.GetOtherRSs(rollout, newRS, stableRS, rsList)
+
+	currentEx := experimentutil.GetCurrentExperiment(rollout, exList)
+	otherExs := experimentutil.GetOldExperiments(rollout, exList)
+
 	currentArs, otherArs := analysisutil.FilterCurrentRolloutAnalysisRuns(arList, rollout)
 
 	logCtx := logutil.WithRollout(rollout)
@@ -559,47 +617,7 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 			roCtx.newRSWithinDelay = true
 		}
 	}
-
-	if resolveErr != nil {
-		err := roCtx.createInvalidRolloutCondition(resolveErr, rollout)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create invalid rollout condition when resolving the rollout: %w", err)
-		}
-
-		return &roCtx, validation.InvalidWorkloadRef(roCtx.rollout, resolveErr)
-	}
-
-	// Get Rollout Validation errors
-	err = roCtx.getRolloutValidationErrors()
-	if err != nil {
-		if vErr, ok := err.(*field.Error); ok {
-			err := roCtx.createInvalidRolloutCondition(vErr, roCtx.rollout)
-			if err != nil {
-				return nil, err
-			}
-			return nil, vErr
-		}
-		return nil, err
-	}
-
-	if roCtx.newRS == nil {
-		roCtx.newRS, err = roCtx.createDesiredReplicaSet()
-		if err != nil {
-			return nil, err
-		}
-		roCtx.olderRSs = replicasetutil.FindOldReplicaSets(roCtx.rollout, rsList, roCtx.newRS)
-		roCtx.stableRS = replicasetutil.GetStableRS(roCtx.rollout, roCtx.newRS, roCtx.olderRSs)
-		roCtx.otherRSs = replicasetutil.GetOtherRSs(roCtx.rollout, roCtx.newRS, roCtx.stableRS, rsList)
-		roCtx.allRSs = append(rsList, roCtx.newRS)
-	}
-
-	if rolloututil.IsFullyPromoted(rollout) && roCtx.pauseContext.IsAborted() {
-		logCtx.Warnf("Removing abort condition from fully promoted rollout")
-		roCtx.pauseContext.RemoveAbort()
-	}
-	// carry over existing recorded weights
-	roCtx.newStatus.Canary.Weights = rollout.Status.Canary.Weights
-	return &roCtx, nil
+	return &roCtx
 }
 
 func (c *rolloutContext) getRolloutValidationErrors() error {

@@ -253,6 +253,25 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 		return scaled, fmt.Errorf("failed to scaleReplicaSetAndRecordEvent in reconcileNewReplicaSet: %w", err)
 	}
 
+	if targetScale, ok := c.migratedDeploymentScale(newReplicasCount); ok {
+		err = c.scaleDeployment(&targetScale)
+		if err != nil {
+			if c.rollout.Status.Phase == v1alpha1.RolloutPhaseHealthy {
+				c.log.Errorf("Failed to scale deployment to 0 during progressive migration: %v", err)
+			} else {
+				c.log.Errorf("Failed to scale deployment during progressive migration: %v", err)
+			}
+		}
+	}
+
+	return scaled, err
+}
+
+// migratedDeploymentScale is the number of replicas that the Deployment of a workloadRef with scaleDown:
+// progressively is to be scaled to, after the new ReplicaSet was sized for newReplicasCount. ok is false when
+// the Deployment is to be left as it is. A number below zero means zero. It reads the context and changes
+// nothing.
+func (c *rolloutContext) migratedDeploymentScale(newReplicasCount int32) (targetScale int32, ok bool) {
 	revision, _ := replicasetutil.Revision(c.newRS)
 
 	if revision == 1 && c.rollout.Spec.WorkloadRef != nil && c.rollout.Spec.WorkloadRef.ScaleDown == v1alpha1.ScaleDownProgressively {
@@ -264,25 +283,15 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 		// When healthy: Scale deployment to 0 to prevent external controllers (HPA/KEDA) from interfering
 		// When not healthy: Scale deployment based on rollout's ready replicas to maintain availability
 		if c.rollout.Status.Phase == v1alpha1.RolloutPhaseHealthy {
-			var targetScale int32 = 0
-			err = c.scaleDeployment(&targetScale)
-			if err != nil {
-				c.log.Errorf("Failed to scale deployment to 0 during progressive migration: %v", err)
-			}
-		} else {
-			// scale down the deployment when the rollout has ready replicas or scale up the deployment if rollout fails
-			oldScale := defaults.GetReplicasOrDefault(c.newRS.Spec.Replicas)
-			if c.rollout.Spec.Replicas != nil && (c.rollout.Status.ReadyReplicas > 0 || oldScale > newReplicasCount) {
-				targetScale := *c.rollout.Spec.Replicas - c.rollout.Status.ReadyReplicas
-				err = c.scaleDeployment(&targetScale)
-				if err != nil {
-					c.log.Errorf("Failed to scale deployment during progressive migration: %v", err)
-				}
-			}
+			return 0, true
+		}
+		// scale down the deployment when the rollout has ready replicas or scale up the deployment if rollout fails
+		oldScale := defaults.GetReplicasOrDefault(c.newRS.Spec.Replicas)
+		if c.rollout.Spec.Replicas != nil && (c.rollout.Status.ReadyReplicas > 0 || oldScale > newReplicasCount) {
+			return *c.rollout.Spec.Replicas - c.rollout.Status.ReadyReplicas, true
 		}
 	}
-
-	return scaled, err
+	return 0, false
 }
 
 // shouldDelayScaleDownOnAbort returns if we are aborted and we should delay scaledown of canary or preview

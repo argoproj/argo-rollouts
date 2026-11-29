@@ -15,12 +15,7 @@ func (c *rolloutContext) scaleDeployment(targetScale *int32) error {
 		return err
 	}
 
-	var newReplicasCount int32
-	if *targetScale < 0 {
-		newReplicasCount = 0
-	} else {
-		newReplicasCount = *targetScale
-	}
+	newReplicasCount := deploymentReplicasFor(*targetScale)
 	if newReplicasCount == *deployment.Spec.Replicas {
 		return nil
 	}
@@ -33,4 +28,13 @@ func (c *rolloutContext) scaleDeployment(targetScale *int32) error {
 		return err
 	}
 	return nil
+}
+
+// deploymentReplicasFor is the number of replicas a Deployment gets for a target: the target, and zero for a
+// target below zero.
+func deploymentReplicasFor(targetScale int32) int32 {
+	if targetScale < 0 {
+		return 0
+	}
+	return targetScale
 }

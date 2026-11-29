@@ -231,6 +231,21 @@ func GetScaleDownRevisionLimit(ro *v1alpha1.Rollout) int32 {
 }
 
 func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, activeSvc *corev1.Service) error {
+	// promoteStable can only fail in its last step, scaling the workloadRef Deployment down. The
+	// status it computed is saved all the same; the error is returned after that, so that the
+	// rollout is synced again and the scale-down retried.
+	newStatus, promoteErr := c.blueGreenStatus(previewSvc, activeSvc)
+	if err := c.persistRolloutStatus(&newStatus); err != nil {
+		return err
+	}
+	return promoteErr
+}
+
+// blueGreenStatus works out the status of a blue-green Rollout at the end of a pass, short of what
+// persistRolloutStatus adds to every status. It notes what the pass decided in the pause context and records
+// events, and writes nothing, except that a promotion can scale down the Deployment of a workloadRef; the error
+// of that is returned with the status, which is to be saved all the same.
+func (c *rolloutContext) blueGreenStatus(previewSvc *corev1.Service, activeSvc *corev1.Service) (v1alpha1.RolloutStatus, error) {
 	newStatus := c.calculateBaseStatus()
 	newStatus.StableRS = c.rollout.Status.StableRS
 
@@ -254,9 +269,6 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 	}
 	newStatus.BlueGreen.ActiveSelector = activeSelector
 
-	// promoteStable can only fail in its last step, scaling the workloadRef Deployment down. The
-	// status it computed is saved all the same; the error is returned after that, so that the
-	// rollout is synced again and the scale-down retried.
 	var promoteErr error
 	if reason := c.shouldFullPromote(newStatus); reason != "" {
 		promoteErr = c.promoteStable(&newStatus, reason)
@@ -265,11 +277,7 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 	}
 
 	c.setBlueGreenScaleStatus(&newStatus)
-
-	if err := c.persistRolloutStatus(&newStatus); err != nil {
-		return err
-	}
-	return promoteErr
+	return newStatus, promoteErr
 }
 
 // setBlueGreenScaleStatus sets on the status the replica counts and the selector that the scale subresource of

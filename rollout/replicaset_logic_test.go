@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic/dynamiclister"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
+	"github.com/argoproj/argo-rollouts/utils/annotations"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 )
 
@@ -562,4 +564,85 @@ func TestReplicaSetIsReferenced(t *testing.T) {
 			assert.Equal(t, test.want, c.isReplicaSetReferenced(rs))
 		})
 	}
+}
+
+// TestMigratedDeploymentScale: the size of the Deployment that a Rollout
+// takes its pod template from, while the Rollout takes over its pods with
+// workloadRef.scaleDown: progressively.
+func TestMigratedDeploymentScale(t *testing.T) {
+	type state struct {
+		scaleDown string
+		noRef     bool
+		// revision of the new ReplicaSet.
+		revision string
+		phase    v1alpha1.RolloutPhase
+		// replicas is spec.replicas; -1 is not set.
+		replicas int32
+		ready    int32
+		// rsSize is what the new ReplicaSet has, wanted what it is sized for
+		// in this pass.
+		rsSize, wanted int32
+	}
+	taking := state{scaleDown: v1alpha1.ScaleDownProgressively, revision: "1", phase: v1alpha1.RolloutPhaseProgressing, replicas: 5, ready: 2, rsSize: 5, wanted: 5}
+	with := func(change func(s *state)) state {
+		s := taking
+		change(&s)
+		return s
+	}
+	tests := []struct {
+		name string
+		state
+		want  int32
+		leave bool
+	}{
+		{name: "2 of 5 pods of the Rollout are ready: the Deployment keeps the other 3", state: taking, want: 3},
+		{name: "all 5 are ready: none", state: with(func(s *state) { s.ready = 5 }), want: 0},
+		{name: "more are ready than are wanted: below zero, which is none", state: with(func(s *state) { s.ready = 7 }), want: -2},
+		{name: "none is ready yet: the Deployment is left as it is", state: with(func(s *state) { s.ready = 0 }), leave: true},
+		{
+			name:  "none is ready and the Rollout's ReplicaSet is being scaled down: the Deployment gets all 5 back",
+			state: with(func(s *state) { s.ready, s.rsSize, s.wanted = 0, 5, 0 }), want: 5,
+		},
+		{
+			name:  "none is ready and the Rollout's ReplicaSet is being scaled up: left as it is",
+			state: with(func(s *state) { s.ready, s.rsSize, s.wanted = 0, 2, 5 }), leave: true,
+		},
+		{name: "the Rollout is Healthy: none", state: with(func(s *state) { s.phase = v1alpha1.RolloutPhaseHealthy }), want: 0},
+		{name: "Healthy with no pod ready in its status: none all the same", state: with(func(s *state) { s.phase, s.ready = v1alpha1.RolloutPhaseHealthy, 0 }), want: 0},
+		{name: "spec.replicas not set, not Healthy: left as it is", state: with(func(s *state) { s.replicas = -1 }), leave: true},
+		{name: "spec.replicas not set, Healthy: none", state: with(func(s *state) { s.replicas, s.phase = -1, v1alpha1.RolloutPhaseHealthy }), want: 0},
+		{name: "Paused counts as not Healthy", state: with(func(s *state) { s.phase = v1alpha1.RolloutPhasePaused }), want: 3},
+		{name: "Degraded counts as not Healthy", state: with(func(s *state) { s.phase = v1alpha1.RolloutPhaseDegraded }), want: 3},
+		// Only the first revision of the Rollout takes the Deployment's pods over.
+		{name: "revision 2: left as it is", state: with(func(s *state) { s.revision = "2" }), leave: true},
+		{name: "revision 2 and Healthy: left as it is", state: with(func(s *state) { s.revision, s.phase = "2", v1alpha1.RolloutPhaseHealthy }), leave: true},
+		{name: "scaleDown: onsuccess is not this", state: with(func(s *state) { s.scaleDown = v1alpha1.ScaleDownOnSuccess }), leave: true},
+		{name: "scaleDown: never", state: with(func(s *state) { s.scaleDown = v1alpha1.ScaleDownNever }), leave: true},
+		{name: "scaleDown not set", state: with(func(s *state) { s.scaleDown = "" }), leave: true},
+		{name: "a Rollout with a template of its own", state: with(func(s *state) { s.noRef = true }), leave: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ro := newCanaryRollout("foo", 5, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+			newRS := newReplicaSetWithStatus(ro, int(tc.rsSize), int(tc.ready))
+			newRS.Annotations[annotations.RevisionAnnotation] = tc.revision
+			if !tc.noRef {
+				ro.Spec.WorkloadRef = &v1alpha1.ObjectRef{APIVersion: "apps/v1", Kind: "Deployment", Name: "workload", ScaleDown: tc.scaleDown}
+			}
+			ro.Spec.Replicas = nil
+			if tc.replicas >= 0 {
+				ro.Spec.Replicas = ptr.To(tc.replicas)
+			}
+			ro.Status.Phase, ro.Status.ReadyReplicas = tc.phase, tc.ready
+			c, _ := canaryLogicContext(ro, newRS, nil)
+			target, ok := c.migratedDeploymentScale(tc.wanted)
+			assert.Equal(t, !tc.leave, ok)
+			assert.Equal(t, tc.want, target)
+		})
+	}
+
+	// What the Deployment is given for a target.
+	assert.Equal(t, int32(3), deploymentReplicasFor(3))
+	assert.Equal(t, int32(0), deploymentReplicasFor(0))
+	assert.Equal(t, int32(0), deploymentReplicasFor(-2))
 }

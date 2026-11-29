@@ -103,7 +103,36 @@ The two tests of the second run:
 | `TestBlueGreenScaleDownDelay` | 1.34 | "Expected 3 current replicas. Actual: 4", right after the pods of revision 1 were found gone: the status still had that pod. The test read the status too early; its two sleeps of one second are now waits for the status (`test/e2e/body-exceptions.yaml`). |
 | `TestExperimentWaitsForTheReplicaSetOfItsPredecessor` | 1.36 | The Experiment ended in `Error` with `replicasets.apps "again-pod" not found`. This was a defect in the fix of the name collision, not in the test: the old ReplicaSet went away between two calls of the controller. It is corrected, and a new test makes it happen every time; see `fix-plans/experiment-replicaset-name-collision-loop.md`. |
 
-Neither correction has run on a cluster at the time of writing.
+Both corrections on a cluster, at `92fb43c6`:
+
+| Run | What ran | Result |
+|---|---|---|
+| 46299304143 | the Experiment tests and `TestBlueGreenScaleDownDelay`, 35 tests, five times on 1.37, reruns off | five passes, no failure; 53 to 76 seconds |
+| 46299307972 | the same two tests' seeded bugs, `08` and `exp-26`, reruns off | `08` is caught by `TestBlueGreenScaleDownDelay` as before, and `exp-26` by three Experiment tests, the new one among them |
+| 46299310891 | the whole suite on Kubernetes 1.34 to 1.37 | passed on all four; 382, 401, 450 and 667 seconds; three tests run twice |
+
+With seeded bug `08`, the first of the two new waits in
+`TestBlueGreenScaleDownDelay` was met at once and the expectation after it
+failed ("revision:2 pod count == 1"): the waits did not hide the bug.
+
+The full run before it, 46298327287 at `da753bb8`, also passed on all four
+versions (386, 387, 408 and 518 seconds) with one test run twice. The
+tests of these two runs that needed a second attempt, none of them changed
+since:
+
+| Test | Run, job | First attempt |
+|---|---|---|
+| `TestBlueGreenUpdate` | 46298327287, 1.37 | the list of events was read before the last one, `RolloutCompleted`, was there |
+| `TestRolloutAbortRetryPromote` | 46299310891, 1.34 | after the retry, the wait for `Paused` was met at once by the status of before, and the canary pod was not there yet |
+| `TestALBExperimentStepNoSetWeight` | 46299310891, 1.34 | ten seconds after the update the Ingress still had the weights of before |
+| `TestCanaryProgressDeadlineExceededWithPause` | 46299310891, 1.35 | 90 seconds were not enough to become `Healthy` after the promotion; the third canary pod was not ready after 32 seconds |
+
+So all seven runs of the whole suite on four versions that this page lists
+have passed, and five of them needed a second attempt for one to four tests.
+Two tests did so in two runs and were changed after that; the others were
+different ones each time. The 1.35 job of 46299310891 took 667 seconds, over the
+ten minutes the suite is meant to stay under, because the test it ran twice
+takes more than two minutes each time.
 
 ## What the fixes change beside the defect
 

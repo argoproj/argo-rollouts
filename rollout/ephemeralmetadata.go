@@ -45,13 +45,20 @@ func isZeroReplicaReplicaSet(rs *appsv1.ReplicaSet) bool {
 	return false
 }
 
-// reconcileEphemeralMetadata syncs canary/stable ephemeral metadata to ReplicaSets and pods
-func (c *rolloutContext) reconcileEphemeralMetadata() error {
+// ephemeralMetadataFor is a ReplicaSet with the ephemeral metadata its pods are to have; nil is none.
+type ephemeralMetadataFor struct {
+	rs       *appsv1.ReplicaSet
+	metadata *v1alpha1.PodTemplateMetadata
+}
+
+// ephemeralMetadataPlan says which ephemeral metadata the pods of each ReplicaSet of the Rollout are to have, in
+// the order in which the ReplicaSets are synced. It is empty for a Rollout without ephemeral metadata. A
+// ReplicaSet in it can be nil, when the Rollout has none in that role. It reads the context and changes nothing.
+func (c *rolloutContext) ephemeralMetadataPlan() []ephemeralMetadataFor {
 	if !hasEphemeralMetadataConfigured(c.rollout) {
 		return nil
 	}
 
-	ctx := context.TODO()
 	var newMetadata, stableMetadata *v1alpha1.PodTemplateMetadata
 	if c.rollout.Spec.Strategy.Canary != nil {
 		newMetadata = c.rollout.Spec.Strategy.Canary.CanaryMetadata
@@ -64,29 +71,29 @@ func (c *rolloutContext) reconcileEphemeralMetadata() error {
 	}
 	fullyRolledOut := c.rollout.Status.StableRS == "" || c.rollout.Status.StableRS == replicasetutil.GetPodTemplateHash(c.newRS)
 
+	var plan []ephemeralMetadataFor
 	if fullyRolledOut {
 		// We are in a steady-state (fully rolled out). newRS is the stableRS. there is no longer a canary
-		err := c.syncEphemeralMetadata(ctx, c.newRS, stableMetadata)
-		if err != nil {
-			return err
-		}
+		plan = append(plan, ephemeralMetadataFor{c.newRS, stableMetadata})
 	} else {
 		// we are in a upgrading state. newRS is a canary
-		err := c.syncEphemeralMetadata(ctx, c.newRS, newMetadata)
-		if err != nil {
-			return err
-		}
+		plan = append(plan, ephemeralMetadataFor{c.newRS, newMetadata})
 		// sync stable metadata to the stable rs
-		err = c.syncEphemeralMetadata(ctx, c.stableRS, stableMetadata)
-		if err != nil {
-			return err
-		}
+		plan = append(plan, ephemeralMetadataFor{c.stableRS, stableMetadata})
 	}
 
 	// Iterate all other ReplicaSets and verify we don't have injected metadata for them
 	for _, rs := range c.otherRSs {
-		err := c.syncEphemeralMetadata(ctx, rs, nil)
-		if err != nil {
+		plan = append(plan, ephemeralMetadataFor{rs, nil})
+	}
+	return plan
+}
+
+// reconcileEphemeralMetadata syncs canary/stable ephemeral metadata to ReplicaSets and pods
+func (c *rolloutContext) reconcileEphemeralMetadata() error {
+	ctx := context.TODO()
+	for _, each := range c.ephemeralMetadataPlan() {
+		if err := c.syncEphemeralMetadata(ctx, each.rs, each.metadata); err != nil {
 			return err
 		}
 	}

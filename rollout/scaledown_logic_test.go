@@ -549,3 +549,59 @@ func TestCanaryOldReplicaSetPlans(t *testing.T) {
 		})
 	}
 }
+
+// TestNeedsTargetGroupVerification: whether the stable target group of an
+// ALB canary has to be verified before its old ReplicaSets may get a
+// scale-down deadline.
+func TestNeedsTargetGroupVerification(t *testing.T) {
+	now := freezeTime(t)
+	deadline := now.Add(time.Minute).UTC().Format(time.RFC3339)
+	alb := func() *v1alpha1.Rollout {
+		ro := routedCanary()
+		ro.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{ALB: &v1alpha1.ALBTrafficRouting{Ingress: "main"}}
+		return ro
+	}
+	type old struct {
+		replicas int32
+		deadline string
+	}
+	tests := []struct {
+		name    string
+		rollout func() *v1alpha1.Rollout
+		old     []old
+		want    bool
+	}{
+		{name: "ALB: an old ReplicaSet with pods and no deadline", rollout: alb, old: []old{{replicas: 3}}, want: true},
+		{name: "ALB: no old ReplicaSet", rollout: alb},
+		{name: "ALB: the old ReplicaSet has no pods", rollout: alb, old: []old{{replicas: 0}}},
+		{name: "ALB: the old ReplicaSet has a deadline already", rollout: alb, old: []old{{replicas: 3, deadline: deadline}}},
+		{name: "ALB: a deadline that has passed is a deadline", rollout: alb, old: []old{{replicas: 3, deadline: now.Add(-time.Minute).UTC().Format(time.RFC3339)}}},
+		{name: "ALB: one with a deadline, one without pods", rollout: alb, old: []old{{replicas: 3, deadline: deadline}, {replicas: 0}}},
+		{name: "ALB: one with a deadline, then one with pods and none", rollout: alb, old: []old{{replicas: 3, deadline: deadline}, {replicas: 0}, {replicas: 1}}, want: true},
+		{name: "another traffic router", rollout: routedCanary, old: []old{{replicas: 3}}},
+		{
+			name: "a canary without traffic routing", old: []old{{replicas: 3}},
+			rollout: func() *v1alpha1.Rollout {
+				ro := routedCanary()
+				ro.Spec.Strategy.Canary.TrafficRouting = nil
+				return ro
+			},
+		},
+		{
+			name: "blue-green", old: []old{{replicas: 3}},
+			rollout: func() *v1alpha1.Rollout { return newBlueGreenRollout("foo", 5, nil, "active", "") },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ro := tc.rollout()
+			var oldRSs []*appsv1.ReplicaSet
+			version := ro
+			for _, o := range tc.old {
+				version = bumpVersion(version)
+				oldRSs = append(oldRSs, oldReplicaSet(version, o.replicas, o.deadline))
+			}
+			assert.Equal(t, tc.want, needsTargetGroupVerification(ro, oldRSs))
+		})
+	}
+}

@@ -132,8 +132,10 @@ func (c *rolloutContext) setRolloutRevision(revision string) error {
 	return nil
 }
 
-func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
-	ctx := context.TODO()
+// desiredReplicaSet is the ReplicaSet of the pod template the Rollout has now, as the controller creates it:
+// without pods, named after the Rollout and the hash of the template, and with the revision after the highest
+// one among the older ReplicaSets, which is returned with it. It reads the context and changes nothing.
+func (c *rolloutContext) desiredReplicaSet() (*appsv1.ReplicaSet, string) {
 	// Calculate the max revision number among all old RSes
 	maxOldRevision := replicasetutil.MaxRevision(c.olderRSs)
 	// Calculate revision number for this new replica set
@@ -188,6 +190,12 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 		}
 		newRS, _ = replicasetutil.SyncReplicaSetEphemeralPodMetadata(newRS, ephemeralMetadata)
 	}
+	return newRS, newRevision
+}
+
+func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
+	ctx := context.TODO()
+	newRS, newRevision := c.desiredReplicaSet()
 
 	// Create the new ReplicaSet. If it already exists, then we need to check for possible
 	// hash collisions. If there is any other error, we need to report it in the status of
@@ -1022,11 +1030,10 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 	}
 }
 
-// persistRolloutStatus persists updates to rollout status. If no changes were made, it is a no-op
-func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus) error {
-	ctx := context.TODO()
-	logCtx := logutil.WithVersionFields(c.log, c.rollout)
-
+// completeStatus adds to the status of a pass what every status gets before it is saved: the generations that
+// were observed, an abort for a progress deadline that has passed, the pause fields, the conditions, the phase
+// and the duration. It records events and notes an abort in the pause context, and writes nothing.
+func (c *rolloutContext) completeStatus(newStatus *v1alpha1.RolloutStatus) {
 	// First resolve the observed generation since we are "done" updating the status
 	newStatus.ObservedGeneration = strconv.Itoa(int(c.rollout.Generation))
 	if c.rollout.Spec.TemplateResolvedFromRef {
@@ -1055,6 +1062,14 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
 	// Calculate duration status - handles all duration tracking state transitions.
 	// Completion metrics are stashed here and emitted only after the patch succeeds.
 	newStatus.Duration = c.calculateStatusDuration(newStatus)
+}
+
+// persistRolloutStatus persists updates to rollout status. If no changes were made, it is a no-op
+func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus) error {
+	ctx := context.TODO()
+	logCtx := logutil.WithVersionFields(c.log, c.rollout)
+
+	c.completeStatus(newStatus)
 
 	prevStatus := c.rollout.Status
 	patch, modified, err := diff.CreateTwoWayMergePatch(

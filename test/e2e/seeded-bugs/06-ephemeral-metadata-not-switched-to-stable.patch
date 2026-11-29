@@ -1,13 +1,13 @@
 diff --git a/rollout/ephemeralmetadata.go b/rollout/ephemeralmetadata.go
-index 5bd681fd..88308eec 100644
+index f3bee285..b862129b 100644
 --- a/rollout/ephemeralmetadata.go
 +++ b/rollout/ephemeralmetadata.go
-@@ -66,7 +66,7 @@ func (c *rolloutContext) reconcileEphemeralMetadata() error {
- 
+@@ -74,7 +74,7 @@ func (c *rolloutContext) ephemeralMetadataPlan() []ephemeralMetadataFor {
+ 	var plan []ephemeralMetadataFor
  	if fullyRolledOut {
  		// We are in a steady-state (fully rolled out). newRS is the stableRS. there is no longer a canary
--		err := c.syncEphemeralMetadata(ctx, c.newRS, stableMetadata)
-+		err := c.syncEphemeralMetadata(ctx, c.newRS, newMetadata)
- 		if err != nil {
- 			return err
- 		}
+-		plan = append(plan, ephemeralMetadataFor{c.newRS, stableMetadata})
++		plan = append(plan, ephemeralMetadataFor{c.newRS, newMetadata})
+ 	} else {
+ 		// we are in a upgrading state. newRS is a canary
+ 		plan = append(plan, ephemeralMetadataFor{c.newRS, newMetadata})
