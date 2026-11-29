@@ -89,6 +89,22 @@ reasons in `test/e2e/body-exceptions.yaml`). Two runs at that commit:
 The other two tests were not changed. The third has failed a first attempt
 before the fixes too (fork run 46218586136).
 
+Two more full runs on all four versions since:
+
+| Run | Commit | Result |
+|---|---|---|
+| 46293365238 | `9a020bc3` | passed on all four, no test run twice; 319, 405, 410 and 530 seconds |
+| 46296098832 | `24d31b9a` | passed on all four, two tests run twice; 338, 397, 439 and 453 seconds |
+
+The two tests of the second run:
+
+| Test | Job | First attempt |
+|---|---|---|
+| `TestBlueGreenScaleDownDelay` | 1.34 | "Expected 3 current replicas. Actual: 4", right after the pods of revision 1 were found gone: the status still had that pod. The test read the status too early; its two sleeps of one second are now waits for the status (`test/e2e/body-exceptions.yaml`). |
+| `TestExperimentWaitsForTheReplicaSetOfItsPredecessor` | 1.36 | The Experiment ended in `Error` with `replicasets.apps "again-pod" not found`. This was a defect in the fix of the name collision, not in the test: the old ReplicaSet went away between two calls of the controller. It is corrected, and a new test makes it happen every time; see `fix-plans/experiment-replicaset-name-collision-loop.md`. |
+
+Neither correction has run on a cluster at the time of writing.
+
 ## What the fixes change beside the defect
 
 Each plan says this under its status. Together:

@@ -22,8 +22,24 @@ written again. `TestExperimentWaitsForTheReplicaSetOfItsPredecessor` is new
 and has the addition. The unit test is `TestReplicaSetNameHolder` in
 `experiments/logic_test.go`. Option B is not done. Not done either: an
 Experiment that was looping when the controller is upgraded keeps its long
-list of template statuses. What follows describes the controller as it
-was.
+list of template statuses.
+
+A correction to the addition, made after a full run (fork run 46296098832,
+the Kubernetes 1.36 job) in which
+`TestExperimentWaitsForTheReplicaSetOfItsPredecessor` failed its first
+attempt: the old ReplicaSet was removed between the create that was refused
+and the read that asks who has the name. The read then said "not found",
+and that error put the template and the Experiment in `Error` for good
+(`Failed to create ReplicaSet for template 'pod': replicasets.apps
+"again-pod" not found`), although the name had just become free. The
+controller now treats "not found" at that place as what it is: it writes
+nothing and looks again after a second. The same two calls were there
+before the fix, so the window is not new, but waiting for a ReplicaSet to
+go makes it much more likely to be hit.
+`TestExperimentTriesAgainWhenTheNameWasFreedMeanwhile` is new and makes it
+happen every time, by having the create refused when nothing has the name.
+
+What follows describes the controller as it was.
 
 ## The defect
 

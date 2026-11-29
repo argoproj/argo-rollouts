@@ -203,7 +203,7 @@ experiments:
     unit: experiments:TestReplicaSetsByTemplate
   TestNameCollision:
     unit: experiments:TestReplicaSetSemanticallyEqual, experiments:TestReplicaSetNameHolder
-    scenario: test/e2e:TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone, test/e2e:TestExperimentReplicaSetNameCollision, test/e2e:TestExperimentWaitsForTheReplicaSetOfItsPredecessor
+    scenario: test/e2e:TestExperimentReplicaSetNameCollisionLeavesTheFirstAlone, test/e2e:TestExperimentReplicaSetNameCollision, test/e2e:TestExperimentWaitsForTheReplicaSetOfItsPredecessor, test/e2e:TestExperimentTriesAgainWhenTheNameWasFreedMeanwhile
     note: >-
       The old test expected the collision count to be written and, in the same
       reconcile, written away again. The first unit test asserts the decision

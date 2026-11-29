@@ -237,6 +237,15 @@ func TestAPICallTransport(t *testing.T) {
 	calls.inject("a", Fault{Verb: "get", Resource: "configmaps", Status: http.StatusNotFound, Times: 1})
 	_, err = kube.CoreV1().ConfigMaps("a").Get(ctx, "cm", metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "%v", err)
+	// A create that is answered with 409 is refused because the name is
+	// taken, as an API server refuses it, and that is not a conflict.
+	calls.inject("a", Fault{Verb: "create", Resource: "configmaps", Status: http.StatusConflict, Times: 1})
+	_, err = kube.CoreV1().ConfigMaps("a").Create(ctx, configMap, metav1.CreateOptions{})
+	assert.True(t, apierrors.IsAlreadyExists(err), "%v", err)
+	assert.False(t, apierrors.IsConflict(err), "%v", err)
+	calls.inject("a", Fault{Verb: "create", Resource: "configmaps", Status: http.StatusInternalServerError, Times: 1})
+	_, err = kube.CoreV1().ConfigMaps("a").Create(ctx, configMap, metav1.CreateOptions{})
+	assert.True(t, apierrors.IsInternalError(err), "%v", err)
 
 	calls.forget("a")
 	assert.Empty(t, calls.writesIn("a"))

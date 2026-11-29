@@ -902,7 +902,9 @@ spec:
 		UpdateSpec().
 		WaitForRolloutStatus("Progressing").
 		WaitForRolloutStatus("Healthy").
-		Sleep(time.Second).
+		// The status has the pod of revision 1 until the reconcile after the
+		// one that scaled it down.
+		WaitFor("the status to have three pods", func(w *fixtures.When) bool { return w.GetRollout().Status.Replicas == 3 }).
 		Then().
 		ExpectRevisionPodCount("4", 1).
 		ExpectRevisionPodCount("3", 1).
@@ -916,7 +918,7 @@ spec:
   strategy:
     blueGreen:
       scaleDownDelayRevisionLimit: 1`).
-		Sleep(time.Second).
+		WaitFor("the status to have two pods", func(w *fixtures.When) bool { return w.GetRollout().Status.Replicas == 2 }).
 		Then().
 		ExpectRevisionPodCount("4", 1).
 		ExpectRevisionPodCount("3", 1).

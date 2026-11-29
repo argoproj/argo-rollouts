@@ -1,12 +1,14 @@
 diff --git a/experiments/replicaset.go b/experiments/replicaset.go
-index cd23345f..229bd289 100644
+index 3e47b358..99e14b47 100644
 --- a/experiments/replicaset.go
 +++ b/experiments/replicaset.go
-@@ -106,7 +106,6 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
+@@ -100,8 +100,7 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
  				return nil, rsErr
  			}
  			// Lister cache may be stale — fall back to a direct API Get
 -			rs, rsErr = ec.kubeclientset.AppsV1().ReplicaSets(newRS.Namespace).Get(ctx, newRS.Name, metav1.GetOptions{})
- 			if rsErr != nil {
- 				return nil, rsErr
- 			}
+-			if errors.IsNotFound(rsErr) {
++			if errors.IsNotFound(rsErr) && false {
+ 				// The ReplicaSet that had the name was removed after the create was refused, as what is left
+ 				// of an earlier Experiment is: the name is free now. Look again shortly, and write nothing
+ 				// until then.

@@ -1366,6 +1366,30 @@ func TestExperimentReplicaSetNameCollision(t *testing.T) {
 	assert.Equal(t, firstRS.UID, s.GetReplicaSetFromExperiment(s.GetExperimentByName("collide"), "a-b").UID)
 }
 
+// TestExperimentTriesAgainWhenTheNameWasFreedMeanwhile: the create of an
+// Experiment's ReplicaSet is refused because the name is taken, and when the
+// controller then looks who has the name, nothing has it any more. That is
+// what happens when the garbage collector removes the ReplicaSet of an
+// earlier Experiment of the same name between the two calls. It is not an
+// error of the template: the controller tries again and the Experiment gets
+// to Running. Here the refusal is made up, so that it happens every time.
+func TestExperimentTriesAgainWhenTheNameWasFreedMeanwhile(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newExperimentTest(t)
+	const name = "name-freed"
+	refused := s.FailControllerCalls(fixtures.Fault{Verb: "create", Resource: "replicasets", Status: http.StatusConflict, Times: 1})
+	g := s.Given()
+	g.ApplyManifests(experiment(name, "", experimentTemplate(name, "pod", "", "")))
+
+	g.When().WaitForExperiment(name, "phase Running", experimentPhase(rov1.AnalysisPhaseRunning))
+	assert.Equal(t, 1, refused.Hits(), "the fault was never hit: the test has shown nothing")
+	ex := s.GetExperimentByName(name)
+	require.Len(t, ex.Status.TemplateStatuses, 1)
+	assert.Equal(t, rov1.TemplateStatusRunning, ex.Status.TemplateStatuses[0].Status, ex.Status.TemplateStatuses[0].Message)
+	assert.Empty(t, ex.Status.TemplateStatuses[0].Message)
+	assert.Len(t, s.GetExperimentReplicaSets(ex), 1)
+}
+
 // TestExperimentWaitsForTheReplicaSetOfItsPredecessor: an Experiment is
 // deleted and made again under its name. Until the garbage collector has
 // removed the ReplicaSet of the first, the second cannot have its own. That

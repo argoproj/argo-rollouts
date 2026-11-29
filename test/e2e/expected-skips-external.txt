@@ -16,6 +16,7 @@ TestExperimentScaleUpConflict
 TestExperimentReplicaSetGetError
 TestExperimentReplicaSetMissingFromCache
 TestExperimentReplicaSetMissingFromCacheGetError
+TestExperimentTriesAgainWhenTheNameWasFreedMeanwhile
 # The same for the analysis controller (analysis_controller_test.go).
 TestAnalysisRunTTLDeleteError
 TestAnalysisRunCompletedIsLeftAlone

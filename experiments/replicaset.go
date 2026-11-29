@@ -101,6 +101,14 @@ func (ec *experimentContext) createReplicaSet(template v1alpha1.TemplateSpec, co
 			}
 			// Lister cache may be stale — fall back to a direct API Get
 			rs, rsErr = ec.kubeclientset.AppsV1().ReplicaSets(newRS.Namespace).Get(ctx, newRS.Name, metav1.GetOptions{})
+			if errors.IsNotFound(rsErr) {
+				// The ReplicaSet that had the name was removed after the create was refused, as what is left
+				// of an earlier Experiment is: the name is free now. Look again shortly, and write nothing
+				// until then.
+				ec.log.Warnf("ReplicaSet '%s' is gone since its name was refused: trying again", newRS.Name)
+				ec.enqueueExperimentAfter(ec.ex, time.Second)
+				return nil, err
+			}
 			if rsErr != nil {
 				return nil, rsErr
 			}

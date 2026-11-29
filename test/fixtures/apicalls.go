@@ -357,7 +357,13 @@ func (t *apiCallTransport) WrappedRoundTripper() http.RoundTripper {
 // like hold for it. It has no Retry-After header; see Fault.
 func faultResponse(req *http.Request, call APICall) *http.Response {
 	// NewGenericServerResponse knows the reason that goes with each status.
-	statusErr := apierrors.NewGenericServerResponse(call.Status, call.Verb,
+	// It takes the HTTP method, and tells by it a create that is refused
+	// because the name is taken (AlreadyExists) from a conflict.
+	verb := call.Verb
+	if verb == "create" {
+		verb = http.MethodPost
+	}
+	statusErr := apierrors.NewGenericServerResponse(call.Status, verb,
 		schema.GroupResource{Group: call.Group, Resource: call.Resource}, call.Name, "", 0, false)
 	status := statusErr.Status()
 	status.Kind = "Status"
