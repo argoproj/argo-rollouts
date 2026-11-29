@@ -290,6 +290,42 @@ canary:
 	assert.False(t, step.Spec.Terminate, "a run that had ended by itself was told to end")
 }
 
+// TestRolloutWithAnalysisTemplatesThatReferToEachOther: two AnalysisTemplates
+// name each other in spec.templates, and a Rollout names one of them for its
+// background analysis. Whatever the controller makes of that Rollout, it
+// goes on working: a Rollout that is made afterwards gets its pod.
+func TestRolloutWithAnalysisTemplatesThatReferToEachOther(t *testing.T) {
+	// It fails today, and takes the test binary with it: the controller
+	// follows the references of a template without remembering where it has
+	// been, in the validation of every reconcile, and a cycle ends its
+	// process with a stack overflow. Fork run 46320971061 has the stack.
+	fixtures.OnlyByName(t, "AnalysisTemplates that refer to each other end the controller's process, and every other test with it (test/migration-reports/fix-plans/rollout-analysis-template-cycle-ends-the-controller.md)")
+	s := fixtures.New(t)
+	server := newMetricServer(t)
+	template := func(name, other string) string {
+		return webAnalysisTemplate("AnalysisTemplate", name,
+			"metrics:"+webMetric(name+"-metric", server.URL, passCondition)+"\ntemplates:\n- templateName: "+other)
+	}
+	g := s.Given()
+	g.RolloutObjects(template("cycle-a", "cycle-b") + template("cycle-b", "cycle-a") +
+		rolloutForAnalysis("template-cycle", 1, "", `
+canary:
+  analysis:
+    templates:
+    - templateName: cycle-a`))
+	g.When().
+		ApplyManifests().
+		WaitFor("the controller to have looked at the Rollout", func(w *fixtures.When) bool {
+			return w.GetRollout().Status.ObservedGeneration != ""
+		})
+
+	s.Given().
+		RolloutObjects(rolloutForAnalysis("after-the-cycle", 1, "", "canary: {}")).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy")
+}
+
 // TestRolloutInvalidAnalysisReference: a Rollout whose analysis cannot be put
 // together is Degraded, with an InvalidSpec condition that names the field
 // and says why. Two Rollouts: one names a ClusterAnalysisTemplate that does

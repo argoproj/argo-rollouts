@@ -27,7 +27,7 @@ func run(m *testing.M) int {
 
 	// Namespaces of tests that did not get to clean up (a crash, a timeout, or
 	// E2E_DEBUG=true) would keep their rollouts reconciling during this run.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	err = fixtures.SweepTestNamespaces(ctx)
 	cancel()
 	if err != nil {

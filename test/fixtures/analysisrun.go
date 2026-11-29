@@ -109,28 +109,6 @@ func (c *Common) ReleaseAnalysisRunOnCleanup(name string) {
 	})
 }
 
-// releaseAnalysisRuns removes the finalizers of the AnalysisRuns in a
-// namespace.
-func releaseAnalysisRuns(ctx context.Context, sh *sharedEnv, namespace string) error {
-	runs, err := sh.rolloutClient.ArgoprojV1alpha1().AnalysisRuns(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	for _, run := range runs.Items {
-		if len(run.Finalizers) == 0 {
-			continue
-		}
-		_, err := sh.rolloutClient.ArgoprojV1alpha1().AnalysisRuns(namespace).Patch(ctx, run.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
-		if err != nil && !k8serrors.IsNotFound(err) {
-			return err
-		}
-	}
-	return nil
-}
-
 // FindJob returns the Job of that name, or nil when there is none.
 func (c *Common) FindJob(name string) *batchv1.Job {
 	c.t.Helper()

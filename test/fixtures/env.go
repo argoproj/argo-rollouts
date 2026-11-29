@@ -288,28 +288,21 @@ func SweepTestNamespaces(ctx context.Context) error {
 		return err
 	}
 	background := metav1.DeletePropagationBackground
+	stale := map[string]bool{}
 	for _, ns := range list.Items {
-		if !strings.HasPrefix(ns.Name, namespacePrefix) {
-			continue
+		if strings.HasPrefix(ns.Name, namespacePrefix) {
+			stale[ns.Name] = true
 		}
-		// A test that gives an Experiment a finalizer takes it off again when
-		// it ends. If the test process died first, the finalizer is still
-		// there and the namespace cannot finish deleting, whether its deletion
-		// has started or not.
-		if err := releaseExperiments(ctx, sh, ns.Name); err != nil {
-			return err
-		}
-		// The same for AnalysisRuns and for ReplicaSets.
-		if err := releaseAnalysisRuns(ctx, sh, ns.Name); err != nil {
-			return err
-		}
-		if err := releaseReplicaSets(ctx, sh, ns.Name); err != nil {
-			return err
-		}
-		if err := releaseRollouts(ctx, sh, ns.Name); err != nil {
-			return err
-		}
-		if ns.DeletionTimestamp != nil {
+	}
+	// A test that gives an Experiment a finalizer takes it off again when it
+	// ends. If the test process died first, the finalizer is still there and
+	// the namespace cannot finish deleting, whether its deletion has started
+	// or not. The same for AnalysisRuns, ReplicaSets and Rollouts.
+	if err := releaseHeldObjects(ctx, sh, stale); err != nil {
+		return err
+	}
+	for _, ns := range list.Items {
+		if !stale[ns.Name] || ns.DeletionTimestamp != nil {
 			continue
 		}
 		err := sh.kubeClient.CoreV1().Namespaces().Delete(ctx, ns.Name, metav1.DeleteOptions{PropagationPolicy: &background})
@@ -336,65 +329,80 @@ func SweepTestNamespaces(ctx context.Context) error {
 	return nil
 }
 
-// releaseReplicaSets removes the finalizers of the ReplicaSets in a
-// namespace.
-func releaseReplicaSets(ctx context.Context, sh *sharedEnv, namespace string) error {
-	replicaSets, err := sh.kubeClient.AppsV1().ReplicaSets(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if k8serrors.IsNotFound(err) {
+// releaseHeldObjects removes the finalizers of the Experiments, AnalysisRuns,
+// ReplicaSets and Rollouts in the given namespaces. It lists each kind once,
+// in all namespaces. A list per namespace is a thousand calls when a run of
+// the whole suite has just ended and its namespaces are still being deleted,
+// which is when a rerun of a failed test starts: that took longer than the
+// sweep has, and the rerun ended before it ran a test.
+func releaseHeldObjects(ctx context.Context, sh *sharedEnv, namespaces map[string]bool) error {
+	if len(namespaces) == 0 {
+		return nil
+	}
+	release := []byte(`{"metadata":{"finalizers":null}}`)
+	held := func(meta metav1.ObjectMeta) bool {
+		return namespaces[meta.Namespace] && len(meta.Finalizers) > 0
+	}
+	gone := func(err error) error {
+		if err == nil || k8serrors.IsNotFound(err) {
 			return nil
 		}
+		return err
+	}
+	argo := sh.rolloutClient.ArgoprojV1alpha1()
+
+	experiments, err := argo.Experiments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if gone(err) != nil {
+		return err
+	}
+	if err == nil {
+		for _, ex := range experiments.Items {
+			if held(ex.ObjectMeta) {
+				_, err := argo.Experiments(ex.Namespace).Patch(ctx, ex.Name, types.MergePatchType, release, metav1.PatchOptions{})
+				if gone(err) != nil {
+					return err
+				}
+			}
+		}
+	}
+	runs, err := argo.AnalysisRuns(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if gone(err) != nil {
+		return err
+	}
+	if err == nil {
+		for _, run := range runs.Items {
+			if held(run.ObjectMeta) {
+				_, err := argo.AnalysisRuns(run.Namespace).Patch(ctx, run.Name, types.MergePatchType, release, metav1.PatchOptions{})
+				if gone(err) != nil {
+					return err
+				}
+			}
+		}
+	}
+	rollouts, err := argo.Rollouts(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if gone(err) != nil {
+		return err
+	}
+	if err == nil {
+		for _, ro := range rollouts.Items {
+			if held(ro.ObjectMeta) {
+				_, err := argo.Rollouts(ro.Namespace).Patch(ctx, ro.Name, types.MergePatchType, release, metav1.PatchOptions{})
+				if gone(err) != nil {
+					return err
+				}
+			}
+		}
+	}
+	replicaSets, err := sh.kubeClient.AppsV1().ReplicaSets(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
 		return err
 	}
 	for _, rs := range replicaSets.Items {
-		if len(rs.Finalizers) == 0 {
-			continue
-		}
-		_, err := sh.kubeClient.AppsV1().ReplicaSets(namespace).Patch(ctx, rs.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
-		if err != nil && !k8serrors.IsNotFound(err) {
-			return err
-		}
-	}
-	return nil
-}
-
-// releaseRollouts removes the finalizers of the Rollouts in a namespace.
-func releaseRollouts(ctx context.Context, sh *sharedEnv, namespace string) error {
-	rollouts, err := sh.rolloutClient.ArgoprojV1alpha1().Rollouts(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	for _, ro := range rollouts.Items {
-		if len(ro.Finalizers) == 0 {
-			continue
-		}
-		_, err := sh.rolloutClient.ArgoprojV1alpha1().Rollouts(namespace).Patch(ctx, ro.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
-		if err != nil && !k8serrors.IsNotFound(err) {
-			return err
-		}
-	}
-	return nil
-}
-
-// releaseExperiments removes the finalizers of the Experiments in a namespace.
-func releaseExperiments(ctx context.Context, sh *sharedEnv, namespace string) error {
-	experiments, err := sh.rolloutClient.ArgoprojV1alpha1().Experiments(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	for _, ex := range experiments.Items {
-		if len(ex.Finalizers) == 0 {
-			continue
-		}
-		_, err := sh.rolloutClient.ArgoprojV1alpha1().Experiments(namespace).Patch(ctx, ex.Name, types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`), metav1.PatchOptions{})
-		if err != nil && !k8serrors.IsNotFound(err) {
-			return err
+		if held(rs.ObjectMeta) {
+			_, err := sh.kubeClient.AppsV1().ReplicaSets(rs.Namespace).Patch(ctx, rs.Name, types.MergePatchType, release, metav1.PatchOptions{})
+			if gone(err) != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -502,13 +510,39 @@ func (e *Test) ControllerLog() []string {
 // this checks nothing.
 func (e *Test) ExpectNoControllerSyncErrors() {
 	e.t.Helper()
+	e.expectNoControllerSyncErrors(false)
+}
+
+// ExpectNoControllerSyncErrorsButConflicts is ExpectNoControllerSyncErrors
+// without the syncs that ended because the API server refused a write as a
+// conflict. That happens to a sync that starts before the controller's cache
+// has the result of the sync before it: it sends the same change again, from
+// an object that is behind, is refused, and is tried again. It is how a
+// controller finds out that it was behind, and it happens now and then to
+// any Rollout that is updated. A test for which one such sync is the defect
+// calls ExpectNoControllerSyncErrors.
+func (e *Test) ExpectNoControllerSyncErrorsButConflicts() {
+	e.t.Helper()
+	e.expectNoControllerSyncErrors(true)
+}
+
+// conflictMessage is in the message of every error the API server answers
+// an update from a stale object with.
+const conflictMessage = "the object has been modified; please apply your changes to the latest version and try again"
+
+func (e *Test) expectNoControllerSyncErrors(butConflicts bool) {
+	e.t.Helper()
 	if inProcess == nil {
 		return
 	}
 	for _, line := range inProcess.hook.lines(e.namespace) {
-		if strings.Contains(line, "syncHandler error") {
-			e.t.Errorf("a sync of the controller ended in an error: %s", line)
+		if !strings.Contains(line, "syncHandler error") {
+			continue
 		}
+		if butConflicts && strings.Contains(line, conflictMessage) {
+			continue
+		}
+		e.t.Errorf("a sync of the controller ended in an error: %s", line)
 	}
 }
 

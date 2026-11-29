@@ -1176,7 +1176,7 @@ analyses:
 	w := g.When()
 
 	run := waitForRunningAnalysisRun(s, w, name, "check").Name
-	w.UpdateResource(rov1.AnalysisRunGVR, run, func(un *unstructured.Unstructured) error {
+	outOfTheCacheAndSuccessful := func(un *unstructured.Unstructured) error {
 		labels := un.GetLabels()
 		if labels == nil {
 			labels = map[string]string{}
@@ -1184,7 +1184,8 @@ analyses:
 		labels[rov1.LabelKeyControllerInstanceID] = "another-controller"
 		un.SetLabels(labels)
 		return unstructured.SetNestedField(un.Object, string(rov1.AnalysisPhaseSuccessful), "status", "phase")
-	})
+	}
+	w.UpdateResource(rov1.AnalysisRunGVR, run, outOfTheCacheAndSuccessful)
 
 	// The controller has no reason to look at the Experiment again once the
 	// run is out of its cache, and it may still have had the run in its cache
@@ -1193,6 +1194,16 @@ analyses:
 	w.WaitFor("the Experiment to come to an end", func(w *fixtures.When) bool {
 		if w.GetExperimentByName(name).Status.Phase.Completed() {
 			return true
+		}
+		// The analysis controller may have been at work on the run when it
+		// was taken out of its cache, and have written the phase it had
+		// found, Running, over the result written here. Then the run would
+		// be Running for good: nothing reconciles it any more. Write the
+		// result again; the analysis controller does not come back to a run
+		// that is not in its cache. (In fork run 46322021767 the first
+		// attempt of this test ended that way.)
+		if w.GetAnalysisRunByName(run).Status.Phase != rov1.AnalysisPhaseSuccessful {
+			w.UpdateResource(rov1.AnalysisRunGVR, run, outOfTheCacheAndSuccessful)
 		}
 		pokeExperiment(w, name, &pokes)
 		return false

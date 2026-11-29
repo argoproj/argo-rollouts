@@ -39,3 +39,15 @@ func runPatternNames(pattern, testName string) bool {
 	}
 	return false
 }
+
+// OnlyByName skips a test unless it is asked for by name with -run. It is
+// for a test of a defect that ends the controller's process, and with it
+// every test that runs at the same time: E2E_RUN_KNOWN_FAILURES does not run
+// it.
+func OnlyByName(t *testing.T, reason string) {
+	t.Helper()
+	if f := flag.Lookup("test.run"); f != nil && runPatternNames(f.Value.String(), t.Name()) {
+		return
+	}
+	t.Skipf("skipped unless it is asked for by name: %s", reason)
+}

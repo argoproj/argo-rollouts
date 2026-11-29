@@ -540,6 +540,16 @@ func TestBlueGreenScaledWhileItWaitsForPromotion(t *testing.T) {
 				ro.Status.HPAReplicas == 2 && ro.Status.AvailableReplicas == 2 && ro.Status.Phase == rov1.RolloutPhasePaused
 		})
 
+	// Scaling is a pass that sizes the two ReplicaSets and writes the
+	// status. A pass that does the first and then ends in an error leaves
+	// the same state behind one retry later; only the controller's log
+	// tells the two apart. A pass that was refused as a conflict is not
+	// counted: the update to the second version above can have one, when
+	// two passes follow each other faster than the cache. With the
+	// controller outside the test binary there is no log, and this checks
+	// nothing.
+	s.ExpectNoControllerSyncErrorsButConflicts()
+
 	ro := w.GetRollout()
 	// The selector of the scale subresource is that of the active ReplicaSet.
 	assert.Contains(t, ro.Status.Selector, active.Labels[hashKey])
