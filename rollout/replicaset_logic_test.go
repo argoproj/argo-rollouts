@@ -5,15 +5,24 @@ package rollout
 // clientset, a controller or a cluster.
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/dynamic/dynamiclister"
+	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
+	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 )
 
 // abortedCanary is a context for a canary with traffic routing at revision
@@ -359,6 +368,198 @@ func TestReplicasChanged(t *testing.T) {
 				test.change(c)
 			}
 			assert.Equal(t, test.want, replicasChanged(c.rollout, c.newRS, c.stableRS))
+		})
+	}
+}
+
+// failingServices is a lister of Services whose every read fails.
+type failingServices struct{ err error }
+
+func (f failingServices) List(labels.Selector) ([]*corev1.Service, error)    { return nil, f.err }
+func (f failingServices) Services(string) corelisters.ServiceNamespaceLister { return f }
+func (f failingServices) Get(string) (*corev1.Service, error)                { return nil, f.err }
+
+// failingDestinationRules is a lister of DestinationRules whose every read
+// fails.
+type failingDestinationRules struct{ err error }
+
+func (f failingDestinationRules) List(labels.Selector) ([]*unstructured.Unstructured, error) {
+	return nil, f.err
+}
+func (f failingDestinationRules) Get(string) (*unstructured.Unstructured, error) { return nil, f.err }
+func (f failingDestinationRules) Namespace(string) dynamiclister.NamespaceLister { return f }
+
+// TestReplicaSetIsReferenced: whether something still points at a
+// ReplicaSet, so that it must not be scaled down: the status of the Rollout,
+// one of its Services, or a subset of its Istio DestinationRule. Services
+// and DestinationRules are in listers over stores in memory.
+func TestReplicaSetIsReferenced(t *testing.T) {
+	const hash = "the-hash"
+	selecting := func(name, selects string) *corev1.Service {
+		svc := &corev1.Service{}
+		svc.Name, svc.Namespace = name, metav1.NamespaceDefault
+		svc.Spec.Selector = map[string]string{"app": "x"}
+		if selects != "" {
+			svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey] = selects
+		}
+		return svc
+	}
+	destinationRule := func(subsets ...any) *unstructured.Unstructured {
+		rule := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": istioutil.GetIstioDestinationRuleGVR().GroupVersion().String(),
+			"kind":       "DestinationRule",
+			"metadata":   map[string]any{"name": "rule", "namespace": metav1.NamespaceDefault},
+			"spec":       map[string]any{"host": "x"},
+		}}
+		if subsets != nil {
+			_ = unstructured.SetNestedSlice(rule.Object, subsets, "spec", "subsets")
+		}
+		return rule
+	}
+	subset := func(name, hash string) any {
+		s := map[string]any{"name": name}
+		if hash != "" {
+			s["labels"] = map[string]any{v1alpha1.DefaultRolloutUniqueLabelKey: hash}
+		}
+		return s
+	}
+	type world struct {
+		rollout  *v1alpha1.Rollout
+		services []*corev1.Service
+		// rules are the DestinationRules of the cluster; noIstio is a
+		// controller that has no Istio to look at.
+		rules   []*unstructured.Unstructured
+		noIstio bool
+		// servicesFail and rulesFail make every read of that kind fail.
+		servicesFail, rulesFail bool
+	}
+	canary := func(change func(ro *v1alpha1.Rollout)) *v1alpha1.Rollout {
+		ro := analysisLogicRollout()
+		ro.Spec.Strategy.Canary.CanaryService, ro.Spec.Strategy.Canary.StableService = "canary", "stable"
+		ro.Status.StableRS, ro.Status.CurrentPodHash = "stable-hash", "current-hash"
+		if change != nil {
+			change(ro)
+		}
+		return ro
+	}
+	blueGreen := func(change func(ro *v1alpha1.Rollout)) *v1alpha1.Rollout {
+		ro := newBlueGreenRollout("foo", 1, nil, "active", "preview")
+		ro.Status.StableRS, ro.Status.CurrentPodHash = "stable-hash", "current-hash"
+		if change != nil {
+			change(ro)
+		}
+		return ro
+	}
+	withRule := func(ro *v1alpha1.Rollout) {
+		ro.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{
+			VirtualService:  &v1alpha1.IstioVirtualService{Name: "vsvc"},
+			DestinationRule: &v1alpha1.IstioDestinationRule{Name: "rule", CanarySubsetName: "canary", StableSubsetName: "stable"},
+		}}
+	}
+	others := []*corev1.Service{selecting("canary", "current-hash"), selecting("stable", "stable-hash"), selecting("active", "stable-hash"), selecting("preview", "current-hash")}
+	tests := []struct {
+		name string
+		world
+		// rsHash is the hash of the ReplicaSet that is asked about; "the-hash"
+		// when not given.
+		noHash bool
+		want   bool
+	}{
+		{name: "nothing points at it", world: world{rollout: canary(nil), services: others}},
+		{name: "a ReplicaSet without a hash", world: world{rollout: canary(func(ro *v1alpha1.Rollout) { ro.Status.StableRS = "" })}, noHash: true},
+
+		{name: "the stable ReplicaSet of the status", world: world{rollout: canary(func(ro *v1alpha1.Rollout) { ro.Status.StableRS = hash })}, want: true},
+		{name: "the current ReplicaSet of the status", world: world{rollout: canary(func(ro *v1alpha1.Rollout) { ro.Status.CurrentPodHash = hash })}, want: true},
+		{name: "the active selector of the status", world: world{rollout: blueGreen(func(ro *v1alpha1.Rollout) { ro.Status.BlueGreen.ActiveSelector = hash })}, want: true},
+		{name: "the preview selector of the status", world: world{rollout: blueGreen(func(ro *v1alpha1.Rollout) { ro.Status.BlueGreen.PreviewSelector = hash })}, want: true},
+		{
+			name: "the canary of the recorded weights", want: true,
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				ro.Status.Canary.Weights = &v1alpha1.TrafficWeights{Canary: v1alpha1.WeightDestination{PodTemplateHash: hash}}
+			})},
+		},
+		{
+			name: "the stable of the recorded weights", want: true,
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				ro.Status.Canary.Weights = &v1alpha1.TrafficWeights{Stable: v1alpha1.WeightDestination{PodTemplateHash: hash}}
+			})},
+		},
+		{
+			name: "recorded weights that name others",
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				ro.Status.Canary.Weights = &v1alpha1.TrafficWeights{Canary: v1alpha1.WeightDestination{PodTemplateHash: "current-hash"}}
+			}), services: others},
+		},
+
+		{name: "the canary Service selects it", world: world{rollout: canary(nil), services: []*corev1.Service{selecting("canary", hash), selecting("stable", "stable-hash")}}, want: true},
+		{name: "the stable Service selects it", world: world{rollout: canary(nil), services: []*corev1.Service{selecting("canary", "current-hash"), selecting("stable", hash)}}, want: true},
+		{name: "the active Service selects it", world: world{rollout: blueGreen(nil), services: []*corev1.Service{selecting("active", hash), selecting("preview", "current-hash")}}, want: true},
+		{name: "the preview Service selects it", world: world{rollout: blueGreen(nil), services: []*corev1.Service{selecting("active", "stable-hash"), selecting("preview", hash)}}, want: true},
+		{name: "a Service of another Rollout selects it", world: world{rollout: canary(nil), services: append([]*corev1.Service{selecting("someone-elses", hash)}, others...)}},
+		{name: "the Services select no hash", world: world{rollout: canary(nil), services: []*corev1.Service{selecting("canary", ""), selecting("stable", "")}}},
+		{name: "the Services do not exist", world: world{rollout: canary(nil)}},
+		{
+			name: "the Rollout names no Services",
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				ro.Spec.Strategy.Canary.CanaryService, ro.Spec.Strategy.Canary.StableService = "", ""
+			}), services: []*corev1.Service{selecting("", hash)}},
+		},
+		{
+			// When it cannot be found out, the ReplicaSet is left alone.
+			name: "the Services cannot be read", world: world{rollout: canary(nil), servicesFail: true}, want: true,
+		},
+
+		{name: "a subset of the DestinationRule has its hash", want: true, world: world{rollout: canary(withRule), services: others,
+			rules: []*unstructured.Unstructured{destinationRule(subset("stable", "stable-hash"), subset("canary", hash))}}},
+		{name: "the subsets have other hashes", world: world{rollout: canary(withRule), services: others,
+			rules: []*unstructured.Unstructured{destinationRule(subset("stable", "stable-hash"), subset("canary", "current-hash"))}}},
+		{name: "a subset without labels", world: world{rollout: canary(withRule), services: others,
+			rules: []*unstructured.Unstructured{destinationRule(subset("stable", ""), subset("canary", ""))}}},
+		{name: "a DestinationRule without subsets", world: world{rollout: canary(withRule), services: others, rules: []*unstructured.Unstructured{destinationRule()}}},
+		{name: "the DestinationRule does not exist", world: world{rollout: canary(withRule), services: others}},
+		{
+			name: "the Rollout names no DestinationRule",
+			world: world{rollout: canary(func(ro *v1alpha1.Rollout) {
+				withRule(ro)
+				ro.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule = nil
+			}), services: others, rules: []*unstructured.Unstructured{destinationRule(subset("canary", hash))}},
+		},
+		{
+			name:  "a Rollout without traffic routing",
+			world: world{rollout: canary(nil), services: others, rules: []*unstructured.Unstructured{destinationRule(subset("canary", hash))}},
+		},
+		{
+			name:  "a controller without Istio",
+			world: world{rollout: canary(withRule), services: others, noIstio: true},
+		},
+		{name: "the DestinationRule cannot be read", world: world{rollout: canary(withRule), services: others, rulesFail: true}, want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := analysisLogicContext(t, test.rollout)
+			serviceStore := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+			for _, svc := range test.services {
+				assert.NoError(t, serviceStore.Add(svc))
+			}
+			c.servicesLister = corelisters.NewServiceLister(serviceStore)
+			if test.servicesFail {
+				c.servicesLister = failingServices{errors.New("the cache is not there")}
+			}
+			if !test.noIstio {
+				ruleStore := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+				for _, rule := range test.rules {
+					assert.NoError(t, ruleStore.Add(rule))
+				}
+				c.IstioController = &istio.IstioController{DestinationRuleLister: dynamiclister.New(ruleStore, istioutil.GetIstioDestinationRuleGVR())}
+				if test.rulesFail {
+					c.IstioController.DestinationRuleLister = failingDestinationRules{errors.New("the cache is not there")}
+				}
+			}
+			rs := &appsv1.ReplicaSet{}
+			if !test.noHash {
+				rs.Labels = map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: hash}
+			}
+			assert.Equal(t, test.want, c.isReplicaSetReferenced(rs))
 		})
 	}
 }

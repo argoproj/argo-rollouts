@@ -264,6 +264,18 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 		newStatus.BlueGreen.ScaleUpPreviewCheckPoint = c.calculateScaleUpPreviewCheckPoint(newStatus)
 	}
 
+	c.setBlueGreenScaleStatus(&newStatus)
+
+	if err := c.persistRolloutStatus(&newStatus); err != nil {
+		return err
+	}
+	return promoteErr
+}
+
+// setBlueGreenScaleStatus sets on the status the replica counts and the selector that the scale subresource of
+// a blue-green Rollout shows, and with it an autoscaler: those of the ReplicaSet that status.blueGreen.activeSelector
+// of the same status names, or, when there is no such ReplicaSet, of all ReplicaSets of the Rollout.
+func (c *rolloutContext) setBlueGreenScaleStatus(newStatus *v1alpha1.RolloutStatus) {
 	activeRS, _ := replicasetutil.GetReplicaSetByTemplateHash(c.allRSs, newStatus.BlueGreen.ActiveSelector)
 	if activeRS != nil {
 		newStatus.HPAReplicas = activeRS.Status.Replicas
@@ -278,11 +290,6 @@ func (c *rolloutContext) syncRolloutStatusBlueGreen(previewSvc *corev1.Service, 
 		// NOTE: setting ready replicas is skipped since it's already performed in c.calculateBaseStatus() and is redundant
 		// newStatus.ReadyReplicas = replicasetutil.GetReadyReplicaCountForReplicaSets(c.allRSs)
 	}
-
-	if err := c.persistRolloutStatus(&newStatus); err != nil {
-		return err
-	}
-	return promoteErr
 }
 
 // calculateScaleUpPreviewCheckPoint calculates the correct value of status.blueGreen.scaleUpPreviewCheckPoint

@@ -350,3 +350,76 @@ func TestBlueGreenPauseIsOverOncePreviewCheckPointIsPassed(t *testing.T) {
 	c.pauseContext.AddPauseCondition(v1alpha1.PauseReasonBlueGreenPause)
 	assert.False(t, c.pauseContext.CompletedBlueGreenPause())
 }
+
+// TestBlueGreenScaleStatus: the replica counts and the selector that the
+// scale subresource of a blue-green Rollout shows, which is what an
+// autoscaler reads: those of the ReplicaSet behind the active Service, or
+// of all ReplicaSets as long as no ReplicaSet is behind it.
+func TestBlueGreenScaleStatus(t *testing.T) {
+	r1 := newBlueGreenRollout("foo", 5, nil, "active", "preview")
+	r2 := bumpVersion(r1)
+	// Every number is another one, so that a wrong field shows.
+	sized := func(ro *v1alpha1.Rollout, spec, pods, ready, available int32) *appsv1.ReplicaSet {
+		rs := newReplicaSet(ro, int(spec))
+		rs.Status.Replicas, rs.Status.ReadyReplicas, rs.Status.AvailableReplicas = pods, ready, available
+		return rs
+	}
+	stable := func() *appsv1.ReplicaSet { return sized(r1, 10, 9, 8, 7) }
+	preview := func() *appsv1.ReplicaSet { return sized(r2, 20, 4, 3, 2) }
+	hashOf := func(rs *appsv1.ReplicaSet) string { return rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey] }
+	selectorOf := func(rs *appsv1.ReplicaSet) string {
+		return "foo=bar," + v1alpha1.DefaultRolloutUniqueLabelKey + "=" + hashOf(rs)
+	}
+	// readyBefore is what the status has as its ready replicas before.
+	const readyBefore = 77
+
+	tests := []struct {
+		name   string
+		allRSs []*appsv1.ReplicaSet
+		active string
+		want   v1alpha1.RolloutStatus
+	}{
+		{
+			name: "the active Service is on the stable ReplicaSet", allRSs: []*appsv1.ReplicaSet{stable(), preview()}, active: hashOf(stable()),
+			want: v1alpha1.RolloutStatus{HPAReplicas: 9, ReadyReplicas: 8, AvailableReplicas: 7, Selector: selectorOf(stable())},
+		},
+		{
+			name: "the active Service is on the new ReplicaSet", allRSs: []*appsv1.ReplicaSet{stable(), preview()}, active: hashOf(preview()),
+			want: v1alpha1.RolloutStatus{HPAReplicas: 4, ReadyReplicas: 3, AvailableReplicas: 2, Selector: selectorOf(preview())},
+		},
+		{
+			name: "the active ReplicaSet among ones that are gone", allRSs: []*appsv1.ReplicaSet{nil, preview(), nil, stable()}, active: hashOf(stable()),
+			want: v1alpha1.RolloutStatus{HPAReplicas: 9, ReadyReplicas: 8, AvailableReplicas: 7, Selector: selectorOf(stable())},
+		},
+		{
+			// The ready replicas are left as they are: the caller has set
+			// them to those of all ReplicaSets before.
+			name: "the active Service selects no ReplicaSet yet", allRSs: []*appsv1.ReplicaSet{stable(), preview()}, active: "",
+			want: v1alpha1.RolloutStatus{HPAReplicas: 13, ReadyReplicas: readyBefore, AvailableReplicas: 9, Selector: "foo=bar"},
+		},
+		{
+			name: "the active Service selects a ReplicaSet that is not there", allRSs: []*appsv1.ReplicaSet{stable(), preview()}, active: "abc123",
+			want: v1alpha1.RolloutStatus{HPAReplicas: 13, ReadyReplicas: readyBefore, AvailableReplicas: 9, Selector: "foo=bar"},
+		},
+		{
+			name: "no active ReplicaSet, and one that is gone", allRSs: []*appsv1.ReplicaSet{nil, preview()}, active: "",
+			want: v1alpha1.RolloutStatus{HPAReplicas: 4, ReadyReplicas: readyBefore, AvailableReplicas: 2, Selector: "foo=bar"},
+		},
+		{
+			name: "no ReplicaSet at all", active: hashOf(stable()),
+			want: v1alpha1.RolloutStatus{HPAReplicas: 0, ReadyReplicas: readyBefore, AvailableReplicas: 0, Selector: "foo=bar"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := canaryLogicContext(r2.DeepCopy(), nil, nil)
+			c.allRSs = tc.allRSs
+			status := v1alpha1.RolloutStatus{ReadyReplicas: readyBefore, HPAReplicas: 55, AvailableReplicas: 66, Selector: "before"}
+			status.BlueGreen.ActiveSelector = tc.active
+			tc.want.BlueGreen.ActiveSelector = tc.active
+			c.setBlueGreenScaleStatus(&status)
+			// Nothing but the four fields is touched.
+			assert.Equal(t, tc.want, status)
+		})
+	}
+}

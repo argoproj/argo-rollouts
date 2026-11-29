@@ -123,39 +123,34 @@ func remarshalMap(objMap map[string]any, res any) error {
 	return json.Unmarshal(data, res)
 }
 
-// Resolve verifies if given rollout has template reference and resolves pod template
-func (r *informerBasedTemplateResolver) Resolve(rollout *v1alpha1.Rollout) error {
+// workloadRefKind checks the workloadRef of a Rollout before the workload is read, and returns the kind of
+// workload it refers to. ok is false when the Rollout has no workloadRef; the annotation with the generation
+// of a workload is then taken off the Rollout.
+func workloadRefKind(rollout *v1alpha1.Rollout) (gvk schema.GroupVersionKind, info knownKindInfo, ok bool, err error) {
 	if rollout.Spec.WorkloadRef == nil {
 		annotations.RemoveRolloutWorkloadRefGeneration(rollout)
-		return nil
+		return gvk, info, false, nil
 	}
 
 	// When workloadRef is resolved for the first time, TemplateResolvedFromRef = false.
 	// In this case, template must not be set
 	if !rollout.Spec.TemplateResolvedFromRef && !rollout.Spec.EmptyTemplate() {
-		return fmt.Errorf("template must be empty for workload reference rollout")
+		return gvk, info, false, fmt.Errorf("template must be empty for workload reference rollout")
 	}
 
-	gvk := schema.FromAPIVersionAndKind(rollout.Spec.WorkloadRef.APIVersion, rollout.Spec.WorkloadRef.Kind)
+	gvk = schema.FromAPIVersionAndKind(rollout.Spec.WorkloadRef.APIVersion, rollout.Spec.WorkloadRef.Kind)
 
-	info, ok := infoByGroupKind[gvk.GroupKind()]
+	info, ok = infoByGroupKind[gvk.GroupKind()]
 	if !ok {
-		return fmt.Errorf("workload of type %s/%s is not supported", gvk.Group, gvk.Kind)
+		return gvk, info, false, fmt.Errorf("workload of type %s/%s is not supported", gvk.Group, gvk.Kind)
 	}
+	return gvk, info, true, nil
+}
 
-	informer, err := r.getInformer(gvk)
-	if err != nil {
-		return err
-	}
-	obj, err := informer.Lister().Get(fmt.Sprintf("%s/%s", rollout.Namespace, rollout.Spec.WorkloadRef.Name))
-	if err != nil {
-		return err
-	}
-	un, ok := obj.(*unstructured.Unstructured)
-	if !ok {
-		return fmt.Errorf("informer for %v must have unstructured object but had %v", gvk, obj)
-	}
-
+// resolveFromWorkload gives the Rollout the pod template of the workload it refers to, and its selector if the
+// Rollout has none of its own and the kind of workload has one, and notes the generation of the workload on
+// the Rollout.
+func resolveFromWorkload(rollout *v1alpha1.Rollout, un *unstructured.Unstructured, info knownKindInfo) error {
 	if podTemplateSpecMap, ok, _ := unstructured.NestedMap(un.Object, info.TemplatePath...); ok {
 		var template corev1.PodTemplateSpec
 		if err := remarshalMap(podTemplateSpecMap, &template); err != nil {
@@ -176,7 +171,7 @@ func (r *informerBasedTemplateResolver) Resolve(rollout *v1alpha1.Rollout) error
 	}
 
 	// initialize rollout workload-generation annotation
-	workloadMeta, err := meta.Accessor(obj)
+	workloadMeta, err := meta.Accessor(un)
 	if err != nil {
 		return err
 	}
@@ -184,6 +179,28 @@ func (r *informerBasedTemplateResolver) Resolve(rollout *v1alpha1.Rollout) error
 	annotations.SetRolloutWorkloadRefGeneration(rollout, generation)
 
 	return nil
+}
+
+// Resolve verifies if given rollout has template reference and resolves pod template
+func (r *informerBasedTemplateResolver) Resolve(rollout *v1alpha1.Rollout) error {
+	gvk, info, ok, err := workloadRefKind(rollout)
+	if err != nil || !ok {
+		return err
+	}
+
+	informer, err := r.getInformer(gvk)
+	if err != nil {
+		return err
+	}
+	obj, err := informer.Lister().Get(fmt.Sprintf("%s/%s", rollout.Namespace, rollout.Spec.WorkloadRef.Name))
+	if err != nil {
+		return err
+	}
+	un, ok := obj.(*unstructured.Unstructured)
+	if !ok {
+		return fmt.Errorf("informer for %v must have unstructured object but had %v", gvk, obj)
+	}
+	return resolveFromWorkload(rollout, un, info)
 }
 
 // newInformerForGVK create an informer for a given group version kind

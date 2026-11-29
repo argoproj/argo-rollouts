@@ -381,26 +381,38 @@ func (c *rolloutContext) cleanupUnhealthyReplicas(oldRSs []*appsv1.ReplicaSet) (
 	return oldRSs, totalScaledDown, nil
 }
 
-func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) (int32, int32, error) {
-	desiredReplicaCount := int32(0)
+// scaleDownDelayPlan is what the scale-down delay means for one old ReplicaSet in one pass.
+type scaleDownDelayPlan struct {
+	// replicas is what the ReplicaSet is to have.
+	replicas int32
+	// counted says that the ReplicaSet counts against scaleDownDelayRevisionLimit.
+	counted bool
+	// addDeadline, if set, is the delay after which the ReplicaSet is to be scaled down: it is written on the
+	// ReplicaSet as its deadline and the Rollout is looked at again after it.
+	addDeadline *time.Duration
+	// requeueAfter, if set, is the time after which the Rollout is looked at again, because the deadline of
+	// the ReplicaSet passes before the next resync.
+	requeueAfter *time.Duration
+}
+
+// scaleDownDelayPlan decides what to do with an old ReplicaSet that is scaled up or has a deadline.
+// annotationedRSs is the number of ReplicaSets before it that count against scaleDownDelayRevisionLimit, and
+// rolloutReplicas what a ReplicaSet inside its delay is to have. It reads the Rollout and the ReplicaSet and
+// changes nothing.
+func (c *rolloutContext) scaleDownDelayPlan(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) scaleDownDelayPlan {
+	plan := scaleDownDelayPlan{}
 	scaleDownRevisionLimit := GetScaleDownRevisionLimit(c.rollout)
 	if !replicasetutil.HasScaleDownDeadline(rs) && *rs.Spec.Replicas > 0 {
 		// This ReplicaSet is scaled up but does not have a scale down deadline. Add one.
 		if annotationedRSs < scaleDownRevisionLimit {
-			annotationedRSs++
-			desiredReplicaCount = *rs.Spec.Replicas
+			plan.counted = true
+			plan.replicas = *rs.Spec.Replicas
 			scaleDownDelaySeconds := defaults.GetScaleDownDelaySecondsOrDefault(c.rollout)
-			err := c.addScaleDownDelay(rs, scaleDownDelaySeconds)
-			if err != nil {
-				return annotationedRSs, desiredReplicaCount, err
-			}
-			logCtx := logutil.WithRollout(c.rollout)
-			logCtx.Info("rollout enqueue due to scaleDownDelay v2")
-			c.enqueueRolloutAfter(c.rollout, scaleDownDelaySeconds)
+			plan.addDeadline = &scaleDownDelaySeconds
 		}
 	} else if replicasetutil.HasScaleDownDeadline(rs) {
-		annotationedRSs++
-		if annotationedRSs > scaleDownRevisionLimit {
+		plan.counted = true
+		if annotationedRSs+1 > scaleDownRevisionLimit {
 			c.log.Infof("At ScaleDownDelayRevisionLimit (%d) and scaling down the rest", scaleDownRevisionLimit)
 		} else {
 			remainingTime, err := replicasetutil.GetTimeRemainingBeforeScaleDownDeadline(rs)
@@ -409,16 +421,41 @@ func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotatione
 			} else if remainingTime != nil {
 				c.log.Infof("RS '%s' has not reached the scaleDownTime", rs.Name)
 				if *remainingTime < c.resyncPeriod {
-					logCtx := logutil.WithRollout(c.rollout)
-					logCtx.Info("rollout enqueue due to scaleDownDelay v3")
-					c.enqueueRolloutAfter(c.rollout, *remainingTime)
+					plan.requeueAfter = remainingTime
 				}
-				desiredReplicaCount = rolloutReplicas
+				plan.replicas = rolloutReplicas
 			}
 		}
 	}
+	return plan
+}
 
-	return annotationedRSs, desiredReplicaCount, nil
+// carryOutScaleDownDelay writes the deadline a scaleDownDelayPlan asks for on the ReplicaSet and asks for the
+// Rollout to be looked at again when the plan says so.
+func (c *rolloutContext) carryOutScaleDownDelay(rs *appsv1.ReplicaSet, plan scaleDownDelayPlan) error {
+	if plan.addDeadline != nil {
+		err := c.addScaleDownDelay(rs, *plan.addDeadline)
+		if err != nil {
+			return err
+		}
+		logCtx := logutil.WithRollout(c.rollout)
+		logCtx.Info("rollout enqueue due to scaleDownDelay v2")
+		c.enqueueRolloutAfter(c.rollout, *plan.addDeadline)
+	}
+	if plan.requeueAfter != nil {
+		logCtx := logutil.WithRollout(c.rollout)
+		logCtx.Info("rollout enqueue due to scaleDownDelay v3")
+		c.enqueueRolloutAfter(c.rollout, *plan.requeueAfter)
+	}
+	return nil
+}
+
+func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) (int32, int32, error) {
+	plan := c.scaleDownDelayPlan(rs, annotationedRSs, rolloutReplicas)
+	if plan.counted {
+		annotationedRSs++
+	}
+	return annotationedRSs, plan.replicas, c.carryOutScaleDownDelay(rs, plan)
 }
 
 // isReplicaSetReferenced returns if the given ReplicaSet is still being referenced by any of
