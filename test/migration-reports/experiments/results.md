@@ -1,14 +1,15 @@
 # The `experiments` package: replacing the fake-clientset tests
 
 The first package of Phase 4. The replacements are in place and the old
-tests are still there. Deleting them waits for a decision on the three tests
-that nothing replaces.
+tests are deleted: the maintainer accepted the three tests that nothing
+replaces, and the five old test files went in a commit that deletes and does
+nothing else. No file of the package imports a fake clientset.
 
 ## What replaces what
 
 | | |
 |---|---|
-| Old | 62 tests in `experiments/{analysisrun,conditions,controller,experiment,replicaset}_test.go`, which run one reconcile against two fake clientsets and compare the list of API calls and, in places, the patch |
+| Old, deleted | 62 tests in `experiments/{analysisrun,conditions,controller,experiment,replicaset}_test.go`, which ran one reconcile against two fake clientsets and compared the list of API calls and, in places, the patch |
 | New, unit | 10 tests in `experiments/logic_test.go`. They call the package's decisions with plain values: no clientset, no controller |
 | New, cluster | 26 tests in `test/e2e/experiment_controller_test.go`: 22 run by default, 4 are skipped as known failures of the controller. 9 of the 22 fail calls of the controller or look at what it writes, and need the controller inside the test binary |
 | Production code | `replicaSetsByTemplate` is a function of its own, so that it can be tested (no change in behaviour). One defect is fixed, see below |
@@ -61,7 +62,7 @@ times; the times of the InvalidSpec condition.
 
 ## The three dropped tests
 
-They need a decision before the old files are deleted.
+Accepted as dropped by the maintainer, 2026-11-29.
 
 | Test | Why nothing replaces it |
 |---|---|
