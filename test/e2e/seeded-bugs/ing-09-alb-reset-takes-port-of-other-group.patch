@@ -1,0 +1,13 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..6c7a684a 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -88,7 +88,7 @@ func getResetALBActionStr(ingress *ingressutil.Ingress, action string) (string,
+ 
+ 	var port string
+ 	for _, tg := range previousAction.ForwardConfig.TargetGroups {
+-		if tg.ServiceName == service {
++		if tg.ServiceName != service {
+ 			port = tg.ServicePort
+ 		}
+ 	}

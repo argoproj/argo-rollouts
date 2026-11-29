@@ -1,0 +1,13 @@
+diff --git a/ingress/ingress.go b/ingress/ingress.go
+index aaffc621..ba1445ca 100644
+--- a/ingress/ingress.go
++++ b/ingress/ingress.go
+@@ -67,7 +67,7 @@ func rolloutsByIngressIndexers() cache.Indexers {
+ 	return cache.Indexers{
+ 		ingressIndexName: func(obj any) ([]string, error) {
+ 			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
+-				return ingressutil.GetRolloutIngressKeys(ro), nil
++				return []string{}, nil
+ 			}
+ 			return []string{}, nil
+ 		},

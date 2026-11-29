@@ -1,0 +1,40 @@
+# Unit test of service/ -> reason its body is allowed to differ from the
+# baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir service -renames "" \
+#     -exceptions test/migration-reports/service/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# The 8 tests of the package kept their names, and 7 their bodies. What
+# changed is the function they all call, newFakeServiceController: it used
+# to build the Controller with NewController on two fake clientsets with
+# informers, and now builds one that has no clientset. The two calls to the
+# API server that a sync makes, the read of a Rollout and the patch of a
+# Service, are functions of the Controller; the fixture writes down what was
+# asked, in the form the tests always read it in (the actions of client-go's
+# testing package).
+#
+# What the tests lose with that, all 8 of them, and where it is asserted now:
+#
+# - NewController is not run by them any more. That it wires the Controller
+#   (the lister, the index of Rollouts and its registration on the informer,
+#   the clientsets, the queues) is asserted by TestNewController, which is
+#   new (service/newcontroller_test.go).
+# - The fake clientset applied the patch it was sent, and refused one that
+#   was not JSON or did not fit a Service. The tests compare the patch with
+#   the constant the controller sends; TestRemovePatches, which is new,
+#   applies both constants to a Service.
+# - The line of the controller that sends each call (two closures in
+#   NewController) is not run by a unit test. A mistake inside one, such as
+#   the wrong patch type or the read in the wrong namespace, can only be
+#   caught on a cluster, by the tests of
+#   test/e2e/service_controller_test.go. The patches svc-08, svc-09, svc-19,
+#   svc-20 and svc-24 are mistakes of that kind;
+#   test/migration-reports/service/seeded-bugs.md says which test catches
+#   which.
+TestSyncMissingServiceInCache: >-
+  The test is about a Service that is in the controller's cache and gone
+  from the API server. Old: the Controller's clientset was replaced by an
+  empty fake one, so that the patch was answered NotFound. New: the fixture
+  is told that the Service is gone (kubeclient.gone = true), and answers the
+  patch with NotFound. The assertion, that the sync returns no error, is
+  unchanged.

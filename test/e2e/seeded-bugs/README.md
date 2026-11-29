@@ -198,3 +198,77 @@ and `e2e_test_options` set to `-run Analysis`.
 | `ana-28-status-write-at-deletion-mark` | `analysis/controller.go` | [S4] The sync of a run that is marked for deletion writes its status once. |
 | `ana-29-requeue-without-the-run` | `analysis/analysis.go` | [M10] The requeue for the next measurement is asked for without the run. |
 | `ana-30-completion-event-without-the-run` | `analysis/analysis.go` | [M12] The event that a run has ended is recorded about no object. |
+
+## The patches for the service controller (`svc-*`)
+
+These were written when the unit tests of the `service` package were taken
+off the fake clientset and the tests in `test/e2e/service_controller_test.go`
+were added. Each was run against the unit tests as they are upstream,
+against the unit tests as they are now, and against the e2e tests; the table
+of which caught which is in `test/migration-reports/service/seeded-bugs.md`.
+They have no result in the `killmatrix` baseline.
+
+To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
+and `e2e_test_options` set to `-run Service`.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `svc-01-service-without-hash-not-skipped` | `service/service.go` | A Service without a hash in its selector is treated like one with: an orphaned one gets the clean-up patch. |
+| `svc-02-rollout-enqueued-without-check` | `service/service.go` | The Rollout a Service names is enqueued whether or not it names the Service, so the Service is never cleaned. |
+| `svc-03-rollout-from-index-not-enqueued` | `service/service.go` | A Service without the annotation never makes the Rollout that names it reconcile. |
+| `svc-04-patch-of-missing-service-is-error` | `service/service.go` | A clean-up patch for a Service that is gone is an error, so it is tried again and again. |
+| `svc-05-annotated-service-keeps-hash` | `service/service.go` | A Service with the annotation gets the patch that removes the annotation only: its selector keeps the hash. |
+| `svc-06-missing-service-is-error` | `service/service.go` | The sync of a Service that is gone returns an error. |
+| `svc-07-named-rollout-not-enqueued` | `service/service.go` | A Service with the annotation never makes its Rollout reconcile. |
+| `svc-08-rollout-read-namespace-and-name-swapped` | `service/service.go` | The read of the Rollout asks for the namespace as the name and the name as the namespace. |
+| `svc-09-clean-up-patch-not-sent` | `service/service.go` | The patch that cleans a Service is not sent. |
+| `svc-10-index-has-no-keys` | `service/service.go` | The index of Rollouts by Service is empty. |
+| `svc-11-clean-up-patch-is-empty` | `service/service.go` | The patch that cleans a Service changes nothing. |
+| `svc-12-annotation-ignored` | `service/service.go` | The annotation that names the Rollout is ignored; the Rollout is looked for in the index only. |
+| `svc-13-index-not-registered` | `service/service.go` | [S-W1] NewController does not put the index of Rollouts by Service on the informer. |
+| `svc-14-services-lister-not-set` | `service/service.go` | [S-W2] NewController leaves the Controller without its lister of Services. |
+| `svc-15-rollouts-index-not-set` | `service/service.go` | [S-W3] NewController leaves the Controller without the index of Rollouts. |
+| `svc-16-kube-clientset-not-set` | `service/service.go` | [S-W4] NewController leaves the Controller without the clientset it patches Services with. |
+| `svc-17-argoproj-clientset-not-set` | `service/service.go` | [S-W5] NewController leaves the Controller without the clientset it reads Rollouts with. |
+| `svc-18-service-queue-not-set` | `service/service.go` | [S-W6] NewController leaves the Controller without its queue of Services. |
+| `svc-19-patch-sent-as-json-patch` | `service/service.go` | [S-C1] The clean-up patch is sent as a JSON patch, which it is not. |
+| `svc-20-rollout-read-in-another-namespace` | `service/service.go` | [S-C3] The Rollout is read in another namespace than the Service's. |
+| `svc-21-annotation-patch-not-json` | `service/service.go` | [S-P1] The patch for a Service without the annotation is not valid JSON. |
+| `svc-22-clean-up-patch-not-json` | `service/service.go` | [S-P2] The patch that cleans a Service is not valid JSON. |
+| `svc-23-clean-up-patch-removes-ports` | `service/service.go` | [S-P4] The patch that cleans a Service removes its ports instead of the hash. |
+| `svc-24-clean-up-sent-as-update` | `service/service.go` | [S-C9] The clean-up is sent as an update with an empty Service in place of a patch. |
+
+## The patches for the ingress controller (`ing-*`)
+
+These were written when the unit tests of the `ingress` package were taken
+off the fake clientset and the tests in `test/e2e/ingress_controller_test.go`
+were added. Each was run against the unit tests as they are upstream,
+against the unit tests as they are now, and against the e2e tests; the table
+of which caught which is in `test/migration-reports/ingress/seeded-bugs.md`.
+They have no result in the `killmatrix` baseline.
+
+To run them, dispatch the workflow with `e2e_seeded_bugs` set to their names
+and `e2e_test_options` set to `-run Ingress`.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `ing-01-missing-ingress-is-error` | `ingress/ingress.go` | The sync of an Ingress that is gone returns an error. |
+| `ing-02-nginx-rollout-not-enqueued` | `ingress/ingress.go` | A change to an nginx Ingress does not make the Rollout that uses it reconcile. |
+| `ing-03-ingress-without-class-taken-for-nginx` | `ingress/ingress.go` | An Ingress without a class is treated as an nginx Ingress. |
+| `ing-04-alb-rollout-not-enqueued` | `ingress/alb.go` | A change to an ALB Ingress does not make the Rollout that manages it reconcile. |
+| `ing-05-alb-not-reset-when-rollout-is-gone` | `ingress/alb.go` | The ALB action of a Rollout that is gone is not reset. |
+| `ing-06-alb-managed-annotation-kept` | `ingress/alb.go` | After a reset the annotation that lists what is managed stays, empty. |
+| `ing-07-alb-reset-to-weight-zero` | `ingress/alb.go` | A reset action sends nothing to the stable Service. |
+| `ing-08-alb-reset-drops-stickiness` | `ingress/alb.go` | A reset action loses the stickiness the action had. |
+| `ing-09-alb-reset-takes-port-of-other-group` | `ingress/alb.go` | A reset action takes its port from a target group of another Service. |
+| `ing-10-alb-unreadable-managed-annotation-is-error` | `ingress/alb.go` | A managed annotation that is not JSON is an error of the sync, so it is tried again and again. |
+| `ing-11-index-has-no-keys` | `ingress/ingress.go` | The index of Rollouts by Ingress is empty. |
+| `ing-12-alb-reset-although-rollout-exists` | `ingress/alb.go` | The ALB action is reset although the Rollout that manages it exists. |
+| `ing-13-index-not-registered` | `ingress/ingress.go` | [I-W1] NewController does not put the index of Rollouts by Ingress on the informer. |
+| `ing-14-wrapper-not-set` | `ingress/ingress.go` | [I-W2] NewController leaves the Controller without its way to Ingresses. |
+| `ing-15-alb-classes-not-set` | `ingress/ingress.go` | [I-W3] NewController leaves the Controller without the classes of ALB Ingresses. |
+| `ing-16-classes-swapped` | `ingress/ingress.go` | [I-W5] NewController takes the ALB classes for the nginx classes and the other way round. |
+| `ing-17-rollouts-index-not-set` | `ingress/ingress.go` | [I-W6] NewController leaves the Controller without the index of Rollouts. |
+| `ing-18-ingress-queue-not-set` | `ingress/ingress.go` | [I-W7] NewController leaves the Controller without its queue of Ingresses. |
+| `ing-19-update-in-another-namespace` | `ingress/alb.go` | [I-U1] The reset of an ALB Ingress is sent to another namespace than the Ingress's. |
+| `ing-20-update-without-name` | `ingress/alb.go` | [I-U2] The reset of an ALB Ingress is sent as an Ingress with the spec and the annotations and no name. |

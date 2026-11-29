@@ -1,0 +1,13 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..0f55539d 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -20,7 +20,7 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
+ 	annotations := ingress.GetAnnotations()
+ 	managedActions, err := ingressutil.NewManagedALBAnnotations(annotations[ingressutil.ManagedAnnotations])
+ 	if err != nil {
+-		return nil
++		return err
+ 	}
+ 	actionHasExistingRollout := map[string]bool{}
+ 	for i := range rollouts {

@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..36246ea3 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -98,7 +98,7 @@ func rolloutsByServiceIndexers() cache.Indexers {
+ 	return cache.Indexers{
+ 		serviceIndexName: func(obj any) (strings []string, e error) {
+ 			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
+-				return serviceutil.GetRolloutServiceKeys(ro), nil
++				return []string{}, nil
+ 			}
+ 			return []string{}, nil
+ 		},

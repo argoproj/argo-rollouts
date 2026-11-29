@@ -1,4 +1,5 @@
 analysis/analysis.go
+  55-56     1 stmt  TestNewControllerSharedSecretMode
   234-236   2 stmt  TestGenerateMetricTasksHonorInitialDelay
   250-252   1 stmt  TestGenerateMetricTasksNoIntervalOrCount
   280-283   2 stmt  TestCalculateNextReconcileTimeInitialDelay
@@ -15,5 +16,6 @@ analysis/analysis.go
   760-761   2 stmt  TestCalculateNextReconcileTimeInterval
   869-871   1 stmt  TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt
 analysis/controller.go
-  108-110   1 stmt  TestResolveArgsDefaultsEmptyModeToLabelFilter
-the old tests execute 290 blocks (502 statements); 16 blocks (24 statements) of those are executed by none of the new profiles
+  109-111   1 stmt  TestNewControllerSharedSecretMode, TestResolveArgsDefaultsEmptyModeToLabelFilter
+  112-115   2 stmt  TestNewControllerSharedSecretMode
+the old tests execute 292 blocks (505 statements); 18 blocks (27 statements) of those are executed by none of the new profiles

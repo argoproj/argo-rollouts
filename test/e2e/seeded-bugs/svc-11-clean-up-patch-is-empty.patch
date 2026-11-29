@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..1fb0c3c1 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -225,7 +225,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 
+ 	patch := generateRemovePatch(svc)
+ 	if patch != "" {
+-		err = c.patchService(ctx, svc.Namespace, svc.Name, []byte(patch))
++		err = c.patchService(ctx, svc.Namespace, svc.Name, []byte("{}"))
+ 		if err != nil {
+ 			if k8serrors.IsNotFound(err) {
+ 				return nil

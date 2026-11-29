@@ -1,0 +1,13 @@
+diff --git a/ingress/ingress.go b/ingress/ingress.go
+index aaffc621..fe2b4fa4 100644
+--- a/ingress/ingress.go
++++ b/ingress/ingress.go
+@@ -146,7 +146,7 @@ func (c *Controller) syncIngress(ctx context.Context, key string) error {
+ 			// a primary ingress was deleted, simply ignore the event
+ 			log.WithField(logutil.IngressKey, key).Warn("primary ingress has been deleted")
+ 		}
+-		return nil
++		return err
+ 	}
+ 	rollouts, err := c.getRolloutsByIngress(ingress.GetNamespace(), ingress.GetName())
+ 	if err != nil {

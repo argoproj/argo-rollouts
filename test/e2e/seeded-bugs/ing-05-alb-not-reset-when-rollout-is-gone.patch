@@ -1,0 +1,13 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..2baacb25 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -55,7 +55,7 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
+ 			}
+ 		}
+ 	}
+-	if !modified {
++	if !modified || len(rollouts) == 0 {
+ 		return nil
+ 	}
+ 	newAnnotations := newIngress.GetAnnotations()

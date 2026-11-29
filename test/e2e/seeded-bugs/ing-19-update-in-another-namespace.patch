@@ -1,0 +1,13 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..42094b0c 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -67,7 +67,7 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
+ 	// delete leftovers from old implementation ManagedActionsAnnotation
+ 	delete(newAnnotations, ingressutil.ManagedActionsAnnotation)
+ 	newIngress.SetAnnotations(newAnnotations)
+-	_, err = c.ingressWrapper.Update(ctx, ingress.GetNamespace(), newIngress)
++	_, err = c.ingressWrapper.Update(ctx, "other", newIngress)
+ 	return err
+ }
+ 

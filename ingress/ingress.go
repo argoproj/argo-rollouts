@@ -61,6 +61,19 @@ type IngressWrapper interface {
 	Update(ctx context.Context, namespace string, ingress *ingressutil.Ingress) (*ingressutil.Ingress, error)
 }
 
+// rolloutsByIngressIndexers is the index the controller keeps of the Rollouts
+// in its cache: by the Ingresses each of them names.
+func rolloutsByIngressIndexers() cache.Indexers {
+	return cache.Indexers{
+		ingressIndexName: func(obj any) ([]string, error) {
+			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
+				return ingressutil.GetRolloutIngressKeys(ro), nil
+			}
+			return []string{}, nil
+		},
+	}
+}
+
 // NewController returns a new ingress controller
 func NewController(cfg ControllerConfig) *Controller {
 
@@ -75,14 +88,7 @@ func NewController(cfg ControllerConfig) *Controller {
 		nginxClasses:     cfg.NGINXClasses,
 	}
 
-	kubectlutil.CheckErr(cfg.RolloutsInformer.Informer().AddIndexers(cache.Indexers{
-		ingressIndexName: func(obj any) ([]string, error) {
-			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
-				return ingressutil.GetRolloutIngressKeys(ro), nil
-			}
-			return []string{}, nil
-		},
-	}))
+	kubectlutil.CheckErr(cfg.RolloutsInformer.Informer().AddIndexers(rolloutsByIngressIndexers()))
 
 	cfg.IngressWrap.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj any) {

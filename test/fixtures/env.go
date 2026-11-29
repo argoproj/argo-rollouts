@@ -443,6 +443,26 @@ func (e *Test) ControllerLog() []string {
 	return inProcess.hook.lines(e.namespace)
 }
 
+// ExpectNoControllerSyncErrors fails the test when the controller has logged
+// a sync that ended in an error for an object in this test's namespace, among
+// the last 200 lines it logged about the namespace. A test that asserts that
+// the controller left an object as it was calls it: a sync that fails and is
+// tried again for ever leaves the object as it was, too.
+//
+// With the controller outside the test binary there is no log to read, and
+// this checks nothing.
+func (e *Test) ExpectNoControllerSyncErrors() {
+	e.t.Helper()
+	if inProcess == nil {
+		return
+	}
+	for _, line := range inProcess.hook.lines(e.namespace) {
+		if strings.Contains(line, "syncHandler error") {
+			e.t.Errorf("a sync of the controller ended in an error: %s", line)
+		}
+	}
+}
+
 // summarizeWrites says how many writes there were, and of which kind, most
 // frequent first.
 func summarizeWrites(writes []APICall) string {

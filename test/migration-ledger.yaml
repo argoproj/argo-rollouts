@@ -406,3 +406,125 @@ analysis:
       refuses.
   TestRun:
     unit: analysis:TestRun
+
+# The unit tests of service/ stay, all 8, under their names, 7 of them with
+# the bodies they have upstream. They no longer use a fake clientset: see
+# test/migration-reports/service/body-exceptions.yaml. A row that also names
+# a scenario has that behaviour, as far as it shows from outside, asserted
+# on a cluster as well. A row that names a second unit test names one that
+# is new (service/newcontroller_test.go) and asserts what the test used to
+# show by the way and no longer does: that NewController wires the
+# Controller, and that the patches can be applied to a Service.
+service:
+  # service/service_test.go
+  TestGenerateRemovePatch:
+    unit: service:TestGenerateRemovePatch
+  TestSyncMissingService:
+    unit: service:TestSyncMissingService
+  TestSyncMissingServiceInCache:
+    unit: service:TestSyncMissingServiceInCache
+  TestSyncServiceNotReferencedByRollout:
+    unit: service:TestSyncServiceNotReferencedByRollout, service:TestRemovePatches
+    scenario: test/e2e:TestServicesNobodyManages
+    note: >-
+      The unit test compares the patch with the constant the controller
+      sends. The fake clientset also applied it, and refused one that was
+      not a patch of a Service; TestRemovePatches applies both constants.
+      The scenario reads the Service afterwards: it keeps its selector, hash
+      included, and no sync of the controller ended in an error.
+  TestSyncServiceWithNoManagedBy:
+    unit: service:TestSyncServiceWithNoManagedBy, service:TestNewController
+    scenario: test/e2e:TestServiceRepairedByItsRollout
+    note: >-
+      The unit test asserts that nothing is written and nothing is read, for
+      a blue-green Rollout that the index has. Neither shows from outside.
+      The scenario shows what the lookup in the index is for, with a canary
+      Rollout: a Service without the annotation whose selector was changed
+      gets both back from its Rollout. That NewController puts the index on
+      the informer, which this test showed while its fixture called
+      NewController, is asserted by TestNewController.
+  TestSyncServiceWithManagedByWithNoRolloutReference:
+    unit: service:TestSyncServiceWithManagedByWithNoRolloutReference, service:TestRemovePatches
+    scenario: test/e2e:TestServicesNobodyManages
+    note: >-
+      The scenario's Service "disowned" is this case: it names a Rollout
+      that exists and does not name it. Its Service "orphan" names a Rollout
+      that does not exist, which no unit test has.
+  TestSyncServiceReferencedByRollout:
+    unit: service:TestSyncServiceReferencedByRollout
+    scenario: test/e2e:TestServiceRepairedByItsRollout, test/e2e:TestServiceOfAnotherInstanceIsLeftAlone
+    note: >-
+      The unit test asserts that the Rollout is enqueued. The first scenario
+      shows it by its effect, for a Rollout the controller has in its cache;
+      the second has a Rollout the controller has to ask the API server for,
+      and asserts that the Service is left as it is.
+  TestRun:
+    unit: service:TestRun, service:TestNewController
+    note: >-
+      The test starts and stops the controller and asserts nothing. While
+      its fixture called NewController it failed for a Controller without a
+      queue; TestNewController asserts the queue.
+
+# The unit tests of ingress/ stay, all 12, with the bodies they have upstream.
+# What changed is the function they call for their Controller: it no longer
+# builds it on two fake clientsets with informers. The controller reaches
+# Ingresses through an interface of two methods, which the fixture now
+# implements itself; the Rollout is in the controller's own index over a
+# store in memory. Nothing in the tests uses a fake clientset. A row that
+# also names a scenario has that behaviour, as far as it shows from outside,
+# asserted on a cluster as well (test/e2e/ingress_controller_test.go). Every
+# one of the 12 also showed, while its fixture called NewController, that
+# NewController wires the Controller; ingress:TestNewController, which is
+# new (ingress/newcontroller_test.go), asserts that now. It is named on the
+# rows of the two tests that showed nothing else or showed the index.
+ingress:
+  # ingress/alb_test.go
+  TestInvalidManagedALBActions:
+    unit: ingress:TestInvalidManagedALBActions
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+    note: >-
+      The unit test has a Rollout that names the Ingress, and asserts that
+      it is not enqueued and nothing is updated. The scenario's Ingress
+      "managed-not-json" has no Rollout: it is left as it is, which is the
+      case of TestInvalidPreviousALBActionAnnotationKey. With a Rollout the
+      case is asserted by the unit test only.
+  TestInvalidPreviousALBActionAnnotationValue:
+    unit: ingress:TestInvalidPreviousALBActionAnnotationValue
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+  TestInvalidPreviousALBActionAnnotationKey:
+    unit: ingress:TestInvalidPreviousALBActionAnnotationKey
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+    note: >-
+      The scenario's Ingress "managed-not-json" is this case.
+  TestResetActionFailureFindNoPort:
+    unit: ingress:TestResetActionFailureFindNoPort
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+  TestALBIngressNoModifications:
+    unit: ingress:TestALBIngressNoModifications, ingress:TestNewController
+  TestALBIngressResetAction:
+    unit: ingress:TestALBIngressResetAction
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+  TestALBIngressResetActionWithStickyConfig:
+    unit: ingress:TestALBIngressResetActionWithStickyConfig
+    scenario: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+  # ingress/ingress_test.go
+  TestSyncMissingIngress:
+    unit: ingress:TestSyncMissingIngress
+  TestSyncIngressNotReferencedByRollout:
+    unit: ingress:TestSyncIngressNotReferencedByRollout
+  TestSyncIngressReferencedByRollout:
+    unit: ingress:TestSyncIngressReferencedByRollout
+    scenario: test/e2e:TestIngressRepairedByItsRollout
+    note: >-
+      The unit test has a Rollout with one stable Ingress and one with
+      several, and Ingresses whose class is in ingressClassName. The
+      scenario has one stable Ingress with the class in the annotation, and
+      adds what no unit test has: a change to the canary Ingress.
+  TestSkipIngressWithNoClass:
+    unit: ingress:TestSkipIngressWithNoClass
+  TestRun:
+    unit: ingress:TestRun, ingress:TestNewController
+    note: >-
+      The test starts and stops the controller and asserts nothing. While
+      its fixture called NewController it failed for a Controller without a
+      queue; TestNewController asserts the queue.

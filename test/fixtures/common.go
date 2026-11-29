@@ -551,13 +551,39 @@ func (c *Common) yamlBytes(text string) []byte {
 	return yamlBytes
 }
 
+// ApplyManifestsOfAnotherInstance applies the YAML like ApplyManifests, but
+// with the instance ID of a controller that does not exist in place of the
+// one of the controller of the e2e tests. To that controller a Rollout
+// applied this way is the Rollout of another controller: it is not in its
+// cache and it does not reconcile it. Nor does any other controller of the
+// cluster, with or without an instance ID of its own.
+func (c *Common) ApplyManifestsOfAnotherInstance(text string) {
+	c.t.Helper()
+	for _, obj := range c.parseTextToObjects(text) {
+		c.applyObjectAs(obj, otherInstanceID())
+	}
+}
+
+// otherInstanceID is an instance ID that is not the one of the controller of
+// the e2e tests, which may have none.
+func otherInstanceID() string {
+	if E2ELabelValueInstanceID == "" {
+		return "another-instance"
+	}
+	return E2ELabelValueInstanceID + "-other"
+}
+
 func (c *Common) applyObject(obj *unstructured.Unstructured) {
+	c.applyObjectAs(obj, E2ELabelValueInstanceID)
+}
+
+func (c *Common) applyObjectAs(obj *unstructured.Unstructured, instanceID string) {
 	labels := obj.GetLabels()
 	if labels == nil {
 		labels = make(map[string]string)
 	}
-	if E2ELabelValueInstanceID != "" {
-		labels[rov1.LabelKeyControllerInstanceID] = E2ELabelValueInstanceID
+	if instanceID != "" {
+		labels[rov1.LabelKeyControllerInstanceID] = instanceID
 	}
 	testNameSplit := strings.SplitN(c.t.Name(), "/", 2)
 	if len(testNameSplit) > 1 {

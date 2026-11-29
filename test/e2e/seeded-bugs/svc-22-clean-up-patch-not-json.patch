@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..2aec2bf2 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -45,7 +45,7 @@ const (
+ 			"` + v1alpha1.ManagedByRolloutsKey + `": null
+ 		}
+ 	},
+-	"spec": {
++	"spec" {
+ 		"selector": {
+ 			"` + v1alpha1.DefaultRolloutUniqueLabelKey + `": null
+ 		}

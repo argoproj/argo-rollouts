@@ -19,3 +19,5 @@ TestExperimentReplicaSetMissingFromCacheGetError
 TestAnalysisRunTTLDeleteError
 TestAnalysisRunCompletedIsLeftAlone
 TestAnalysisRunStatusWriteError
+# The same for the service controller (service_controller_test.go).
+TestServiceCleanUpIsRetried

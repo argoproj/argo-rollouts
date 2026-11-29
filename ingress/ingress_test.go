@@ -11,19 +11,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	extensionsv1beta1 "k8s.io/api/extensions/v1beta1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	kubeinformers "k8s.io/client-go/informers"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-rollouts/controller/metrics"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
-	informers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 )
 
@@ -99,54 +96,95 @@ func newNginxIngressWithAnnotation(name string, port int, serviceName string) *e
 	}
 }
 
-func newFakeIngressControllerMultiIngress(t *testing.T, ing []*extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *k8sfake.Clientset, map[string]int) {
+// apiCalls is what the Controller asked the API server to change, written
+// down as actions of client-go's testing package, which is how the tests read
+// them. Nothing stands behind it: there is no clientset in these tests.
+type apiCalls struct {
+	actions []k8stesting.Action
+}
+
+func (c *apiCalls) Actions() []k8stesting.Action {
+	return c.actions
+}
+
+// ingressStore is the Controller's way to Ingresses in these tests, in place
+// of a cache of an informer and a clientset: it finds an Ingress in its list
+// and writes an update down. It refuses the updates an API server refuses
+// before it looks at anything else, as the fake clientset did: one whose
+// object is not of the namespace of the request, and one of an Ingress that
+// does not exist.
+type ingressStore struct {
+	ingresses []*extensionsv1beta1.Ingress
+	calls     *apiCalls
+}
+
+func (s ingressStore) GetCached(namespace, name string) (*ingressutil.Ingress, error) {
+	for _, ing := range s.ingresses {
+		if ing.Namespace == namespace && ing.Name == name {
+			return ingressutil.NewLegacyIngress(ing), nil
+		}
+	}
+	return nil, k8serrors.NewNotFound(extensionsv1beta1.Resource("ingresses"), name)
+}
+
+func (s ingressStore) Update(ctx context.Context, namespace string, ingress *ingressutil.Ingress) (*ingressutil.Ingress, error) {
+	legacy, err := ingress.GetExtensionsIngress()
+	if err != nil {
+		return nil, err
+	}
+	s.calls.actions = append(s.calls.actions, k8stesting.NewUpdateAction(extensionsv1beta1.SchemeGroupVersion.WithResource("ingresses"), namespace, legacy))
+	if legacy.Namespace != namespace {
+		return nil, k8serrors.NewBadRequest(fmt.Sprintf("the namespace of the object (%q) does not match the namespace of the request (%q)", legacy.Namespace, namespace))
+	}
+	if _, err := s.GetCached(namespace, legacy.Name); err != nil {
+		return nil, err
+	}
+	return ingress, nil
+}
+
+func newFakeIngressControllerMultiIngress(t *testing.T, ing []*extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *apiCalls, map[string]int) {
 	return underlyingControllerBuilder(t, ing, rollout)
 }
 
-func newFakeIngressController(t *testing.T, ing *extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *k8sfake.Clientset, map[string]int) {
+func newFakeIngressController(t *testing.T, ing *extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *apiCalls, map[string]int) {
 	return underlyingControllerBuilder(t, []*extensionsv1beta1.Ingress{ing}, rollout)
 }
 
-func underlyingControllerBuilder(t *testing.T, ing []*extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *k8sfake.Clientset, map[string]int) {
+// underlyingControllerBuilder returns a Controller that has no clientset and
+// no informer, for a cluster that has the Ingresses and the Rollout, if they
+// are given, and nothing else. The Rollout is in the index of Rollouts by
+// Ingress, which is the index of the real controller over a store in
+// memory. The second result has the updates of Ingresses the Controller
+// asked for; the third counts the Rollouts it asked to be reconciled, by
+// key.
+func underlyingControllerBuilder(t *testing.T, ing []*extensionsv1beta1.Ingress, rollout *v1alpha1.Rollout) (*Controller, *apiCalls, map[string]int) {
 	t.Helper()
-	client := fake.NewSimpleClientset()
-	if rollout != nil {
-		client = fake.NewSimpleClientset(rollout)
-	}
-	kubeclient := k8sfake.NewSimpleClientset()
-	if ing != nil {
-		var x []runtime.Object
-		for _, i := range ing {
-			if i != nil {
-				x = append(x, i)
-			}
+	kubeclient := &apiCalls{}
+	store := ingressStore{calls: kubeclient}
+	for _, i := range ing {
+		if i != nil {
+			store.ingresses = append(store.ingresses, i)
 		}
-		kubeclient = k8sfake.NewSimpleClientset(x...)
 	}
-	i := informers.NewSharedInformerFactory(client, 0)
-	k8sI := kubeinformers.NewSharedInformerFactory(kubeclient, 0)
-	ingressWrap, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeExtensions, kubeclient, k8sI)
-	if err != nil {
-		t.Fatal(err)
+	rolloutsIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, rolloutsByIngressIndexers())
+	if rollout != nil {
+		if err := rolloutsIndexer.Add(rollout); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	rolloutWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
-	ingressWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Ingresses")
-
-	c := NewController(ControllerConfig{
-		Client:           kubeclient,
-		IngressWrap:      ingressWrap,
-		IngressWorkQueue: ingressWorkqueue,
-
-		RolloutsInformer: i.Argoproj().V1alpha1().Rollouts(),
-		RolloutWorkQueue: rolloutWorkqueue,
-		ALBClasses:       []string{"alb"},
-		NGINXClasses:     []string{"nginx"},
-		MetricsServer: metrics.NewMetricsServer(metrics.ServerConfig{
+	c := &Controller{
+		rolloutsIndexer:  rolloutsIndexer,
+		ingressWrapper:   store,
+		ingressWorkqueue: workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Ingresses"),
+		// The server is not started: it is where a sync counts itself.
+		metricServer: metrics.NewMetricsServer(metrics.ServerConfig{
 			Addr:               "localhost:8080",
 			K8SRequestProvider: &metrics.K8sRequestsCountProvider{},
 		}),
-	})
+		albClasses:   []string{"alb"},
+		nginxClasses: []string{"nginx"},
+	}
 	enqueuedObjects := map[string]int{}
 	var enqueuedObjectsLock sync.Mutex
 	c.enqueueRollout = func(obj any) {
@@ -163,17 +201,6 @@ func underlyingControllerBuilder(t *testing.T, ing []*extensionsv1beta1.Ingress,
 		}
 		count++
 		enqueuedObjects[key] = count
-	}
-
-	if ing != nil {
-		for _, i := range ing {
-			if i != nil {
-				k8sI.Extensions().V1beta1().Ingresses().Informer().GetIndexer().Add(i)
-			}
-		}
-	}
-	if rollout != nil {
-		i.Argoproj().V1alpha1().Rollouts().Informer().GetIndexer().Add(rollout)
 	}
 	return c, kubeclient, enqueuedObjects
 }

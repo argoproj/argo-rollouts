@@ -674,6 +674,43 @@ func (w *When) WaitFor(what string, condition func(w *When) bool) *When {
 	}
 }
 
+// WaitForUnchanged waits until what state returns has been the same for the
+// given time, looking four times a second. It fails the test when that does
+// not happen within E2E_WAIT_TIMEOUT.
+//
+// A test calls it before it changes an object behind the back of a Rollout
+// that is to be at rest, with the resource versions of the Rollout and of the
+// objects the Rollout writes to as the state. "Healthy" is not "at rest": a
+// Rollout goes on writing to its Services and Ingresses after it is Healthy,
+// and each of those writes makes it reconcile once more. A change made in
+// between can be put right by a reconcile that was coming anyway, and the
+// test then says nothing about what the change set off. Unlike
+// WaitForControllerQuiet this needs no controller inside the test binary. It
+// cannot see a reconcile that is queued and writes nothing; such a reconcile
+// is over in less than the time given here unless the controller is far
+// behind.
+func (w *When) WaitForUnchanged(what string, unchanged time.Duration, state func(w *When) string) *When {
+	w.t.Helper()
+	w.log.Infof("Waiting for %s to be unchanged for %v", what, unchanged)
+	start := time.Now()
+	var last string
+	var since time.Time
+	for {
+		var now string
+		w.guard(func() { now = state(w) })
+		if since.IsZero() || now != last {
+			last, since = now, time.Now()
+		} else if time.Since(since) >= unchanged {
+			w.log.Infof("%s unchanged for %v, %v after the wait began", what, unchanged, time.Since(start).Truncate(time.Second))
+			return w
+		}
+		if time.Since(start) > E2EWaitTimeout {
+			w.t.Fatalf("timeout after %v waiting for %s to be unchanged for %v", E2EWaitTimeout, what, unchanged)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 // WaitForControllerQuiet waits until the controller has made no write to the
 // API server in the test's namespace for the given time: until it is done with
 // what it has to do, for now. A write that a fault made fail counts as a

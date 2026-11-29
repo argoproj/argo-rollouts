@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..12a59148 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -33,7 +33,7 @@ import (
+ const (
+ 	// serviceIndexName is the index by which Service resources are cached
+ 	serviceIndexName    = "byService"
+-	removeSelectorPatch = `{"metadata": {
++	removeSelectorPatch = `{"metadata" {
+ 		"annotations": {
+ 			"` + v1alpha1.ManagedByRolloutsKey + `": null
+ 		}

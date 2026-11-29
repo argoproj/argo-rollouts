@@ -1,0 +1,12 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..cc74a658 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -204,7 +204,6 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 		rollout, err := c.getRollout(ctx, svc.Namespace, rolloutName)
+ 		if err == nil {
+ 			if serviceutil.CheckRolloutForService(rollout, svc) {
+-				c.enqueueRollout(rollout)
+ 				return nil
+ 			}
+ 		}

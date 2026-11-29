@@ -1,0 +1,12 @@
+diff --git a/ingress/ingress.go b/ingress/ingress.go
+index aaffc621..d834f4cf 100644
+--- a/ingress/ingress.go
++++ b/ingress/ingress.go
+@@ -84,7 +84,6 @@ func NewController(cfg ControllerConfig) *Controller {
+ 
+ 		ingressWorkqueue: cfg.IngressWorkQueue,
+ 		metricServer:     cfg.MetricsServer,
+-		albClasses:       cfg.ALBClasses,
+ 		nginxClasses:     cfg.NGINXClasses,
+ 	}
+ 

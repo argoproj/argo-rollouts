@@ -32,3 +32,11 @@ TestAnalysisRunSecretReadErrorIsRetried
 TestAnalysisRunSecretNotInMetricMetadata
 TestAnalysisRunDryRunWildcard
 TestAnalysisRunConsecutiveSuccessLimitNotReached
+
+# Known failures of the service controller, as above.
+TestServiceKeepsItsSelectorWhenTheRolloutCannotBeRead
+TestServiceWithoutHashIsRepaired
+
+# Known failures of the ingress controller, as above.
+TestIngressCanaryIngressRecreated
+TestIngressALBOfAnotherInstanceIsLeftAlone

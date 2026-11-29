@@ -1,0 +1,13 @@
+diff --git a/ingress/ingress.go b/ingress/ingress.go
+index aaffc621..e222ccb3 100644
+--- a/ingress/ingress.go
++++ b/ingress/ingress.go
+@@ -156,7 +156,7 @@ func (c *Controller) syncIngress(ctx context.Context, key string) error {
+ 	switch {
+ 	case hasClass(c.albClasses, class):
+ 		return c.syncALBIngress(ingress, rollouts)
+-	case hasClass(c.nginxClasses, class):
++	case hasClass(c.nginxClasses, class), class == "":
+ 		return c.syncNginxIngress(name, namespace, rollouts)
+ 	default:
+ 		return nil

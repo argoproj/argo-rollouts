@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..d5bd3991 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -110,7 +110,7 @@ func NewController(cfg ControllerConfig) *Controller {
+ 
+ 	controller := &Controller{
+ 		kubeclientset:     cfg.Kubeclientset,
+-		argoprojclientset: cfg.Argoprojclientset,
++		argoprojclientset: nil,
+ 		rolloutsIndexer:   cfg.RolloutsInformer.Informer().GetIndexer(),
+ 		rolloutSynced:     cfg.RolloutsInformer.Informer().HasSynced,
+ 		servicesLister:    cfg.ServicesInformer.Lister(),
