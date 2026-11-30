@@ -5,7 +5,10 @@
 #
 # A row either drops the test, with the reason, or names what asserts its
 # behaviour now:
-#   scenario  tests on a real cluster, written for this
+#   scenario  tests on a real cluster, written for this: a Rollout or another
+#             object that the controller is left to reconcile, or one part of
+#             the product (a traffic router, a command of the kubectl plugin)
+#             that the test builds itself and calls against real objects
 #   unit      unit tests without a fake clientset
 #   covered   tests that were there before and already assert it
 # The targets are <directory>:<TestName>. A unit row that names the test
@@ -1471,3 +1474,232 @@ rollout:
   TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas:
     unit: rollout:TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas
     note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+
+rollout/trafficrouting/istio:
+  # rollout/trafficrouting/istio/controller_test.go
+  TestGetReferencedVirtualServices:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestGetReferencedMultipleVirtualServices:
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestSyncDestinationRule:
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule, test/e2e:TestIstioPutsBackWhatIsChangedByHand
+    covered: test/e2e:TestIstioSubsetSplit, test/e2e:TestIstioDestinationRuleCleanupConflict
+    note: >-
+      The old test has three parts. A rule whose Rollout no longer names it, or
+      is gone, is cleaned: the two tests that were there show the clean rule. A
+      rule whose Rollout names it is left as it is and makes the Rollout
+      reconcile: the first new test shows it left, the second shows the
+      reconcile by what it puts back. What the old test asserted was a count of
+      calls and a flag.
+  TestRun:
+    dropped: >-
+      It asserts nothing: it starts Run and cancels its context. Every run of
+      the tests on a cluster with the Istio CRDs runs this code, and fails as a
+      whole when the controller does not start or does not stop.
+  # rollout/trafficrouting/istio/istio_test.go
+  TestHttpReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestHttpReconcileWeightsBaseCase
+  TestHttpReconcileMultipleDestRule:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestHttpReconcileHeaderRouteHostBased:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    covered: test/e2e:TestIstioHostHeaderRoute
+  TestHttpReconcileHeaderRouteSubsetBased:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+  TestHttpReconcileHeaderRouteWithExtra:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+  TestReconcileUpdateHeader:
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+    covered: test/e2e:TestIstioHostHeaderRoute
+    note: >-
+      The old test counted one update call. The component test has one event per
+      call, which is recorded per write, and the object as written.
+  TestTlsReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestTlsReconcileWeightsBaseCase
+  TestTlsSniReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestTlsSniReconcileWeightsBaseCase
+  TestTlsPortAndSniReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestTlsPortAndSniReconcileWeightsBaseCase
+  TestTcpReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestTcpReconcileWeightsBaseCase
+  TestReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestReconcileWeightsBaseCase
+  TestReconcileWeightsPingPongBaseCase:
+    unit: rollout/trafficrouting/istio:TestReconcileWeightsPingPongBaseCase
+  TestReconcileUpdateVirtualService:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+    note: >-
+      The old test counted one update call and did not read the object. The
+      table says that there is something to write and what; the component test
+      has one event per VirtualService and the object as written.
+  TestTlsReconcileUpdateVirtualService:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTcpReconcileUpdateVirtualService:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestReconcileNoChanges:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+    note: >-
+      No update call, in the old test. The table says there is nothing to write;
+      in the component test the resourceVersion of the object is the same after
+      the call.
+  TestReconcileVirtualServiceExperimentStep:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAnExperimentInAVirtualService
+  TestHostSplitExperimentStep:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAnExperimentInAVirtualService
+  TestHostSplitExperimentStepMultipleServicesRemoved:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAnExperimentInAVirtualService
+  TestTlsReconcileNoChanges:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTcpReconcileNoChanges:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestHttpReconcileInvalidVsvc:
+    unit: rollout/trafficrouting/istio:TestHttpReconcileInvalidVsvc
+  TestTlsReconcileInvalidVsvc:
+    unit: rollout/trafficrouting/istio:TestTlsReconcileInvalidVsvc
+  TestTcpReconcileInvalidVsvc:
+    unit: rollout/trafficrouting/istio:TestTcpReconcileInvalidVsvc
+  TestReconcileInvalidValidation:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestRolloutInvalidSpec
+  TestTlsReconcileInvalidValidation:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTcpReconcileInvalidValidation:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestReconcileVirtualServiceNotFound:
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestReconcileAmbiguousRoutes:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTlsReconcileAmbiguousRoutes:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTcpReconcileAmbiguousRoutes:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestHttpReconcileInferredSingleRoute:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestTlsReconcileInferredSingleRoute:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestTcpReconcileInferredSingleRoute:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestReconcileInferredSingleRoute:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestType:
+    unit: rollout/trafficrouting/istio:TestTypeOfTheRouter
+  TestInvalidPatches:
+    unit: rollout/trafficrouting/istio:TestInvalidPatches
+  TestValidateHTTPRoutes:
+    unit: rollout/trafficrouting/istio:TestValidateHTTPRoutes
+  TestValidateTLSRoutes:
+    unit: rollout/trafficrouting/istio:TestValidateTLSRoutes
+  TestValidateTCPRoutes:
+    unit: rollout/trafficrouting/istio:TestValidateTCPRoutes
+  TestValidateHosts:
+    unit: rollout/trafficrouting/istio:TestValidateHosts
+  TestValidateHTTPRoutesSubsets:
+    unit: rollout/trafficrouting/istio:TestValidateHTTPRoutesSubsets
+  TestUpdateHashAdditionalFieldsWithListers:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
+  TestUpdateHashWithListers:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+    covered: test/e2e:TestIstioSubsetSplit, test/e2e:TestIstioDestinationRuleCleanupConflict
+  TestUpdateHashNoChange:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
+  TestUpdateHashWithoutListers:
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
+  TestUpdateHashDestinationRuleNotFound:
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
+  TestUpdateHashWithAdditionalDestinations:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+  TestMultipleVirtualServiceConfigured:
+    unit: rollout/trafficrouting/istio:TestMultipleVirtualServiceConfigured
+  TestMultipleVirtualServiceReconcileWeightsBaseCase:
+    unit: rollout/trafficrouting/istio:TestMultipleVirtualServiceReconcileWeightsBaseCase
+  TestMultipleVirtualServiceReconcileNoChanges:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestMultipleVirtualServiceReconcileUpdateVirtualServices:
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestMultipleVirtualServiceReconcileInvalidValidation:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestMultipleVirtualServiceReconcileVirtualServiceNotFound:
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestMultipleVirtualServiceReconcileAmbiguousRoutes:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+  TestMultipleVirtualServiceReconcileInferredSingleRoute:
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestHttpReconcileMirrorRoute:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    covered: test/e2e:TestIstioHostMirrorRoute
+  TestSingleTlsRouteReconcile:
+    unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService, rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+    covered: test/e2e:TestIstioHostSplitOnlyTls
+  TestHttpReconcileMirrorRouteWithExtraFields:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+  TestHttpReconcileMirrorRouteOrder:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+  TestHttpReconcileMirrorRouteOrderSingleRouteNoName:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    note: >-
+      The table has the old test's chain and reads every route after every
+      change. One of its rows shows what the old test did not look at: after the
+      mirror routes are there, a weight is set in them and not in the route
+      without a name.
+  TestHttpReconcileMirrorRouteSubset:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+  TestReconcileUpdateMirror:
+    scenario: test/e2e:TestIstioRouterWritesHeaderAndMirrorRoutes
+    covered: test/e2e:TestIstioHostMirrorRoute
+  TestReconcileHeaderRouteAvoidDuplicates:
+    unit: rollout/trafficrouting/istio:TestHeaderAndMirrorRoutesOfAVirtualService
+  TestUpdateHashNoReadyReplicaSets:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+  TestUpdateHashReadyReplicaSets:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+  TestGetHttpRouteIndexesToPatch:
+    unit: rollout/trafficrouting/istio:TestGetHttpRouteIndexesToPatch
+  TestUpdateHashAbortScenarios:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets, rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+  TestShouldDelayDestinationRuleUpdate:
+    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+  TestUpdateHashInvalidDestinationRule:
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
+    note: >-
+      The same behaviour as TestUpdateHashDestinationRuleNotFound: the rule the
+      Rollout names is not there.
+  TestRemoveManagedRoutesWithHeaderRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesVirtualServiceNotFound:
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+  TestRemoveManagedRoutesMultipleVirtualServicesWithOneNotFound:
+    scenario: test/e2e:TestIstioRouterRemovesManagedRoutesFromItsVirtualServices
+  TestRemoveManagedRoutesWithHeaderRoutesAndNoManagedRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesWithMirrorRoutesAndNoManagedRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesWithInvalidStepRouteEntriesAndNoManagedRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesWithoutManagedRoutesOrStepRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesWithInvalidHTTPRoutes:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesWithInvalidManagedRouteEntries:
+    unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+  TestRemoveManagedRoutesReturnsGetError:
+    scenario: test/e2e:TestIstioRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The old test made the fake client fail a get. Here the API server refuses
+      the read of a user without rights.
+  TestRemoveManagedRoutesReturnsUpdateError:
+    scenario: test/e2e:TestIstioRouterReturnsWhatTheAPIServerRefuses, test/e2e:TestIstioVirtualServiceUpdateIsTriedAgain
+    note: >-
+      The old test made the fake client fail an update. In the first test the
+      API server refuses the write of a user that may only read, and the error
+      comes back from the call; in the second the controller's update is refused
+      twice and it tries again.

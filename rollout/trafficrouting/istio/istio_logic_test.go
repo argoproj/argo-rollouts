@@ -559,6 +559,17 @@ func TestDestinationRuleARolloutWants(t *testing.T) {
 			want: "",
 		},
 		{
+			// What the code does. A subset with any field besides its name and its labels makes the rule
+			// that was read and the rule that is wanted look different to the comparison, which has the
+			// field under another key on the one side than on the other. So such a rule is sent again on
+			// every call, with what it has already, and the caller records an UpdatedDestinationRule event
+			// each time. The API server writes nothing for an update that changes nothing.
+			name: "a rule that has them, and a subset with a field of its own: the same rule is sent again",
+			read: rule(true, "  - name: stable\n    labels:\n      rollouts-pod-template-hash: def456\n    trafficPolicy:\n      loadBalancer:\n        simple: ROUND_ROBIN\n"+
+				"  - name: canary\n    labels:\n      rollouts-pod-template-hash: abc123\n"), canary: "abc123", stable: "def456",
+			want: "managed by rollout: stable{hash=def456}+trafficPolicy canary{hash=abc123}",
+		},
+		{
 			name: "new hashes replace the old",
 			read: rule(true, current), canary: "new111", stable: "abc123",
 			want: "managed by rollout: stable{hash=abc123} canary{hash=new111}",
@@ -655,4 +666,10 @@ spec:
 		assert.Equal(t, `{"apiVersion":"networking.istio.io/v1alpha3","kind":"DestinationRule","metadata":{"annotations":{"argo-rollouts.argoproj.io/managed-by-rollouts":"rollout"},"name":"istio-destrule","namespace":"default"},"spec":{"host":"ratings.prod.svc.cluster.local","subsets":[{"labels":{"rollouts-pod-template-hash":"def456","version":"v3"},"name":"stable"},{"labels":{"rollouts-pod-template-hash":"abc123"},"name":"canary","trafficPolicy":{"loadBalancer":{"simple":"ROUND_ROBIN"}}}],"trafficPolicy":{"loadBalancer":{"simple":"LEAST_CONN"}}}}`,
 			sentFor(t, read, ro, "abc123", "def456"))
 	})
+}
+
+// TestTypeOfTheRouter: the name by which the Rollout controller and its
+// events know this router.
+func TestTypeOfTheRouter(t *testing.T) {
+	assert.Equal(t, "Istio", (&Reconciler{}).Type())
 }

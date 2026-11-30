@@ -222,7 +222,7 @@ func TestRolloutInvalidSpec(t *testing.T) {
 	canaryWith := func(fields string) string {
 		return "replicas: 0\nstrategy:\n  canary:" + indentLines(fields, 4)
 	}
-	rows := []struct {
+	type invalidRollout struct {
 		name     string
 		manifest string
 		// want is the message after `The Rollout "<name>" is invalid: `.
@@ -232,7 +232,8 @@ func TestRolloutInvalidSpec(t *testing.T) {
 		loosely  bool
 		mentions string
 		w        *fixtures.When
-	}{
+	}
+	rows := []invalidRollout{
 		{
 			// This one has a pod to run once it is valid, at the end.
 			name:     "rc-invalid-active-service",
@@ -335,6 +336,55 @@ spec:
 			want:    "the server could not find the requested resource",
 			loosely: true,
 		},
+	}
+	if s.IstioEnabled {
+		// A VirtualService that is not there, alone and after one that is, and one that is there and
+		// has no route of the name the Rollout gives.
+		const vsvc = "rc-invalid-vsvc"
+		s.ApplyManifests(istioVirtualService(vsvc, `
+  - name: primary
+    route:
+    - destination:
+        host: `+stable+`
+      weight: 100
+    - destination:
+        host: `+canary+`
+      weight: 0`))
+		const routeVsvc, routeStable, routeCanary = "rc-invalid-route-vsvc", "rc-invalid-route-stable", "rc-invalid-route-canary"
+		s.ApplyManifests(plainService(routeStable, "app: rc-invalid-istio-route", "") + plainService(routeCanary, "app: rc-invalid-istio-route", "") +
+			istioVirtualService(routeVsvc, `
+  - name: primary
+    route:
+    - destination:
+        host: `+routeStable+`
+      weight: 100
+    - destination:
+        host: `+routeCanary+`
+      weight: 0`))
+		istioWith := func(fields string) string {
+			return canaryWith("stableService: " + stable + "\ncanaryService: " + canary + "\ntrafficRouting:\n  istio:" + indentLines(fields, 4))
+		}
+		rows = append(rows,
+			invalidRollout{
+				name:     "rc-invalid-istio-vsvc",
+				manifest: rcRollout("rc-invalid-istio-vsvc", istioWith("virtualService:\n  name: missing-vsvc"), ""),
+				want:     `spec.strategy.canary.trafficRouting.istio.virtualService.name: Invalid value: "missing-vsvc": virtualservices.networking.istio.io "missing-vsvc" not found`,
+			},
+			invalidRollout{
+				name:     "rc-invalid-istio-vsvcs",
+				manifest: rcRollout("rc-invalid-istio-vsvcs", istioWith("virtualServices:\n- name: "+vsvc+"\n  routes:\n  - primary\n- name: missing-vsvc"), ""),
+				want:     `spec.strategy.canary.trafficRouting.istio.virtualServices.name: Invalid value: "missing-vsvc": virtualservices.networking.istio.io "missing-vsvc" not found`,
+			},
+			invalidRollout{
+				// The Services of a Rollout are looked at before the routes of its VirtualService, so
+				// this one has Services of its own, which select its pods.
+				name: "rc-invalid-istio-route",
+				manifest: rcRollout("rc-invalid-istio-route", canaryWith("stableService: "+routeStable+"\ncanaryService: "+routeCanary+
+					"\ntrafficRouting:\n  istio:\n    virtualService:\n      name: "+routeVsvc+"\n      routes:\n      - route-not-found"), ""),
+				want: `spec.strategy.canary.trafficRouting.istio.virtualService.name: Invalid value: "` + routeVsvc +
+					`": Istio VirtualService has invalid HTTP routes. Error: HTTP Route 'route-not-found' is not found in the defined Virtual Service.`,
+			},
+		)
 	}
 	for i := range rows {
 		require.Contains(t, rows[i].manifest, "name: "+rows[i].name+"\n")

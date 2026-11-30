@@ -6,6 +6,7 @@ import (
 	smiclientset "github.com/servicemeshinterface/smi-sdk-go/pkg/gen/client/split/clientset/versioned"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	// Auth plugins for the kubeconfigs people run the tests with.
@@ -39,6 +40,9 @@ type sharedEnv struct {
 	smiEnabled     bool
 	appMeshEnabled bool
 	apisixEnabled  bool
+
+	// restConfig is what the clients above were built from. It is copied, never changed.
+	restConfig *rest.Config
 }
 
 var (
@@ -67,7 +71,7 @@ func newSharedEnv() (*sharedEnv, error) {
 	restConfig.Burst = defaults.DefaultBurst * 10
 	restConfig.QPS = defaults.DefaultQPS * 10
 
-	sh := &sharedEnv{kubernetesHost: restConfig.Host}
+	sh := &sharedEnv{kubernetesHost: restConfig.Host, restConfig: restConfig}
 	if sh.defaultNamespace, _, err = config.Namespace(); err != nil {
 		return nil, err
 	}

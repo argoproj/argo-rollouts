@@ -42,3 +42,5 @@ TestRolloutFailedReplicaSetUpdateLosesNothing
 TestRolloutDurationMetricFollowsTheStatusWrite
 TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
 TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
+# The same for the Istio objects of a Rollout (istio_controller_test.go).
+TestIstioVirtualServiceUpdateIsTriedAgain
