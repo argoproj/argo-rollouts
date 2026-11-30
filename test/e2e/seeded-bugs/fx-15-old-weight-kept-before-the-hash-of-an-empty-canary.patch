@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..c10bf62a 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -340,7 +340,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 		// the full traffic load.
+ 		if (c.newRS == nil || c.newRS.Status.AvailableReplicas == 0) &&
+ 			c.rollout.Status.Canary.Weights != nil && c.rollout.Status.Canary.Weights.Canary.Weight > 0 {
+-			if err := reconciler.SetWeight(desiredWeight, weightDestinations...); err != nil {
++			if err := reconciler.SetWeight(c.rollout.Status.Canary.Weights.Canary.Weight, weightDestinations...); err != nil {
+ 				c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: "TrafficRoutingError"}, err.Error())
+ 				return err
+ 			}

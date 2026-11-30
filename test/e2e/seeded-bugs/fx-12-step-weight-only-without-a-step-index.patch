@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..05e6217d 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -288,7 +288,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 			if err != nil {
+ 				return err
+ 			}
+-		} else if index != nil {
++		} else if index == nil {
+ 			atDesiredReplicaCount := replicasetutil.AtDesiredReplicaCountsForCanary(c.rollout, c.newRS, c.stableRS, c.otherRSs, nil)
+ 			if !atDesiredReplicaCount && !c.rollout.Status.PromoteFull {
+ 				// Use the previous weight since the new RS is not ready for a new weight

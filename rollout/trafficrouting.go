@@ -33,6 +33,53 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/weightutil"
 )
 
+// trafficRouter names one of the traffic routers of a Rollout: a router of one of the types the controller has
+// itself, or a plugin.
+type trafficRouter struct {
+	// kind is the type of the router, as its Type() says it, and empty for a plugin.
+	kind string
+	// plugin is the name of the plugin.
+	plugin string
+}
+
+// trafficRoutersOf lists the traffic routers that the trafficRouting of a canary Rollout asks for, in the order in
+// which they are built and in which a pass calls them: Istio, Nginx, ALB, SMI, Ambassador, App Mesh, Traefik and
+// APISIX, and after them the plugins, in the order in which their map is walked.
+func trafficRoutersOf(trafficRouting *v1alpha1.RolloutTrafficRouting) []trafficRouter {
+	if trafficRouting == nil {
+		return nil
+	}
+	var routers []trafficRouter
+	if trafficRouting.Istio != nil {
+		routers = append(routers, trafficRouter{kind: istio.Type})
+	}
+	if trafficRouting.Nginx != nil {
+		routers = append(routers, trafficRouter{kind: nginx.Type})
+	}
+	if trafficRouting.ALB != nil {
+		routers = append(routers, trafficRouter{kind: alb.Type})
+	}
+	if trafficRouting.SMI != nil {
+		routers = append(routers, trafficRouter{kind: smi.Type})
+	}
+	if trafficRouting.Ambassador != nil {
+		routers = append(routers, trafficRouter{kind: ambassador.Type})
+	}
+	if trafficRouting.AppMesh != nil {
+		routers = append(routers, trafficRouter{kind: appmesh.Type})
+	}
+	if trafficRouting.Traefik != nil {
+		routers = append(routers, trafficRouter{kind: traefik.Type})
+	}
+	if trafficRouting.Apisix != nil {
+		routers = append(routers, trafficRouter{kind: a6.Type})
+	}
+	for pluginName := range trafficRouting.Plugins {
+		routers = append(routers, trafficRouter{plugin: pluginName})
+	}
+	return routers
+}
+
 // NewTrafficRoutingReconciler identifies return the TrafficRouting Plugin that the rollout wants to modify
 func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) {
 	rollout := roCtx.rollout
@@ -43,23 +90,40 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 	if rollout.Spec.Strategy.Canary.TrafficRouting == nil {
 		return nil, nil
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Istio != nil {
-		if c.IstioController.VirtualServiceInformer.HasSynced() {
-			trafficReconcilers = append(trafficReconcilers, istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, c.IstioController.VirtualServiceLister, c.IstioController.DestinationRuleLister, roCtx.allRSs))
-		} else {
-			trafficReconcilers = append(trafficReconcilers, istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, nil, nil, roCtx.allRSs))
+	for _, router := range trafficRoutersOf(rollout.Spec.Strategy.Canary.TrafficRouting) {
+		reconciler, err := c.newTrafficRouter(router, roCtx)
+		if err != nil {
+			return trafficReconcilers, err
 		}
+		trafficReconcilers = append(trafficReconcilers, reconciler)
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Nginx != nil {
-		trafficReconcilers = append(trafficReconcilers, nginx.NewReconciler(nginx.ReconcilerConfig{
+
+	// ensure that the trafficReconcilers is a healthy list and its not empty
+	if len(trafficReconcilers) > 0 {
+		return trafficReconcilers, nil
+	}
+
+	return nil, nil
+}
+
+// newTrafficRouter builds one of the traffic routers of the Rollout of roCtx.
+func (c *Controller) newTrafficRouter(router trafficRouter, roCtx *rolloutContext) (trafficrouting.TrafficRoutingReconciler, error) {
+	rollout := roCtx.rollout
+	switch router.kind {
+	case istio.Type:
+		if c.IstioController.VirtualServiceInformer.HasSynced() {
+			return istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, c.IstioController.VirtualServiceLister, c.IstioController.DestinationRuleLister, roCtx.allRSs), nil
+		}
+		return istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, nil, nil, roCtx.allRSs), nil
+	case nginx.Type:
+		return nginx.NewReconciler(nginx.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.kubeclientset,
 			Recorder:       c.recorder,
 			ControllerKind: controllerKind,
 			IngressWrapper: c.ingressWrapper,
-		}))
-	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil {
+		}), nil
+	case alb.Type:
 		alb_reconcilier, err := alb.NewReconciler(alb.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.kubeclientset,
@@ -69,11 +133,10 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 			Status:         &roCtx.newStatus,
 		})
 		if err != nil {
-			return trafficReconcilers, err
+			return nil, err
 		}
-		trafficReconcilers = append(trafficReconcilers, alb_reconcilier)
-	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.SMI != nil {
+		return alb_reconcilier, nil
+	case smi.Type:
 		smi_reconcilier, err := smi.NewReconciler(smi.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.smiclientset,
@@ -81,60 +144,43 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 			ControllerKind: controllerKind,
 		})
 		if err != nil {
-			return trafficReconcilers, err
+			return nil, err
 		}
-		trafficReconcilers = append(trafficReconcilers, smi_reconcilier)
-	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Ambassador != nil {
+		return smi_reconcilier, nil
+	case ambassador.Type:
 		ac := ambassador.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
-		trafficReconcilers = append(trafficReconcilers, ambassador.NewReconciler(rollout, ac, c.recorder))
-	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh != nil {
-		trafficReconcilers = append(trafficReconcilers, appmesh.NewReconciler(appmesh.ReconcilerConfig{
+		return ambassador.NewReconciler(rollout, ac, c.recorder), nil
+	case appmesh.Type:
+		return appmesh.NewReconciler(appmesh.ReconcilerConfig{
 			Rollout:  rollout,
 			Client:   c.dynamicclientset,
 			Recorder: c.recorder,
-		}))
-	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Traefik != nil {
+		}), nil
+	case traefik.Type:
 		dynamicClient := traefik.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
-		trafficReconcilers = append(trafficReconcilers, traefik.NewReconciler(&traefik.ReconcilerConfig{
+		return traefik.NewReconciler(&traefik.ReconcilerConfig{
 			Rollout:  rollout,
 			Client:   dynamicClient,
 			Recorder: c.recorder,
-		}))
-	}
-
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Apisix != nil {
+		}), nil
+	case a6.Type:
 		dynamicClient := a6util.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
-		trafficReconcilers = append(trafficReconcilers, a6.NewReconciler(&a6.ReconcilerConfig{
+		return a6.NewReconciler(&a6.ReconcilerConfig{
 			Rollout:  rollout,
 			Client:   dynamicClient,
 			Recorder: c.recorder,
-		}))
+		}), nil
 	}
-
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Plugins != nil {
-		for pluginName := range rollout.Spec.Strategy.Canary.TrafficRouting.Plugins {
-			pluginReconciler, err := plugin.NewReconciler(&plugin.ReconcilerConfig{
-				Rollout:    rollout,
-				Client:     c.kubeclientset,
-				Recorder:   c.recorder,
-				PluginName: pluginName,
-			})
-			if err != nil {
-				return trafficReconcilers, err
-			}
-			trafficReconcilers = append(trafficReconcilers, pluginReconciler)
-		}
+	pluginReconciler, err := plugin.NewReconciler(&plugin.ReconcilerConfig{
+		Rollout:    rollout,
+		Client:     c.kubeclientset,
+		Recorder:   c.recorder,
+		PluginName: router.plugin,
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	// ensure that the trafficReconcilers is a healthy list and its not empty
-	if len(trafficReconcilers) > 0 {
-		return trafficReconcilers, nil
-	}
-
-	return nil, nil
+	return pluginReconciler, nil
 }
 
 // checkReplicasAvailable checks if the given replicaset has enough available replicas
@@ -203,18 +249,15 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 			}
 		} else if c.pauseContext.IsAborted() {
 			desiredWeight = c.calculateDesiredWeightOnAbortOrStableRollback()
-			if (c.rollout.Spec.Strategy.Canary.DynamicStableScale && desiredWeight == 0) || !c.rollout.Spec.Strategy.Canary.DynamicStableScale {
-				// If we are using dynamic stable scale we need to also make sure that desiredWeight=0 aka we are completely
-				// done with aborting before resetting the canary service selectors back to stable. For non-dynamic scale we do not check for availability because we are
-				// fully aborted and stable pods will be there, if we check for availability it causes issues with ALB readiness gates if all stable pods
-				// have the desired readiness gate on them during an abort we get stuck in a loop because all the stable go unready and rollouts won't be able
-				// to switch the desired services because there is no ready pods which causes pods to get stuck progressing forever waiting for readiness.
-				err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, false)
-				if err != nil {
-					return err
-				}
+			canaryServiceSwitch, err := c.abortedCanaryServiceSwitch(desiredWeight)
+			if err != nil {
+				return err
 			}
-			err := reconciler.RemoveManagedRoutes()
+			err = c.carryOutServiceSwitch(canaryServiceSwitch)
+			if err != nil {
+				return err
+			}
+			err = reconciler.RemoveManagedRoutes()
 			if err != nil {
 				return err
 			}
@@ -353,6 +396,21 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 		}
 	}
 	return nil
+}
+
+// abortedCanaryServiceSwitch returns the switch of the canary Service of an aborted Rollout back to the stable
+// ReplicaSet when it is due in this pass, for that weight of the canary, and nil when the Service is to be left
+// as it is.
+func (c *rolloutContext) abortedCanaryServiceSwitch(desiredWeight int32) (*serviceSwitch, error) {
+	if (c.rollout.Spec.Strategy.Canary.DynamicStableScale && desiredWeight == 0) || !c.rollout.Spec.Strategy.Canary.DynamicStableScale {
+		// If we are using dynamic stable scale we need to also make sure that desiredWeight=0 aka we are completely
+		// done with aborting before resetting the canary service selectors back to stable. For non-dynamic scale we do not check for availability because we are
+		// fully aborted and stable pods will be there, if we check for availability it causes issues with ALB readiness gates if all stable pods
+		// have the desired readiness gate on them during an abort we get stuck in a loop because all the stable go unready and rollouts won't be able
+		// to switch the desired services because there is no ready pods which causes pods to get stuck progressing forever waiting for readiness.
+		return c.plannedServiceSwitch(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, false)
+	}
+	return nil, nil
 }
 
 // calculateDesiredWeightOnAbortOrStableRollback returns the desired weight to use when we are either

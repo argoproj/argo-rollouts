@@ -44,6 +44,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/appmesh"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
 	analysisutil "github.com/argoproj/argo-rollouts/utils/analysis"
+	"github.com/argoproj/argo-rollouts/utils/aws"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	controllerutil "github.com/argoproj/argo-rollouts/utils/controller"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
@@ -150,6 +151,10 @@ type reconcilerBase struct {
 	enqueueRollout              func(obj any)                                                                  //nolint:structcheck
 	enqueueRolloutAfter         func(obj any, duration time.Duration)                                          //nolint:structcheck
 	newTrafficRoutingReconciler func(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) //nolint:structcheck
+	// targetGroupBindingsOf and endpointsOf are what the verification of the target groups of a Service reads from
+	// the cluster: the TargetGroupBindings of its namespace that refer to it, and its Endpoints.
+	targetGroupBindingsOf func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) //nolint:structcheck
+	endpointsOf           func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error)       //nolint:structcheck
 
 	// recorder is an event recorder for recording Event resources to the Kubernetes API.
 	recorder                    record.EventRecorder
@@ -239,6 +244,12 @@ func NewController(cfg ControllerConfig) *Controller {
 		DestinationRuleInformer: cfg.IstioDestinationRuleInformer,
 	})
 	controller.newTrafficRoutingReconciler = controller.NewTrafficRoutingReconciler
+	controller.targetGroupBindingsOf = func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
+		return aws.GetTargetGroupBindingsByService(ctx, cfg.DynamicClientSet, svc)
+	}
+	controller.endpointsOf = func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
+		return cfg.KubeClientSet.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	}
 
 	log.Info("Setting up event handlers")
 	// Set up an event handler for when rollout resources change
@@ -721,9 +732,20 @@ func (c *rolloutContext) getRolloutReferencedResources() (*validation.Referenced
 }
 
 func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstructured, error) {
-	ctx := context.TODO()
-	appmeshClient := appmesh.NewResourceClient(c.dynamicclientset)
-	rollout := c.rollout
+	return referencedAppMeshResources(context.TODO(), c.rollout, appmesh.NewResourceClient(c.dynamicclientset))
+}
+
+// appMeshReader reads the two App Mesh objects that a Rollout with App Mesh traffic routing refers to: its
+// VirtualService, and the VirtualRouter of that VirtualService.
+type appMeshReader interface {
+	GetVirtualServiceCR(ctx context.Context, namespace string, name string) (*unstructured.Unstructured, error)
+	GetVirtualRouterCRForVirtualService(ctx context.Context, uVsvc *unstructured.Unstructured) (*unstructured.Unstructured, error)
+}
+
+// referencedAppMeshResources returns the VirtualRouter of the VirtualService that the Rollout names for App Mesh
+// traffic routing, and nothing for a Rollout without it. A VirtualService or a VirtualRouter that does not exist
+// is an invalid value of the field that names the VirtualService; any other error of a read is returned as it is.
+func referencedAppMeshResources(ctx context.Context, rollout *v1alpha1.Rollout, appmeshClient appMeshReader) ([]unstructured.Unstructured, error) {
 	refResources := []unstructured.Unstructured{}
 	if rollout.Spec.Strategy.Canary != nil {
 		canary := rollout.Spec.Strategy.Canary
@@ -734,17 +756,17 @@ func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstruc
 				return nil, field.Invalid(fldPath, nil, "must provide virtual-service")
 			}
 
-			vsvc, err := appmeshClient.GetVirtualServiceCR(ctx, c.rollout.Namespace, tr.VirtualService.Name)
+			vsvc, err := appmeshClient.GetVirtualServiceCR(ctx, rollout.Namespace, tr.VirtualService.Name)
 			if err != nil {
 				if k8serrors.IsNotFound(err) {
-					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, c.rollout.Namespace), err.Error())
+					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, rollout.Namespace), err.Error())
 				}
 				return nil, err
 			}
 			vr, err := appmeshClient.GetVirtualRouterCRForVirtualService(ctx, vsvc)
 			if err != nil {
 				if k8serrors.IsNotFound(err) {
-					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, c.rollout.Namespace), err.Error())
+					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, rollout.Namespace), err.Error())
 				}
 				return nil, err
 			}

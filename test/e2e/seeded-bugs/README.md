@@ -530,3 +530,41 @@ no result in the `killmatrix` baseline.
 | `ngx-10-create-when-it-exists-and-patch-when-it-does-not` | `rollout/trafficrouting/nginx/nginx.go` | A canary Ingress that exists is created and one that does not is patched. |
 | `ngx-11-already-exists-is-the-error-and-any-other-is-not` | `rollout/trafficrouting/nginx/nginx.go` | A create that is answered with "already exists" is an error, and one that fails for another reason goes on to read the Ingress. |
 | `ngx-12-canary-ingress-patched-although-nothing-differs` | `rollout/trafficrouting/nginx/nginx.go` | A canary Ingress that is as wanted is patched all the same. |
+
+## The patches for the traffic stage of the rollout controller (`fx-*`)
+
+These were written when the last unit tests of `rollout/` that stood on the
+fake-clientset fixture were replaced: 33 tests about what a pass asks of its
+traffic routers, the verification of target groups and the first canary
+stages. The sample for the rollout controller (`ro-*`) left
+`rollout/trafficrouting.go` out, because its tests stayed at the time. These
+are that part, drawn the same way: 20 blocks at random from the 130 blocks of
+the file that the 33 tests execute, with one mistake written into each.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/rollout/fixture-seeded-bugs.md`. They have no result
+in the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `fx-01-no-router-is-listed-for-any-traffic-routing` | `rollout/trafficrouting.go` | The list of the routers of a Rollout is empty whenever it has traffic routing. |
+| `fx-02-alb-routing-gets-an-nginx-router` | `rollout/trafficrouting.go` | A Rollout with ALB traffic routing gets an nginx router for it. |
+| `fx-03-apisix-router-for-every-rollout-but-those-with-apisix` | `rollout/trafficrouting.go` | A Rollout with any traffic routing but APISIX gets an APISIX router, and one with APISIX gets none. |
+| `fx-04-no-router-is-built-for-a-rollout-with-traffic-routing` | `rollout/trafficrouting.go` | No router is built for a Rollout that has traffic routing. |
+| `fx-05-a-single-router-is-not-returned` | `rollout/trafficrouting.go` | A Rollout with one traffic router gets none: the list is returned only when it has two or more. |
+| `fx-06-traffic-routing-without-a-router-is-an-error` | `rollout/trafficrouting.go` | A Rollout whose trafficRouting names no router is an error in every pass, where it was a Rollout without routers. |
+| `fx-07-app-mesh-routing-gets-an-ambassador-router` | `rollout/trafficrouting.go` | A Rollout with App Mesh traffic routing gets an Ambassador router for it. |
+| `fx-08-traffic-stage-ends-once-its-routers-are-built` | `rollout/trafficrouting.go` | The traffic stage ends as soon as its routers are built without an error: no router is asked for anything. |
+| `fx-09-rollback-to-stable-keeps-the-hash-of-the-new-replicaset` | `rollout/trafficrouting.go` | While traffic goes back to stable with dynamicStableScale, the router gets the hash of the stable ReplicaSet as the canary's, not that of the version that is being left. |
+| `fx-10-managed-routes-removed-unless-fully-promoted` | `rollout/trafficrouting.go` | The managed routes are removed in every pass over a Rollout that is not fully promoted, and no step, abort or promotion is looked at. |
+| `fx-11-failed-removal-for-a-canary-without-pods-ends-the-stage-quietly` | `rollout/trafficrouting.go` | When the managed routes cannot be removed for a canary without pods, the stage ends without an error. |
+| `fx-12-step-weight-only-without-a-step-index` | `rollout/trafficrouting.go` | The weight of the current step is worked out for a Rollout without a step index only. |
+| `fx-13-pass-held-back-when-stable-has-its-pods` | `rollout/trafficrouting.go` | The pass ends before any weight is set when stable has the pods for its share, and goes on when it has not. |
+| `fx-14-no-step-routes-at-the-second-revision` | `rollout/trafficrouting.go` | The header and mirror routes of a step are not written during the first update of a Rollout. |
+| `fx-15-old-weight-kept-before-the-hash-of-an-empty-canary` | `rollout/trafficrouting.go` | Before the router gets the hash of a canary without pods, the weight is set to what it was, not to 0. |
+| `fx-16-hashes-given-to-the-router-the-wrong-way-round` | `rollout/trafficrouting.go` | The router gets the stable hash as the canary's and the canary's as the stable one. |
+| `fx-17-experiment-destinations-not-given-with-the-weight` | `rollout/trafficrouting.go` | The destinations of an experiment are not given to the router when the weight is set. |
+| `fx-18-status-weights-with-the-hashes-the-wrong-way-round` | `rollout/trafficrouting.go` | The weights in the status name the stable hash for the canary and the canary's for stable. |
+| `fx-19-verified-weight-taken-as-not-verified` | `rollout/trafficrouting.go` | A weight that the router reports as in effect is taken as not verified, and one that is not as verified. |
+| `fx-20-aborted-canary-service-switched-while-it-has-traffic` | `rollout/trafficrouting.go` | With dynamicStableScale, the canary Service of an aborted Rollout is put back on stable while the canary still has traffic, and not once it has none. |

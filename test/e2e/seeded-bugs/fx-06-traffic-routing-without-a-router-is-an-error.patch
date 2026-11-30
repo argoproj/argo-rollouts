@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..7020508f 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -103,7 +103,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
+ 		return trafficReconcilers, nil
+ 	}
+ 
+-	return nil, nil
++	return nil, fmt.Errorf("no traffic router")
+ }
+ 
+ // newTrafficRouter builds one of the traffic routers of the Rollout of roCtx.

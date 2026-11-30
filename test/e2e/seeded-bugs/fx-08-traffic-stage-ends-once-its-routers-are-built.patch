@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..740bf0b0 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -208,7 +208,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 	reconcilers, err := c.newTrafficRoutingReconciler(c)
+ 	// a return here does ensure that all trafficReconcilers are healthy
+ 	// and same in syntax
+-	if err != nil {
++	if err == nil {
+ 		return err
+ 	}
+ 	// ensure that trafficReconcilers list is healthy

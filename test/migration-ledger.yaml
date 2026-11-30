@@ -971,8 +971,24 @@ rollout:
     covered: test/e2e:TestCanaryDuration_InitialRollout, test/e2e:TestRolloutAbortRetryPromote
   TestCanaryRolloutWithMaxWeightInTrafficRouting:
     scenario: test/e2e:TestRolloutNotesItsReplicaSetInTheProgressingCondition
-    unit: rollout:TestCanaryRolloutWithMaxWeightInTrafficRouting, utils/replicaset:TestTrafficRoutedCanaryWithMaxTrafficWeight
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). What maxTrafficWeight does to the sizes is arithmetic and is in utils/replicaset; this is the only test that runs the controller on a Rollout with maxTrafficWeight."
+    unit: utils/replicaset:TestTrafficRoutedCanaryWithMaxTrafficWeight, rollout:TestDesiredReplicaSet, rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test asserted three things over two syncs. The new ReplicaSet is
+      created without pods: TestDesiredReplicaSet. It is then scaled to 1 for
+      setWeight 10 of 100 and to 2 for setWeight 200 of maxTrafficWeight 1000,
+      with 10 replicas: the rows "10 of 100 for 10 replicas" and "200 of 1000
+      for 10 replicas" of TestTrafficRoutedCanaryWithMaxTrafficWeight. The first
+      write of the Rollout has the Progressing condition NewReplicaSetCreated
+      with the name of the ReplicaSet: the scenario, read for this row, asserts
+      status, reason and the message with the name, for a ReplicaSet the
+      controller makes for a canary. The rows with maxTrafficWeight of
+      TestWhatAPassAsksOfItsTrafficRouter are new: what a router is asked for,
+      that 200 of 1000 is reached with 2 pods of 10, and that stable is asked
+      for the pods of the other 800. The old test ran on a Rollout whose
+      status named a stable ReplicaSet that did not exist, so its second sync
+      promoted a ReplicaSet without an available pod; nothing asserted that.
+      No test runs the controller on a cluster with maxTrafficWeight, and none
+      did.
   TestCanaryRolloutCreateNewReplicaWithCorrectWeight:
     scenario: test/e2e:TestRolloutNotesItsReplicaSetInTheProgressingCondition
     covered: test/e2e:TestRolloutScalingWhenPaused, test/e2e:TestCanarySetCanaryScale, utils/replicaset:TestCalculateReplicaCountsForCanary
@@ -1098,8 +1114,19 @@ rollout:
   TestGetReferencedIngressesNginxMultiIngress:
     unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
   TestGetReferencedAppMeshResources:
-    unit: rollout:TestGetReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). Its three cases of a missing object see another error than the one they are about: the Rollout is not in the fake clientset, so the status write fails. Its last case is the only test of the lookup of a VirtualService and its VirtualRouter; the lookups go through the dynamic client, and no cluster of the CI has the App Mesh CRDs."
+    unit: rollout:TestReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+    note: >-
+      Three of the four cases of the old test never reached the lookup they are
+      named for: the Rollout named no Services, validation stopped there, and
+      the status write failed because the Rollout was not in the fake
+      clientset; each asserted only that there was some error. The table has
+      the cases the names promise, with the exact error and whether it is an
+      invalid field of the Rollout: no VirtualService named, the VirtualService
+      missing, its VirtualRouter missing, either not readable, and both there
+      (the old fourth case, now with the whole VirtualRouter compared). The two
+      reads are answered by the test; that they go through the dynamic client
+      to the right kinds is not run by any test of this package any more, and
+      no cluster of the CI has the App Mesh CRDs.
   TestGetAmbassadorMappings:
     unit: rollout:TestReferencedMappingsAndMeshesWithoutACluster
     note: "It asserted only that building the context failed, and that failed for another reason than a missing Mapping: the Rollout was not in the fake clientset, so the status write did. Nothing to carry over; TestReferencedMappingsAndMeshesWithoutACluster asserts the error for a Rollout that names no Mapping, which this test did not."
@@ -1275,17 +1302,47 @@ rollout:
   TestPreviewServiceNotFound:
     scenario: test/e2e:TestRolloutInvalidSpec
   TestBlueGreenAWSVerifyTargetGroupsNotYetReady:
-    unit: rollout:TestBlueGreenAWSVerifyTargetGroupsNotYetReady, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified, rollout:TestBlueGreenStatus
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). It is the only test in which the answer of AWS decides what the controller does next, and no cluster of the CI has target groups. What the controller makes of the answers, the events and the request to look again, is in TestNoteTargetGroupVerification."
+    unit: rollout:TestBlueGreenIsPromotedOnceItsTargetGroupHasThePods, rollout:TestVerifyTargetGroupsOfAService, rollout:TestNoteTargetGroupVerification, rollout:TestBlueGreenStatus
+    note: >-
+      The first test runs the blue-green stage that verifies and then works
+      out the status: stable is not set, the message is "waiting for
+      post-promotion verification to complete", the event TargetGroupUnverified
+      with its text, and the request to look again after 10 seconds, which the
+      old test did not see. The second has the verification itself for a
+      Service: what is read and in which order, what AWS is asked, and each
+      read failing. AWS is the same stand-in of the ELBv2 API as before. The
+      list of TargetGroupBindings and the Endpoints are given as values; that
+      they are read through the dynamic and the Kubernetes clientset (the old
+      test expected a "get endpoints") is not run by any test now, and no
+      cluster of the CI has TargetGroupBindings.
   TestBlueGreenAWSVerifyTargetGroupsReady:
-    unit: rollout:TestBlueGreenAWSVerifyTargetGroupsReady, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified, rollout:TestBlueGreenStatus
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). It is the only test in which the answer of AWS decides what the controller does next, and no cluster of the CI has target groups. What the controller makes of the answers, the events and the request to look again, is in TestNoteTargetGroupVerification."
+    unit: rollout:TestBlueGreenIsPromotedOnceItsTargetGroupHasThePods, rollout:TestVerifyTargetGroupsOfAService, rollout:TestNoteTargetGroupVerification, rollout:TestBlueGreenStatus
+    note: >-
+      The row "every pod is registered" of the first test: stable set, phase
+      Healthy, the duration finished as Promoted at the time of the pass, the
+      events TargetGroupVerified and RolloutCompleted with their texts, and the
+      duration noted to be reported once. The old test counted one call of the
+      metrics mock after the status write; that the metric follows the write is
+      test/e2e:TestRolloutDurationMetricFollowsTheStatusWrite.
   TestCanaryAWSVerifyTargetGroupsNotYetReady:
-    unit: rollout:TestCanaryAWSVerifyTargetGroupsNotYetReady, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified, rollout:TestNeedsTargetGroupVerification
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). It is the only test in which the answer of AWS decides what the controller does next, and no cluster of the CI has target groups. What the controller makes of the answers, the events and the request to look again, is in TestNoteTargetGroupVerification."
+    unit: rollout:TestCanaryKeepsItsOldReplicaSetsUntilTheStableTargetGroupHasThePods, rollout:TestVerifyTargetGroupsOfAService, rollout:TestNeedsTargetGroupVerification
+    note: >-
+      The first row of the first test calls the scale-down of the old
+      ReplicaSets of a fully promoted ALB canary on a context without a
+      clientset: nothing is scaled, the old ReplicaSet is as it was, the event
+      TargetGroupUnverified, and the request to look again. A write would end
+      the test with a nil pointer, which is how "no write" is asserted.
   TestCanaryAWSVerifyTargetGroupsReady:
-    unit: rollout:TestCanaryAWSVerifyTargetGroupsReady, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified, rollout:TestNeedsTargetGroupVerification
-    note: "Stays on the fixture until the traffic routers are done (Phase 5). It is the only test in which the answer of AWS decides what the controller does next, and no cluster of the CI has target groups. What the controller makes of the answers, the events and the request to look again, is in TestNoteTargetGroupVerification."
+    unit: rollout:TestCanaryKeepsItsOldReplicaSetsUntilTheStableTargetGroupHasThePods, rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan
+    covered: test/e2e:TestCanaryScaleDownDelay
+    note: >-
+      The row "every pod is registered": the old ReplicaSet may get its
+      deadline, with the event TargetGroupVerified. What it gets then is the
+      plan "routed, promoted: the old ReplicaSet gets a deadline and keeps its
+      pods" of TestCanaryOldReplicaSetPlans, 30 seconds by default. That the
+      deadline is written on the ReplicaSet is the cluster test, for an ALB
+      canary without verification; the two halves are not run together by any
+      test, since the write takes a clientset and the verification takes AWS.
   TestCanaryAWSVerifyTargetGroupsSkip:
     unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified
   TestShouldVerifyTargetGroups:
@@ -1304,9 +1361,19 @@ rollout:
   TestStageErrorEndsPassWithoutStatusSync:
     unit: rollout:TestStageErrorEndsPassWithoutStatusSync
   TestCanaryStageSyncFailurePreservesNewRS:
+    unit: rollout:TestCanaryStagesAfterTheRevisionSync, rollout:TestAFailedRevisionSyncEndsThePassWithoutAStatus
     scenario: test/e2e:TestRolloutFailedReplicaSetUpdateLosesNothing
-    unit: rollout:TestCanaryStageSyncFailurePreservesNewRS
-    note: "Stays, on a fake clientset: it is the only test that reaches what the two stages themselves do when the sync of the ReplicaSet fails, which is to end the pass without a status write and to keep the ReplicaSet they had. On a cluster a ReplicaSet update that fails is met earlier in the pass; the scenario asserts that the Rollout loses nothing then."
+    note: >-
+      What each of the two stages makes of the result of its sync is now a
+      function of that result, and the stage hands it the result in one
+      expression. The rows have a failed sync for both stages: the pass ends
+      without a status, the error with its text and the sync's error inside
+      it, and the context keeps the ReplicaSet it had, as the same object. They
+      also have what the old test did not: the stages on a Rollout whose sync
+      has nothing to write, and the first stage making no sync when nothing
+      changed. The second test runs the result through the pipeline. On a
+      cluster a ReplicaSet update that fails is met before the stages; the
+      scenario asserts that the Rollout loses nothing then.
   # rollout/stepplugin_test.go
   Test_stepPluginContext_isStepPluginCompleted:
     unit: rollout:Test_stepPluginContext_isStepPluginCompleted
@@ -1391,89 +1458,211 @@ rollout:
     covered: test/e2e:TestWorkloadRefTemplate
   # rollout/trafficrouting_test.go
   TestCanaryWithTrafficRoutingAddScaleDownDelay:
-    unit: rollout:TestCanaryWithTrafficRoutingAddScaleDownDelay
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    covered: test/e2e:TestCanaryScaleDownDelay
+    unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan
+    note: >-
+      The cluster test, read for this row: after an ALB canary is promoted to
+      revision 2, the ReplicaSet of revision 1 still has its pod and has a
+      scale-down deadline. It asserts that there is a deadline, not its value.
+      The value the old test asserted, 30 seconds ahead, is the delay of the
+      plan: "routed, promoted: the old ReplicaSet gets a deadline and keeps its
+      pods" and "canary with traffic routing, no deadline yet: the default
+      delay of 30 seconds".
   TestCanaryWithTrafficRoutingScaleDownLimit:
-    unit: rollout:TestCanaryWithTrafficRoutingScaleDownLimit
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    covered: test/e2e:TestCanaryScaleDownDelay
+    unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan
+    note: >-
+      The cluster test, read for this row: its Rollout has
+      scaleDownDelayRevisionLimit 1, and after the update to revision 3 the
+      ReplicaSet of revision 1 has 0 replicas and no deadline, while that of
+      revision 2 keeps its pod and its deadline. The decision is "routed,
+      promoted, scaleDownDelayRevisionLimit 1: the second goes to 0" and
+      "deadline ahead, limit 1, one before it: scaled down at once".
   TestCheckReplicaSetAvailable:
-    unit: rollout:TestCheckReplicaSetAvailable
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestWeightWhileTrafficGoesBackToStable
+    covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+    note: >-
+      Row "the same with a step weight stable has no room for yet: nothing is
+      asked" of the first test, and "taken back at the pause after setWeight
+      60, the status has 70, stable has 1 pod of 10" of the second for the
+      weight.
   TestCheckReplicasAvailableWithCustomMaxTrafficWeight:
     unit: rollout:TestCheckReplicasAvailableWithCustomMaxTrafficWeight
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
   TestCheckReplicasAvailableWithReplicaProgressThreshold:
     unit: rollout:TestCheckReplicasAvailableWithReplicaProgressThreshold
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
   TestDontWeightOrHaveManagedRoutesDuringInterruptedUpdate:
-    unit: rollout:TestDontWeightOrHaveManagedRoutesDuringInterruptedUpdate
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestCanaryOldReplicaSetPlans
+    note: >-
+      Row "a third version without a pod replaces a canary that had no
+      traffic": the routes are taken out, the weight is 0 and the router gets
+      the new hash. Two of the three assertions of the old test read a status
+      the test itself had written; the weights the pass leaves are asserted
+      now. That the ReplicaSet of the second version is scaled down is "routed,
+      mid-update: a ReplicaSet nothing names goes to 0".
   TestDontWeightToZeroWhenDynamicallyRollingBackToStable:
-    unit: rollout:TestDontWeightToZeroWhenDynamicallyRollingBackToStable
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestWeightWhileTrafficGoesBackToStable
+    note: >-
+      The old test never asked its router anything: its stable ReplicaSet had
+      1 of the 9 pods the weight needs, so the two functions that were to
+      check the hash and the weight never ran. What ran, the scale-up of the
+      stable ReplicaSet, is in the cluster test, read for this row: after the
+      update is taken back the stable ReplicaSet is scaled up in full, the
+      previous canary keeps its pod, the canary Service and the weights of
+      the status (25 for the previous canary's hash, 75) are untouched, and
+      once stable has all its pods the weights are 0 and 100 for the stable
+      hash. What the name promises is the row "the update is taken back,
+      stable has 9 pods of 10: the weight stays, and the canary hash is that
+      of the revision that has the weight"; what ran is the row with 1 pod of
+      10, where nothing is asked.
   TestDynamicScalingAbortWithZeroReplicas:
-    unit: rollout:TestDynamicScalingAbortWithZeroReplicas
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestCanaryServiceSwitchOfAnAbortedRollout
+    covered: test/e2e:TestCanaryDynamicStableScale
+    note: >-
+      Rows "replicas 0" of the first two tests: the weight is 0, and nothing
+      is divided by 0. The old test also expected the canary Service to be
+      switched to the stable ReplicaSet, which has no pod in that state; it
+      was the only test in which that switch did not wait for a stable pod.
+      The switch is now a decision the traffic stage takes before it writes,
+      and the third test has it as a value: "the stable ReplicaSet has no
+      available pod: all the same" and "dynamicStableScale, no traffic left
+      and no stable pod available: all the same". In the table of the traffic
+      stage the Service selects the stable pods already, because the switch
+      itself is a write. That it is written is the cluster test, read for
+      this row: the canary Service is not on stable while the abort is under
+      way, and is on stable at its end.
   TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAborted:
-    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAborted
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter
   TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAbortedAndResetService:
-    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStableAvailabilityWhenAbortedAndResetService
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestCanaryServiceSwitchOfAnAbortedRollout
+    covered: test/e2e:TestCanaryDynamicStableScale
+    note: >-
+      The weight 0, set before the router gets the hash, is the row "aborted
+      with dynamicStableScale, stable has all its pods and the canary none".
+      That the canary Service goes back to the stable pods then is the row
+      "dynamicStableScale, the canary has no traffic left" of the third test;
+      for the write see TestDynamicScalingAbortWithZeroReplicas.
   TestDynamicScalingDecreaseWeightAccordingToStepWeightsAvailabilityWhenAborted:
-    unit: rollout:TestDynamicScalingDecreaseWeightAccordingToStepWeightsAvailabilityWhenAborted
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter
   TestDynamicScalingDontIncreaseWeightWhenAborted:
-    unit: rollout:TestDynamicScalingDontIncreaseWeightWhenAborted
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestCanaryServiceSwitchOfAnAbortedRollout
+    covered: test/e2e:TestCanaryDynamicStableScale
+    note: >-
+      The assertion of the old test never ran: with stable at 4 pods of 5 the
+      pass asks for no weight at all. The weight that is not raised is the row
+      "aborted and at 0 already, stable has lost a pod: it stays 0" of the
+      first test; what the pass does in that state is the row "the weight is 0
+      already and stable has 4 pods of 5: the routes are taken out and nothing
+      else is asked" of the second. For the canary Service, which the old
+      test expected to be switched, see
+      TestDynamicScalingAbortWithZeroReplicas.
   TestDynamicStableScaleNewCanarySupersedeShouldNotOverloadStable:
-    unit: rollout:TestDynamicStableScaleNewCanarySupersedeShouldNotOverloadStable
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The row also has what the old test did not look at: the routes are taken
+      out before the pass finds that stable lacks the pods, and the weights of
+      the status stay as they were.
   TestNewRolloutResetsWeightBeforeUpdatingHash:
-    unit: rollout:TestNewRolloutResetsWeightBeforeUpdatingHash
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
   TestNewTrafficRoutingReconciler:
-    unit: rollout:TestNewTrafficRoutingReconciler
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestTrafficRoutersOfARollout, rollout:TestRoutersBuiltForARollout
+    note: >-
+      Which routers and in which order is now a list worked out from the
+      trafficRouting alone, with the twelve cases of the old test and
+      Ambassador, the plugins and all at once, which it did not have. The old
+      test asserted inside loops over the result, so an empty result would
+      have passed. The second test builds the routers of the list on a
+      controller without a cluster and compares the types; it has the
+      Ambassador router and the three errors of building, which no test had.
+      It uses no fake: an informer of client-go that was never started, for
+      Istio before the sync, and a dynamic client of client-go for an address
+      nothing listens at, which the Ambassador, Traefik and APISIX routers
+      take at building and do not call. Not kept: the Istio router built with
+      listers after the informer has synced, which takes a running informer;
+      every Istio test on a cluster builds that one.
   TestReconcileTrafficRoutingSetWeightErr:
-    unit: rollout:TestReconcileTrafficRoutingSetWeightErr
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test asserted some error. The row has the error, the event
+      TrafficRoutingError with its text, that the weight is not verified
+      after it, and that the stage ends the pass without a status.
   TestReconcileTrafficRoutingVerifyWeightEndOfRollout:
-    unit: rollout:TestReconcileTrafficRoutingVerifyWeightEndOfRollout
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestAllOfTheTrafficNotVerifiedForARolloutWithoutSteps
+    note: >-
+      The old test asserted some error. The row has its text, the request to
+      look again after 10 seconds, and what the pass leaves in the status it
+      does not save. The second test is the same answer of a router for a
+      Rollout without steps, which the code does not survive: it is pinned
+      there as it is.
   TestReconcileTrafficRoutingVerifyWeightErr:
-    unit: rollout:TestReconcileTrafficRoutingVerifyWeightErr
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestWeightsThatOnlyTheVerificationChanges
+    note: >-
+      The old test said the status is written and did not read it. The row has
+      the weights with "verified" as the router answered, and the two events.
+      The second test is what the status gets when the weights are the ones
+      it has and only the answer of the router is new; what the code does
+      there is pinned as it is.
   TestReconcileTrafficRoutingVerifyWeightFalse:
-    unit: rollout:TestReconcileTrafficRoutingVerifyWeightFalse
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestAStepIsHeldBackForTheLastRouterOnly
+    note: >-
+      The old test asserted that the Rollout is asked for again and threw the
+      delay away. The row has the 10 seconds and the weights with verified
+      false; the second test, that the step is held back for it.
   TestRollbackDestinationRuleBeforeSetWeight:
-    unit: rollout:TestRollbackDestinationRuleBeforeSetWeight
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+    note: >-
+      The old test ran the real Istio router on a fake dynamic client and read
+      the controller's log for "delaying destination rule switch" and for the
+      absence of a weight. That the router refuses the switch while the
+      ReplicaSet lacks pods, with that error, is the table of the Istio
+      router. That the pass then sets no weight is the rows "UpdateHash fails:
+      the error, and no weight is set" and "after the last step, UpdateHash
+      fails".
   TestRolloutReplicaIsAvailableAndGenerationNotBeModifiedShouldModifyVirtualServiceSHeaderRoute:
-    unit: rollout:TestRolloutReplicaIsAvailableAndGenerationNotBeModifiedShouldModifyVirtualServiceSHeaderRoute
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    covered: test/e2e:TestIstioHostHeaderRoute
+    note: >-
+      Row "a setHeaderRoute step at revision 2", with the whole route the
+      router is asked for and its place before the other calls. The Rollout of
+      the old test had a workloadRef and a generation lowered by hand; the
+      traffic stage reads neither, only the revision, which the rows for
+      revision 1 and for no revision have. The cluster test has the route in
+      the VirtualService at such a step.
   TestRolloutSetWeightToZeroWhenFullyRolledOut:
-    unit: rollout:TestRolloutSetWeightToZeroWhenFullyRolledOut
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    covered: test/e2e:TestIstioHostSplit
   TestRolloutUseDesiredWeight:
-    unit: rollout:TestRolloutUseDesiredWeight
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    covered: test/e2e:TestIstioHostSplit
   TestRolloutUseDesiredWeight100:
-    unit: rollout:TestRolloutUseDesiredWeight100
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
   TestRolloutUseDynamicWeightOnPromoteFull:
-    unit: rollout:TestRolloutUseDynamicWeightOnPromoteFull
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The second case of the old test, without dynamicStableScale, never
+      asked for a weight: stable had 5 of the 9 pods the weight needs. The
+      rows have it with a stable ReplicaSet that has the pods (the weight
+      stays what the status has), as it ran (nothing is asked), and without
+      weights in the status.
   TestRolloutUsePreviousSetWeight:
-    unit: rollout:TestRolloutUsePreviousSetWeight
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
   TestRolloutWithExperimentStep:
-    unit: rollout:TestRolloutWithExperimentStep
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestDestinationsOfAnExperiment, rollout:TestWeightsOfTheStatus, rollout:TestTrafficWeightUpdatedMessage
+    covered: test/e2e:TestALBExperimentStep
+    note: >-
+      The old test looked at what SetWeight was given for a running and for a
+      pending Experiment. The rows of the first test have that in every call
+      of the router, the second has the destinations as whole values, and the
+      last two what the status and the event say about them, which the old
+      test did not read. The cluster test, read for this row, has canary 10,
+      the Experiment's template 20 and stable 70 in the action of the
+      Ingress.
   TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas:
-    unit: rollout:TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas
-    note: "Stays on the fixture until the traffic routers are done (Phase 5)."
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test asserted some error and that the call was made. The rows
+      have the error, the event for the failed SetWeight, and that nothing is
+      asked after the failed call.
 
 rollout/trafficrouting/istio:
   # rollout/trafficrouting/istio/controller_test.go

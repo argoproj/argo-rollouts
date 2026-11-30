@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..30e67216 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -313,7 +313,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 
+ 		// check if the stable RS has enough pods before recalculating the new
+ 		// weight status.
+-		if !c.checkReplicasAvailable(c.stableRS, weightutil.MaxTrafficWeight(c.rollout)-desiredWeight) {
++		if c.checkReplicasAvailable(c.stableRS, weightutil.MaxTrafficWeight(c.rollout)-desiredWeight) {
+ 			return nil
+ 		}
+ 		// We need to check for revision > 1 because when we first install the rollout we run step 0 this prevents that.

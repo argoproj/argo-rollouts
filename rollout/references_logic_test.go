@@ -269,7 +269,9 @@ func TestReferencedIngresses(t *testing.T) {
 
 // TestReferencedMappingsAndMeshesWithoutACluster: what the lookups of
 // Ambassador Mappings and of App Mesh resources say before they ask the
-// cluster. What they say about objects that are missing takes a cluster.
+// cluster. What the lookup of Mappings says about objects that are missing
+// takes a cluster; for the App Mesh resources it is in
+// TestReferencedAppMeshResources.
 func TestReferencedMappingsAndMeshesWithoutACluster(t *testing.T) {
 	canary := func(routing *v1alpha1.RolloutTrafficRouting) *v1alpha1.Rollout {
 		ro := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))

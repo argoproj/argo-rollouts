@@ -152,7 +152,7 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 
 	ctx := context.TODO()
 	// find all TargetGroupBindings in the namespace which reference the service name + port
-	tgBindings, err := aws.GetTargetGroupBindingsByService(ctx, c.dynamicclientset, *svc)
+	tgBindings, err := c.targetGroupBindingsOf(ctx, *svc)
 	if err != nil {
 		return err
 	}
@@ -164,7 +164,7 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 	c.targetsVerified = ptr.To[bool](false)
 
 	// get endpoints of service
-	endpoints, err := c.kubeclientset.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	endpoints, err := c.endpointsOf(ctx, svc)
 	if err != nil {
 		return err
 	}
@@ -326,20 +326,43 @@ func (c *rolloutContext) canaryServiceTarget() *appsv1.ReplicaSet {
 // of the pods availability. We will not switch service selector but still go and reconcile the traffic router, setting the
 // stable weight to zero. This really only affects dynamic stable scale.
 func (c *rolloutContext) ensureSVCTargets(svcName string, rs *appsv1.ReplicaSet, checkRsAvailability bool) error {
-	if rs == nil || svcName == "" {
-		return nil
-	}
-	svc, err := c.servicesLister.Services(c.rollout.Namespace).Get(svcName)
+	planned, err := c.plannedServiceSwitch(svcName, rs, checkRsAvailability)
 	if err != nil {
 		return err
 	}
-	if c.serviceSwitchIsDue(svc, rs, checkRsAvailability) {
-		err = c.switchServiceSelector(svc, rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey], c.rollout)
-		if err != nil {
-			return err
-		}
+	return c.carryOutServiceSwitch(planned)
+}
+
+// serviceSwitch is a switch of the selector of a Service that a pass has decided on: the Service, and the pod
+// template hash it is to select.
+type serviceSwitch struct {
+	service *corev1.Service
+	hash    string
+}
+
+// plannedServiceSwitch returns the switch of the Service with the given name to the given ReplicaSet when it is
+// due now, and nil when the Service is to be left as it is: for no ReplicaSet or no name, and when the switch is
+// not due (see serviceSwitchIsDue). It reads the Service and writes nothing.
+func (c *rolloutContext) plannedServiceSwitch(svcName string, rs *appsv1.ReplicaSet, checkRsAvailability bool) (*serviceSwitch, error) {
+	if rs == nil || svcName == "" {
+		return nil, nil
 	}
-	return nil
+	svc, err := c.servicesLister.Services(c.rollout.Namespace).Get(svcName)
+	if err != nil {
+		return nil, err
+	}
+	if c.serviceSwitchIsDue(svc, rs, checkRsAvailability) {
+		return &serviceSwitch{service: svc, hash: rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]}, nil
+	}
+	return nil, nil
+}
+
+// carryOutServiceSwitch makes the switch that was decided on, if there is one.
+func (c *rolloutContext) carryOutServiceSwitch(planned *serviceSwitch) error {
+	if planned == nil {
+		return nil
+	}
+	return c.switchServiceSelector(planned.service, planned.hash, c.rollout)
 }
 
 // serviceSwitchIsDue says whether the Service is to be switched to the ReplicaSet now: it does not select the

@@ -1,8 +1,8 @@
 diff --git a/rollout/stages.go b/rollout/stages.go
-index 7c689fa2..7614cca9 100644
+index 5e0832a2..3902137f 100644
 --- a/rollout/stages.go
 +++ b/rollout/stages.go
-@@ -89,7 +89,7 @@ func (c *rolloutContext) runStages(stages []strategyStage) error {
+@@ -90,7 +90,7 @@ func (c *rolloutContext) runStages(stages []strategyStage) error {
  }
  
  func canaryStageSyncRevisionOnChange(c *rolloutContext) stageResult {
@@ -10,4 +10,4 @@ index 7c689fa2..7614cca9 100644
 +	if replicasetutil.PodTemplateOrStepsChanged(c.rollout, c.newRS) {
  		return stageResult{outcome: stageContinue}
  	}
- 	newRS, err := c.getAllReplicaSetsAndSyncRevision()
+ 	return c.afterRevisionSyncOnChange(c.getAllReplicaSetsAndSyncRevision())

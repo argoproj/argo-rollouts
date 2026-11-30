@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..f78bd5af 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -71,7 +71,7 @@ func trafficRoutersOf(trafficRouting *v1alpha1.RolloutTrafficRouting) []trafficR
+ 	if trafficRouting.Traefik != nil {
+ 		routers = append(routers, trafficRouter{kind: traefik.Type})
+ 	}
+-	if trafficRouting.Apisix != nil {
++	if trafficRouting.Apisix == nil {
+ 		routers = append(routers, trafficRouter{kind: a6.Type})
+ 	}
+ 	for pluginName := range trafficRouting.Plugins {
