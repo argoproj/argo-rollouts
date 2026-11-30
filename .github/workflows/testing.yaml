@@ -185,6 +185,12 @@ jobs:
         run: >-
           go run ./hack/testmigration bodydiff -base "$BASELINE" -dir rollout -renames ""
           -exceptions test/migration-reports/rollout/body-exceptions.yaml
+      # The unit tests of the kubectl plugin that stay: 38 of them lost the
+      # fake clientsets they never used, and are listed.
+      - name: No unit test body of the kubectl plugin changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir pkg/kubectl-argo-rollouts -renames ""
+          -exceptions test/migration-reports/kubectl-plugin/body-exceptions.yaml
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows

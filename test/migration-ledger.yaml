@@ -2663,3 +2663,1001 @@ rollout/trafficrouting/plugin/rpc:
     unit: rollout/trafficrouting/plugin/rpc:TestPluginClosedConnection
   TestInvalidArgs:
     unit: rollout/trafficrouting/plugin/rpc:TestInvalidArgs
+
+# The kubectl plugin, pkg/kubectl-argo-rollouts: 146 unit tests at the
+# baseline, in 20 files. 90 of them ran a command on fake clientsets.
+#
+# 48 stay. 10 are as they were, the tests of info. The other 38 never asked
+# for a client; their options now come from options/optionstest, which has
+# none (test/migration-reports/kubectl-plugin/body-exceptions.yaml).
+#
+# 98 go. What they asserted is in three places now. What a command works out
+# before or after it talks to a cluster (which patches a promotion sends,
+# which revision an undo goes to, what `get` prints for a set of objects) is
+# in unit tests that call a function with values. What a command does with a
+# cluster (the call, to which object and subresource, what the API server
+# makes of it, the line that is printed after it, a name that is not there,
+# a call that is refused) is in component tests in test/e2e, which run the
+# commands with clients of the test against real objects in its namespace.
+# `get` and `status` install a handler for signals in the process they run
+# in, so those two are run as their users run them, from the binary of the
+# plugin, in two tests of their own.
+
+pkg/kubectl-argo-rollouts/cmd:
+  # pkg/kubectl-argo-rollouts/cmd/cmd_test.go
+  TestCmdArgoRolloutsCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd:TestCmdArgoRolloutsCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. It also calls SetArgs: without
+      it cobra parsed the arguments of the test binary, and the test failed
+      when it was run alone by name.
+
+pkg/kubectl-argo-rollouts/cmd/abort:
+  # pkg/kubectl-argo-rollouts/cmd/abort/abort_test.go
+  TestAbortCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/abort:TestAbortCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestAbortCmd:
+    scenario: test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    covered: test/e2e:TestRolloutAbortRetryPromote
+    note: >-
+      The patch and what the controller does with it are in the test that was
+      there: it calls abort.AbortRollout on a real Rollout. The line the
+      command prints, `rollout 'NAME' aborted`, is in the component test. The
+      old test did not look at the namespace or the subresource of the patch:
+      its reactor answered every patch. On a cluster: the line, that the patch
+      goes to the status and leaves the spec, and two names in one call.
+  TestAbortCmdError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+    note: >-
+      The same error text, the same empty output, from a real API server. The
+      old test passed -n test, which the fake options ignore. The new test
+      also has the two calls the command makes for the name: the patch of the
+      status, and for an installation without that subresource the patch of
+      the object.
+
+pkg/kubectl-argo-rollouts/cmd/completion:
+  # pkg/kubectl-argo-rollouts/cmd/completion/completion_test.go
+  TestShellNotFound:
+    unit: pkg/kubectl-argo-rollouts/cmd/completion:TestShellNotFound
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. Its two assertions that the
+      buffers are empty cannot fail: cobra's argument check writes to the
+      stderr of the process, before the command's output is redirected.
+  TestFish:
+    unit: pkg/kubectl-argo-rollouts/cmd/completion:TestFish
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestBash:
+    unit: pkg/kubectl-argo-rollouts/cmd/completion:TestBash
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestZsh:
+    unit: pkg/kubectl-argo-rollouts/cmd/completion:TestZsh
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestPowershell:
+    unit: pkg/kubectl-argo-rollouts/cmd/completion:TestPowershell
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+
+pkg/kubectl-argo-rollouts/cmd/create:
+  # pkg/kubectl-argo-rollouts/cmd/create/create_test.go
+  TestCreateRollout:
+    scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
+    note: >-
+      The file is one the test writes, not examples/rollout-canary.yaml: the
+      test binary runs in the repository root or in test/e2e, depending on
+      where the controller runs, and the Rollout of the example has no
+      instance ID, so a controller without one would reconcile it. The old
+      test asserted the line. The new one asserts the line, the create call,
+      and the Rollout in the namespace with the spec and the labels of the
+      file.
+  TestCreateExperiment:
+    scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
+    note: >-
+      As TestCreateRollout: a file of the test's own.
+  TestCreateAnalysisTemplate:
+    scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
+  TestCreateAnalysisRun:
+    scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
+    note: >-
+      The old test expected `analysisrun.argoproj.io/ created`, with an empty
+      name: the fake client makes no name from a generateName. The old test
+      asserts "analysisrun.argoproj.io/ created", with no name: the fake
+      generates none. On a cluster the line has the name the API server gave,
+      and the test reads the AnalysisRun of that name.
+  TestCreateAnalysisRunUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    note: >-
+      Row 'neither --from nor --from-file'. The old test also read `Error:
+      <text>` on stderr; that line is cobra's, for whatever error a command
+      returns.
+  TestCreateAnalysisRunMultipleFromSources:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    note: >-
+      Row 'both --from and --from-file'. The old test also read `Error:
+      <text>` on stderr; that line is cobra's, for whatever error a command
+      returns.
+  TestCreateAnalysisRunUnresolvedArg:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    note: >-
+      Row 'the template has an argument and none is given'. The old test also
+      read `Error: <text>` on stderr; that line is cobra's, for whatever error
+      a command returns.
+  TestCreateAnalysisRunBadArg:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile, pkg/kubectl-argo-rollouts/cmd/create:TestArgumentFlags
+    note: >-
+      Row 'an argument without an equals sign' of the first, 'no equals sign'
+      of the second. The old test also read `Error: <text>` on stderr; that
+      line is cobra's, for whatever error a command returns.
+  TestCreateAnalysisRunDefaultGenerateName:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+    note: >-
+      The table has the generateName, which the old test could not see: it
+      compared `analysisrun.argoproj.io/ created`. The line with the name the
+      API server generates is in the component test. On a cluster: the
+      generated name is on the line and on the object.
+  TestCreateAnalysisRunName:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+    note: >-
+      Row '--name'. The line `analysisrun.argoproj.io/my-run created` is
+      printed after the create call and is in the component test.
+  TestCreateAnalysisRunNameNotSpecified:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    note: >-
+      Row 'a template without a name and no name given'. The old test also
+      read `Error: <text>` on stderr; that line is cobra's, for whatever error
+      a command returns.
+  TestCreateAnalysisRunWithInstanceID:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+    note: >-
+      Row '--instance-id': the label is on the run the function returns. That
+      one object is created, and the printed line, are in the component test.
+      On a cluster: one create call, and the label as the only label of the
+      run.
+  TestCreateJSON:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestFilesThatCreateReads, pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
+    note: >-
+      What the old test showed of the plugin's own code is how a file is read:
+      the JSON file and the YAML file of the tests give the same template.
+      That `create -f` creates it and prints
+      `analysistemplate.argoproj.io/pass created` is in the component test.
+  TestCreateAnalysisRunFromTemplateInCluster:
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+    note: >-
+      As TestCreateAnalysisRun for the name. The new test also pins what the
+      run inherits from a template that was read from the cluster: its labels
+      and its annotations.
+  TestCreateAnalysisRunFromTemplateNotFoundInCluster:
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+  TestCreateAnalysisRunFromClusterTemplateInCluster:
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+  TestCreateAnalysisRunFromClusterTemplateNotFoundInCluster:
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
+    note: >-
+      The name that is not found among the ClusterAnalysisTemplates is the
+      name of an AnalysisTemplate that is there, and the other way round.
+  TestCreateAnalysisRunFromClusterTemplateBadArg:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile, pkg/kubectl-argo-rollouts/cmd/create:TestArgumentFlags
+    note: >-
+      The same path as TestCreateAnalysisRunBadArg: the arguments are read
+      before --global is looked at. The table has it as a row of its own, 'an
+      argument without an equals sign, with --global'.
+  TestCreateAnalysisFromClusterTemplateRunUnresolvedArg:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    note: >-
+      Row 'the cluster template has an argument and none is given'. The old
+      test also read `Error: <text>` on stderr; that line is cobra's, for
+      whatever error a command returns.
+
+pkg/kubectl-argo-rollouts/cmd/get:
+  # pkg/kubectl-argo-rollouts/cmd/get/get_test.go
+  TestGetUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestGetUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestGetRolloutUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestGetRolloutUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestGetExperimentUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestGetExperimentUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestRolloutNotFound:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The error is asserted where it is made, by the view controller on real
+      informers: rollout.argoproj.io "does-not-exist" not found
+      (TestPluginViewOfARolloutFollowsIt). `get rollout` is not run as a
+      command inside the e2e binary, because it installs a signal handler on
+      every run. That the command hands this error on, prints nothing and ends
+      with exit code 1 after the "Error:" line is asserted on the binary of
+      the plugin, run as a process of its own (TestPluginBinaryShowsARollout).
+  TestWatchRolloutNotFound:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The same path as TestRolloutNotFound: the command returns the error
+      before it looks at --watch. The survey suggested dropping it; what it
+      asserts is asserted where that test's is, by the same two tests.
+  TestWatchBlueGreenRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWatchCallsBackWithTheLatestUpdateAndEndsWhenStopped, pkg/kubectl-argo-rollouts/cmd/get:TestWatchRolloutClearsTheScreenAndPrintsTheRollout, pkg/kubectl-argo-rollouts/cmd/get:TestWatchExperimentClearsTheScreenAndPrintsTheExperiment
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
+    note: >-
+      The old test waited the ten seconds of --timeout-seconds and asserted
+      that there was no error. The unit tests are the loop it ran, fed through
+      its channel: what it prints for an update and that it ends when it is
+      stopped. The third is the same for the loop of `get experiment --watch`,
+      which no test ran. That the informers of the command deliver an update,
+      and that the command returns at its timeout, is for the tests on a
+      cluster. The old test asserted that `get rollout --watch
+      --timeout-seconds 10` returns without an error after ten seconds, and
+      did not look at the output. The new test runs the watch function of the
+      command, WatchRollout, on a view controller with real informers, and
+      asserts what it prints, that it prints the Rollout again when the
+      Rollout changes, and that it ends with its context. What is between the
+      flags and that function in the command (get_rollout.go:64-86: the
+      callback under a mutex, the timeout, the close of the channel) runs in
+      TestPluginBinaryWatchesARolloutUntilItsTimeout: the binary of the
+      plugin, started with --watch and --timeout-seconds 3 for a Rollout at a
+      pause step, prints the Rollout and ends without an error when the time
+      is up. Survey B1, an update that arrives as the watch ends and holds the
+      command, is not provoked by it.
+  TestGetBlueGreenRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginViewOfARolloutFollowsIt
+    note: >-
+      The row has the text of the old test, character for character, printed
+      from the same objects without a client, in five orders of the objects.
+      What no unit test shows of the ten tests of this kind is the command
+      around it: that `get rollout NAME` reads the objects of the namespace
+      through its informers and prints this. TestPluginBinaryShowsARollout
+      runs the binary of the plugin for a Rollout that the controller has
+      brought up and reads the header and the tree with the ReplicaSet and the
+      pod; TestPluginViewOfARolloutFollowsIt has the layer below the command
+      for a Rollout that changes. A blue-green Rollout is in neither: what
+      differs for it is the text, which is the row.
+  TestGetBlueGreenRolloutScaleDownDelay:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    note: >-
+      The clock is set, so the deadline is one second under four hours ahead
+      where the old test set four hours on a running clock; the text is the
+      same, delay:3h59m.
+  TestGetBlueGreenRolloutScaleDownDelayPassed:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestGetCanaryRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestGetCanaryPingPongRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestExperimentRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestGetExperiment:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginViewOfAnExperiment
+    note: >-
+      The text of the old test, from PrintExperiment. The path of the `get
+      experiment` command is in the component test. On a cluster: the path of
+      the command without its flags: view controller, info, PrintExperiment,
+      on an Experiment in a cluster.
+  TestGetRolloutWithExperimentJob:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestGetInvalidRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+  TestGetAbortedRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+
+pkg/kubectl-argo-rollouts/cmd/lint:
+  # pkg/kubectl-argo-rollouts/cmd/lint/lint_test.go
+  TestLintValidRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/lint:TestLintValidRollout
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. The assertion that stdout is
+      empty cannot fail: lint prints its findings with fmt.Println, to the
+      stdout of the process.
+  TestLintInvalidRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/lint:TestLintInvalidRollout
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. The assertion that stdout is
+      empty cannot fail: lint prints its findings with fmt.Println, to the
+      stdout of the process.
+
+pkg/kubectl-argo-rollouts/cmd/list:
+  # pkg/kubectl-argo-rollouts/cmd/list/list_test.go
+  TestListCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestListCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestListRolloutsCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestListRolloutsCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestListExperimentsCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestListExperimentsCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestListRolloutsNoResources:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+  TestListCanaryRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    note: >-
+      The table has the text, padding included. That `list rollouts` lists the
+      Rollouts of the namespace of the command and prints this table is one
+      API call and one line of RunE, which no unit test runs; the survey calls
+      the component group for it optional (CP-K6).
+  TestListBlueGreenResource:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
+  TestListNamespaceAndTimestamp:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    note: >-
+      The row compares the whole output with the clock set, timestamp
+      included, where the old test looked for the header and for the rest of
+      the line. That --all-namespaces makes the list call cover every
+      namespace is in the component test. On a cluster: that --all-namespaces
+      lists the Rollouts of other namespaces: the test has a second namespace.
+      --timestamps is not run on a cluster.
+  TestListWithWatch:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable, pkg/kubectl-argo-rollouts/cmd/list:TestLinesAWatchOfRolloutsPrints, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsPrintsALineForAChange, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsAsksForTheNameOfTheList, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsIsOpenedAgainWhenItEnds, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsThatCannotBeOpened, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsGivesUpWhenItCannotBeOpenedAgain
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    note: >-
+      The old test had three parts. The table before the watch:
+      TestRolloutTable, row 'two Rollouts'. One line for four events:
+      TestLinesAWatchOfRolloutsPrints, and through the loop
+      TestWatchOfRolloutsPrintsALineForAChange. The error after six failed
+      attempts to open the watch again:
+      TestWatchOfRolloutsGivesUpWhenItCannotBeOpenedAgain, which like the old
+      test takes six seconds. The loop tests give the loop a function that
+      hands out channels wrapped in apimachinery's ProxyWatcher; the old test
+      fed a FakeWatcher through a fake clientset. A watch on a real API server
+      is in the component test. On a cluster: a real watch: a line for a
+      changed column, none for another change. The six attempts to open a
+      watch again have no cluster form.
+  TestListExperimentsNoResources:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestExperimentTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+  TestListExperiments:
+    unit: pkg/kubectl-argo-rollouts/cmd/list:TestExperimentTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    note: >-
+      The row has the text of the old test with the clock set: the Experiment
+      is available for an hour and thirty seconds, REMAINING is 119m as
+      before. The list call over all namespaces is in the component test. On a
+      cluster: two Experiments in two namespaces with --all-namespaces, and
+      one without. Duration and remaining time are not run on a cluster.
+
+pkg/kubectl-argo-rollouts/cmd/pause:
+  # pkg/kubectl-argo-rollouts/cmd/pause/pause_test.go
+  TestPauseCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/pause:TestPauseCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestPauseCmd:
+    scenario: test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    note: >-
+      The old test compared the body of the patch inside a reactor that
+      answered every patch. The new one has the patch as a call to the object,
+      not to its status, the Rollout as the API server stored it, with nothing
+      else changed, and the line.
+  TestPauseCmdError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+
+pkg/kubectl-argo-rollouts/cmd/promote:
+  # pkg/kubectl-argo-rollouts/cmd/promote/promote_test.go
+  TestPromoteCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestPromoteCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestPromoteUseBothSkipFlagError:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestPromoteUseBothSkipFlagError
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestPromoteSkipFlagOnBlueGreenError:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    note: >-
+      Row 'skip all steps of a blue-green: refused', with the exact text. The
+      old test also read `Error: <text>` on stderr; that line is cobra's, for
+      whatever error a command returns.
+  TestPromoteSkipFlagOnNoStepCanaryError:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    note: >-
+      Row 'skip the current step of a canary without steps: refused'. The old
+      test also read `Error: <text>` on stderr; that line is cobra's, for
+      whatever error a command returns.
+  TestPromoteNoStepCanary:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    note: >-
+      The old test asserted that something is printed. The row says what it
+      did not: nothing is sent. On a cluster the same: for a canary without
+      steps that is not paused the command prints `rollout 'NAME' promoted`,
+      no call is made, and the Rollout is as it was.
+  TestPromoteCmdSuccesSkipAllSteps:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends, pkg/kubectl-argo-rollouts/cmd/promote:TestSkipAllStepsOfARolloutWithoutAStrategyPanics
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    note: >-
+      Row 'skip all steps of a canary with 2 steps'. The second test pins what
+      the same flag does to a Rollout without a strategy: a panic. On a
+      cluster: --skip-all-steps for a canary with two steps is one patch of
+      the status, the step index is 2 afterwards, and the command prints
+      `rollout 'NAME' promoted`.
+  TestPromoteCmdSuccesFirstStepWithSkipFirstStep:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    note: >-
+      Row 'skip the current step, no step index recorded'.
+  TestPromoteCmdSuccesFirstStep:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    covered: test/e2e:TestCanaryPromoteFull
+    note: >-
+      Row 'a canary in the middle of a step, no step index recorded'. The test
+      that was there promotes during an analysis step, with
+      promote.PromoteRollout, and finds the Rollout at the next step.
+  TestPromoteCmdSuccessDoNotGoPastLastStep:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    note: >-
+      Row 'a canary that has done its last step'.
+  TestPromoteCmdSuccessUnpause:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    note: >-
+      The old test's reactor cleared the pause conditions itself, so the test
+      passed with the status patch removed (the survey's C3). The row compares
+      both patches. What the API server makes of the two together is in the
+      component test. On a cluster: the two patches as the API server merges
+      them: spec.paused and the pause conditions are gone, controllerPause
+      stays. The old test did not show the pause conditions going (survey C3).
+  TestPromoteCmdPatchError:
+    scenario: test/e2e:TestPluginCommandsReturnWhatTheAPIServerRefuses
+    note: >-
+      A patch that the API server refuses, in the component test. No unit test
+      injects an error into a call of the command. The old test made the fake
+      client fail every patch with "Intentional Error". Here the API server
+      refuses the patch of the status of a user that may only read: the
+      refusal comes back as it is, nothing is printed, and the patch of the
+      object is not sent after it. The test also has the other branch, which
+      no unit test had: the patch of the status goes through and the patch of
+      the object is refused.
+  TestPromoteCmdNotFoundError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+    note: >-
+      The read fails, and the test asserts that no write follows it.
+  TestPromoteCmdFull:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    covered: test/e2e:TestCanaryPromoteFull, test/e2e:TestBlueGreenPromoteFull
+    note: >-
+      Row 'full, the stable hash is not the current one'. The tests that were
+      there show what the controller does with promoteFull. The line `rollout
+      'NAME' fully promoted` is printed after the patches are sent and is in
+      the component test.
+  TestPromoteCmdAlreadyFullyPromoted:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
+    note: >-
+      Row 'full, already fully promoted: nothing is sent'. On a cluster: no
+      call is sent, by the list of the writes of the command's client.
+  TestPromoteCmdFullWithSpecPaused:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    note: >-
+      The old test asserted the promote-full patch and, of the unpause, only
+      what its own reactor wrote; it passed with the unpause removed (the
+      survey's C4). The row compares both patches.
+  TestPromoteInconclusiveStep:
+    unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestRolloutPromotedPastAnInconclusiveAnalysisStep
+    note: >-
+      The old test passed with the inconclusive branch removed (the survey's
+      C5): its reactor overwrote what it asserted. The table has the exact
+      status patch, and the cases around it: without controllerPause, without
+      a pause condition, in the last step, on a canary without steps. That a
+      Rollout paused by an inconclusive step analysis goes on after a promote
+      is the controller's, and is the scenario the survey proposes (SC-K1).
+      What the patch is for: with the controller, the Rollout goes from the
+      inconclusive run to the pause that follows, and stays there. The old
+      test passes when the patch is the plain one and when it leaves
+      controllerPause (both tried); this test fails for either.
+
+pkg/kubectl-argo-rollouts/cmd/restart:
+  # pkg/kubectl-argo-rollouts/cmd/restart/restart_test.go
+  TestRestartCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/restart:TestRestartCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestRestartInvalidIn:
+    unit: pkg/kubectl-argo-rollouts/cmd/restart:TestRestartInvalidIn, pkg/kubectl-argo-rollouts/cmd/restart:TestWhenARestartIsDue
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. It also names the panic it
+      expects: options without a client panic when a command reaches for one,
+      so a bare assert.Panics would pass for a command that took the value and
+      went on. The error behind the panic is a row of TestWhenARestartIsDue.
+  TestRestartCmdSuccessSetNow:
+    unit: pkg/kubectl-argo-rollouts/cmd/restart:TestWhenARestartIsDue, pkg/kubectl-argo-rollouts/cmd/restart:TestPatchThatRestartsARollout
+    scenario: test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    covered: test/e2e:TestRolloutRestart
+    note: >-
+      The time and the wording of the delay, and the patch text for a time,
+      are the two tables. That the command sends the patch for the time of its
+      own clock and prints `rollout 'NAME' restarts in 0s` is in the component
+      test. The test that was there calls restart.RestartRollout without a
+      time and asserts that pods are replaced. On a cluster: the time as the
+      API server keeps it, in UTC and to the second, from a time of the
+      command that is neither.
+  TestRestartCmdSuccessSetIn10Minutes:
+    unit: pkg/kubectl-argo-rollouts/cmd/restart:TestWhenARestartIsDue, pkg/kubectl-argo-rollouts/cmd/restart:TestPatchThatRestartsARollout
+    scenario: test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    note: >-
+      Row '--in 10m'. The patch on a real Rollout and the line `restarts in
+      10m` are in the component test.
+  TestRestartCmdPatchError:
+    scenario: test/e2e:TestPluginCommandsReturnWhatTheAPIServerRefuses
+    note: >-
+      A patch that the API server refuses, in the component test. As
+      TestPromoteCmdPatchError: a real refusal in place of an error made up by
+      a reactor.
+  TestRestartCmdNotFoundError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+
+pkg/kubectl-argo-rollouts/cmd/retry:
+  # pkg/kubectl-argo-rollouts/cmd/retry/retry_test.go
+  TestRetryCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/retry:TestRetryCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestRetryRolloutCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/retry:TestRetryRolloutCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestRetryExperimentCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/retry:TestRetryExperimentCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestRetryRolloutCmd:
+    scenario: test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    covered: test/e2e:TestRolloutAbortRetryPromote
+    note: >-
+      The patch and its effect are in the test that was there, which calls
+      retry.RetryRollout. The line `rollout 'NAME' retried` is in the
+      component test.
+  TestRetryRolloutCmdError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere, test/e2e:TestPluginCommandsPatchTheRolloutTheyName
+    note: >-
+      The first test has the error and the two calls for one name. The second
+      has a name that is not there between two that are: the first is retried
+      and has its line, the third is not looked at.
+  TestRetryExperimentCmd:
+    scenario: test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
+    note: >-
+      The old test compared the body of the patch inside a reactor. The new
+      one has an Experiment with a status that has none after the command, and
+      the line.
+  TestRetryExperimentCmdError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+
+pkg/kubectl-argo-rollouts/cmd/set:
+  # pkg/kubectl-argo-rollouts/cmd/set/set_test.go
+  TestSetCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestSetCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestSetImageCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestSetImageCmdUsage, pkg/kubectl-argo-rollouts/cmd/set:TestSetImageRefusesAThirdArgument
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. It also empties the buffers
+      after each of its four argument lists: they were never emptied, so the
+      usage text of the first list satisfied the assertions of the other
+      three. The case it does not have, a third argument, is
+      TestSetImageRefusesAThirdArgument.
+  TestSetImageCmd:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestContainersThatGetTheImage, pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
+    note: >-
+      Which containers get the image: row 'a name' of the first table, on the
+      template of the old test. The line `rollout "guestbook" image updated`:
+      row 'written at once' of the second. That the object is read and written
+      back is in the component test. On a cluster: the Rollout as the API
+      server stored it after the update: the image, and nothing else changed.
+  TestSetImageCmdStar:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestContainersThatGetTheImage
+    scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
+    note: >-
+      Row 'a star'.
+  TestSetImageCmdRolloutNotFound:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+    note: >-
+      The NotFound of a real API server is in the component test. That an
+      error of the update which is no conflict is returned at once and nothing
+      is printed is a row of the table.
+  TestSetImageCmdContainerNotFound:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestContainersThatGetTheImage, pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
+    note: >-
+      Row 'a name that is in none of the lists' of the first, 'the container
+      is not found' of the second. On a cluster: nothing is sent, which the
+      old test did not assert.
+  TestSetImageConflict:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    note: >-
+      Row 'a conflict, then written'. The old test counted at least one update
+      and did not look at what was written after the conflict; the table
+      counts the updates. It also pins what five conflicts do: a nil pointer
+      panic.
+  TestSetImageWorkloadRef:
+    unit: pkg/kubectl-argo-rollouts/cmd/set:TestContainersThatGetTheImage, pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
+    note: >-
+      That the image goes into the Deployment a Rollout refers to, and not
+      into the Rollout, is two reads and a write, in the component test. The
+      unit tests have the two halves that are logic: which containers of a
+      template get the image, and the line `deployment "NAME" image updated`.
+      The Deployment of the old test had ephemeral containers in its template
+      and no selector, which Kubernetes refuses. The new one has an init
+      container and two containers; the image of the one that is named is in
+      the Deployment afterwards, the rest of its spec is as it was, and the
+      Rollout is not written. That an image reaches init containers and
+      ephemeral containers is the unit table of newRolloutSetImage. The new
+      test also has two cases the old tests did not: the Deployment is not
+      there, and the workload is a ReplicaSet (pinned: the command looks for a
+      Deployment).
+
+pkg/kubectl-argo-rollouts/cmd/status:
+  # pkg/kubectl-argo-rollouts/cmd/status/status_test.go
+  TestStatusUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestStatusRolloutNotFound:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      As TestRolloutNotFound of cmd/get: the error is asserted where it is
+      made, and that `status` hands it on (status.go:62-65), with and without
+      --watch, on the binary of the plugin.
+  TestWatchStatusRolloutNotFound:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The same path as TestStatusRolloutNotFound: the command returns the
+      error before it looks at --watch. The survey suggested dropping it; what
+      it asserts is asserted where that test's is, and the binary is run with
+      the watch and without.
+  TestStatusBlueGreenRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+    scenario: test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
+    note: >-
+      Row 'a blue-green paused before promotion', on the objects of the old
+      test: the line and no error. What no unit test shows of the five status
+      tests that have a unit row is the command around the functions: that
+      `status NAME` computes the info from the objects of the namespace,
+      prints the line and returns the error. That is the two tests of the
+      plugin's binary: for a healthy Rollout the line `Healthy` and exit code
+      0, with the watch and without; for a canary at a pause step `Paused -
+      CanaryPauseStep`, with exit code 0 without a watch, and with exit code 1
+      and "Rollout status watch exceeded timeout" when the watch runs out. A
+      blue-green Rollout is in neither: what differs for it is the message,
+      which is the row.
+  TestStatusInvalidRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+  TestStatusAbortedRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+  TestWatchAbortedRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusWatch, pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+    scenario: test/e2e:TestPluginStatusWatchOfARollout
+    note: >-
+      The line of the watch and the status it ends with: TestStatusWatch. The
+      error the command returns: row 'an aborted Rollout' of the other table.
+  TestWatchTimeoutRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusWatch, pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+    scenario: test/e2e:TestPluginStatusWatchOfARollout
+    note: >-
+      The watch at its timeout: TestStatusWatch, with a timeout of a twentieth
+      of a second where the old test waited one. The error: row 'a blue-green
+      paused before promotion', watched.
+  TestWatchStatusUpdateAfterDone:
+    scenario: test/e2e:TestPluginStatusWatchOfARollout, test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
+    note: >-
+      The regression test of a send on a closed channel between the view
+      controller's callback and the end of the command. It needs updates that
+      are delivered while and after the watch ends, which is for a test on a
+      cluster. The old test is the regression test of commit 66e41834: the
+      command closed the channel of its callback while the view controller
+      could still send into it. The new test has an aborted Rollout that
+      changes three times after the watch has returned, and asserts that the
+      view controller saw the changes and that nothing more was printed. It
+      runs WatchStatus and the view controller, not the command: `status`
+      installs a signal handler on every run. The callback and the channel of
+      the command itself (status.go:73-86) run in the two tests of the
+      plugin's binary, for a Rollout that does not change while it is watched.
+      A return of that defect in the command needs an update in the instant
+      between the end of the watch and the end of the process, which no test
+      provokes: this part of the old test is not carried over.
+
+pkg/kubectl-argo-rollouts/cmd/terminate:
+  # pkg/kubectl-argo-rollouts/cmd/terminate/terminate_test.go
+  TestTerminateCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestTerminateAnalysisCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateAnalysisCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestTerminateExperimentCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateExperimentCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestTerminateAnalysisRunCmd:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateSaysWhatItDidForEachName
+    scenario: test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
+    note: >-
+      The patch on a real AnalysisRun is in the component test. The line
+      `analysisRun 'NAME' terminated` is a row of the table.
+  TestTerminateAnalysisRunCmdError:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateSaysWhatItDidForEachName
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+    note: >-
+      The NotFound of a real API server is in the component test. That the
+      error of a name is returned as it is and nothing is printed is a row of
+      the table.
+  TestTerminateExperimentCmd:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateSaysWhatItDidForEachName
+    scenario: test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
+    note: >-
+      The patch on a real Experiment is in the component test. The line is a
+      row of the table, which pins the word the command prints: `experiment
+      'NAME' retried`. The line the old test asserts, "experiment 'guestbook'
+      retried", is the word of another command. The new test asserts the same
+      word, with a comment that says so (What the code does), and that the
+      Experiment is terminated.
+  TestTerminateExperimentCmdError:
+    unit: pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateSaysWhatItDidForEachName
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+
+pkg/kubectl-argo-rollouts/cmd/undo:
+  # pkg/kubectl-argo-rollouts/cmd/undo/undo_test.go
+  TestUndoCmdUsage:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestUndoCmdUsage
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestUndoCmd:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWritesForTheCanaryOfTestdata, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWrites
+    scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision, test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt
+    note: >-
+      Which revision: row 'no revision asked for' on the objects of the old
+      test. What is written: row 'to revision 30', the template of that
+      ReplicaSet without its hash label, and the whole patch text in
+      TestWhatAnUndoWrites. An undo without a revision on a cluster is the
+      addition the survey proposes to an existing test (SC-K2); the line
+      `rollout 'NAME' undo` is printed after the patch and is for a test on a
+      cluster too. The first has the undo without a revision on objects no
+      controller touches: the patch goes to the Rollout and its template is
+      that of the revision before, without the pod hash label. The second has
+      it with the controller, among three revisions.
+  TestUndoCmdToRevision:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWritesForTheCanaryOfTestdata
+    covered: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+    note: >-
+      Rows 'revision 29' and 'to revision 29'. The tests that were there call
+      undo.RunUndoRollout with a revision and assert what the controller does.
+  TestUndoCmdToRevisionOfWorkloadRef:
+    scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
+    note: >-
+      The old test stood on Rollouts that have a workloadRef and a pod
+      template at once, which validation refuses, and for the ReplicaSet case
+      on a workload that is one of the Rollout's own ReplicaSets. The new test
+      has a Rollout with a workloadRef and no template, a Deployment and a
+      ReplicaSet as workloads, and the revisions as ReplicaSets the Rollout
+      controls: the template of the revision is in the workload afterwards,
+      without the pod hash label, the one call went to the workload, and the
+      Rollout is not written.
+  TestUndoCmdToRevisionSkipCurrent:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWritesForTheCanaryOfTestdata, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWrites
+    scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
+    note: >-
+      Row 'to revision 31, which the Rollout is at', with the text of the old
+      test, and the rows of TestWhatAnUndoWrites about what counts as the same
+      template. That nothing is written, which the old test did not assert, is
+      in the component test. On a cluster: with a ReplicaSet that has been
+      through the API server's defaults and a Rollout that has not, and with
+      the assertion that nothing is sent.
+  TestUndoCmdToRevisionNotFoundError:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo
+    scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
+    note: >-
+      Row 'a revision no ReplicaSet has'. The old test also read `Error:
+      <text>` on stderr; that line is cobra's, for whatever error a command
+      returns.
+  TestUndoCmdNoRevisionError:
+    unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo
+    scenario: test/e2e:TestPluginCommandsMakeTheirClientsFromTheKubeconfigFlags
+    note: >-
+      Row 'a Rollout without ReplicaSets'. The old test also read `Error:
+      <text>` on stderr; that line is cobra's, for whatever error a command
+      returns. On a cluster: the same error text, for a Rollout in a cluster
+      that has no ReplicaSet.
+  TestUndoCmdError:
+    scenario: test/e2e:TestPluginCommandsReportWhatIsNotThere
+
+pkg/kubectl-argo-rollouts/cmd/version:
+  # pkg/kubectl-argo-rollouts/cmd/version/version_test.go
+  TestVersionCmd:
+    unit: pkg/kubectl-argo-rollouts/cmd/version:TestVersionCmd
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+  TestVersionCmdShort:
+    unit: pkg/kubectl-argo-rollouts/cmd/version:TestVersionCmdShort
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client.
+
+pkg/kubectl-argo-rollouts/info:
+  # pkg/kubectl-argo-rollouts/info/info_test.go
+  TestAge:
+    unit: pkg/kubectl-argo-rollouts/info:TestAge
+  TestCanaryRolloutInfo:
+    unit: pkg/kubectl-argo-rollouts/info:TestCanaryRolloutInfo
+  TestCanaryRolloutInfoWeights:
+    unit: pkg/kubectl-argo-rollouts/info:TestCanaryRolloutInfoWeights
+  TestPingPongCanaryRolloutInfo:
+    unit: pkg/kubectl-argo-rollouts/info:TestPingPongCanaryRolloutInfo
+  TestBlueGreenRolloutInfo:
+    unit: pkg/kubectl-argo-rollouts/info:TestBlueGreenRolloutInfo
+  TestExperimentAnalysisRolloutInfo:
+    unit: pkg/kubectl-argo-rollouts/info:TestExperimentAnalysisRolloutInfo
+  TestExperimentInfo:
+    unit: pkg/kubectl-argo-rollouts/info:TestExperimentInfo
+  TestRolloutStatusInvalidSpec:
+    unit: pkg/kubectl-argo-rollouts/info:TestRolloutStatusInvalidSpec
+  TestRolloutAborted:
+    unit: pkg/kubectl-argo-rollouts/info:TestRolloutAborted
+  TestRolloutInfoMetadata:
+    unit: pkg/kubectl-argo-rollouts/info:TestRolloutInfoMetadata
+
+pkg/kubectl-argo-rollouts/options:
+  # pkg/kubectl-argo-rollouts/options/options_test.go
+  TestExample:
+    unit: pkg/kubectl-argo-rollouts/options:TestExample
+    note: >-
+      The body is as it was but for the options: the test calls the
+      constructor of the package, as TestClientsets beside it does, in place
+      of the fake helper.
+  TestUsageErr:
+    unit: pkg/kubectl-argo-rollouts/options:TestUsageErr
+    note: >-
+      The body is as it was but for the options: the test calls the
+      constructor of the package, as TestClientsets beside it does, in place
+      of the fake helper.
+  TestAddKubectlFlags:
+    unit: pkg/kubectl-argo-rollouts/options:TestAddKubectlFlags
+    note: >-
+      The body is as it was but for the options: the test calls the
+      constructor of the package, as TestClientsets beside it does, in place
+      of the fake helper.
+  TestClientsets:
+    unit: pkg/kubectl-argo-rollouts/options:TestClientsAreBuiltFromTheKubeconfigAndKept, pkg/kubectl-argo-rollouts/options:TestNamespaceOfTheOptions, pkg/kubectl-argo-rollouts/options:TestOptionsPanicWithoutAUsableKubeconfig
+    scenario: test/e2e:TestPluginCommandsMakeTheirClientsFromTheKubeconfigFlags
+    note: >-
+      The old test made the three clients and asked for the namespace, on
+      options whose kubeconfig came from kubectl's cmdtesting.TestFactory, a
+      fake that carries a fake dynamic client. It called nothing on the
+      clients. TestClientsAreBuiltFromTheKubeconfigAndKept and
+      TestNamespaceOfTheOptions assert the same from a kubeconfig file,
+      without the factory: the three clients are made, each is kept once it
+      is made, and the namespace is that of the current context, or of -n.
+      The third test pins what the accessors do without a usable kubeconfig:
+      they panic. On a cluster, commands without clients make their own from
+      the kubeconfig flags and reach the API server with each of the three;
+      with --as, as another user. The namespace of the flags, and -n against
+      it, is in test/e2e:TestPluginCommandsPatchTheRolloutTheyName.
+
+pkg/kubectl-argo-rollouts/util/completion:
+  # pkg/kubectl-argo-rollouts/util/completion/completion_test.go
+  TestRolloutNameCompletionFuncNoArgs:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestNamesThatCompleteWhatWasTyped
+    scenario: test/e2e:TestPluginNameCompletion
+    note: >-
+      The rows of the old test, on the names it used. That the names are those
+      of the namespace of the command is the list call, which no unit test
+      makes; the survey calls the component group for it optional (CP-K7).
+  TestRolloutNameCompletionFuncOneArg:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestRolloutNameCompletionFuncOneArg
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. The test no longer reads a set
+      of objects from testdata to put into a fake: nothing in it looks at an
+      object.
+  TestExperimentNameCompletionFuncNoArgs:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestNamesThatCompleteWhatWasTyped
+    scenario: test/e2e:TestPluginNameCompletion
+    note: >-
+      The rows of the old test, on the names it used. That the names are those
+      of the namespace of the command is the list call, which no unit test
+      makes; the survey calls the component group for it optional (CP-K7).
+  TestExperimentNameCompletionFuncOneArg:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestExperimentNameCompletionFuncOneArg
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. The test no longer reads a set
+      of objects from testdata to put into a fake: nothing in it looks at an
+      object.
+  TestAnalysisRunNameCompletionFuncNoArgs:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestNamesThatCompleteWhatWasTyped
+    scenario: test/e2e:TestPluginNameCompletion
+    note: >-
+      The rows of the old test, on the names it used. That the names are those
+      of the namespace of the command is the list call, which no unit test
+      makes; the survey calls the component group for it optional (CP-K7).
+  TestAnalysisRunNameCompletionFuncOneArg:
+    unit: pkg/kubectl-argo-rollouts/util/completion:TestAnalysisRunNameCompletionFuncOneArg
+    note: >-
+      The body is as it was but for the options, which come from
+      options/optionstest and have no client. The test no longer reads a set
+      of objects from testdata to put into a fake: nothing in it looks at an
+      object.
+
+pkg/kubectl-argo-rollouts/viewcontroller:
+  # pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller_test.go
+  TestRolloutController:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt
+    covered: test/e2e:TestCompleteRolloutRestart, test/e2e:TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds
+    note: >-
+      The two tests wait for Healthy with the harness's WatchRolloutStatus,
+      which starts this controller on real informers and returns only when it
+      has computed the Rollout's info. Next to the two tests the survey names
+      as covering it: the info after Start, as what `get rollout` prints for
+      it, and still there after the context has ended.
+  TestRolloutControllerCallback:
+    scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginStatusWatchOfARollout
+    covered: test/e2e:TestCompleteRolloutRestart, test/e2e:TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds
+    note: >-
+      The same two tests: the status reaches the watch through the callback.
+  TestExperimentController:
+    scenario: test/e2e:TestPluginViewOfAnExperiment
+    note: >-
+      The old test asserted the name in the info. The new one asserts what
+      `get experiment` prints for the info, as a whole: the Experiment with
+      its status and message, its ReplicaSet and its AnalysisRun.
+  TestExperimentControllerCallback:
+    scenario: test/e2e:TestPluginViewOfAnExperiment
+    note: >-
+      One callback at least, in the old test. Here one with the Experiment as
+      it is and a second one after its phase changed, and Run returns when its
+      context ends.

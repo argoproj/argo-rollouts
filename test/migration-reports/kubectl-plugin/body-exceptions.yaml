@@ -1,0 +1,53 @@
+# Unit test of pkg/kubectl-argo-rollouts -> reason its body is allowed to
+# differ from the baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir pkg/kubectl-argo-rollouts -renames "" \
+#     -exceptions test/migration-reports/kubectl-plugin/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# 48 of the 146 unit tests of the plugin stay. 10 have the bodies they had.
+# These 38 never asked for a client and were built on the helper that makes
+# fake clientsets all the same (options/fake). Their options now come from
+# options/optionstest, which has buffers for the output and no way to a
+# cluster: the two lines that made the options are one line, and nothing
+# else changed, except where an entry says so. With no client, a command
+# that reaches for one in such a test ends in a nil pointer. An entry names
+# its test by directory and name.
+
+pkg/kubectl-argo-rollouts/cmd/abort:TestAbortCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/completion:TestBash: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/completion:TestFish: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/completion:TestPowershell: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/completion:TestShellNotFound: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/completion:TestZsh: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/get:TestGetExperimentUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/get:TestGetRolloutUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/get:TestGetUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/lint:TestLintInvalidRollout: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/lint:TestLintValidRollout: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/list:TestListCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/list:TestListExperimentsCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/list:TestListRolloutsCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/pause:TestPauseCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/promote:TestPromoteCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/promote:TestPromoteUseBothSkipFlagError: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/restart:TestRestartCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/restart:TestRestartInvalidIn: the options have no client; and the panic is asserted with its text, because a command on options without a client panics as well when it gets as far as asking for one
+pkg/kubectl-argo-rollouts/cmd/retry:TestRetryCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/retry:TestRetryExperimentCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/retry:TestRetryRolloutCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/set:TestSetCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/set:TestSetImageCmdUsage: the options have no client; and the two buffers are emptied at the end of each pass of its loop, so that a pass asserts on its own output
+pkg/kubectl-argo-rollouts/cmd/status:TestStatusUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateAnalysisCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/terminate:TestTerminateExperimentCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/undo:TestUndoCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/version:TestVersionCmd: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/version:TestVersionCmdShort: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd:TestCmdArgoRolloutsCmdUsage: the options have no client; and the test calls SetArgs, without which cobra parsed the arguments of the test binary and the test failed when run alone by name
+pkg/kubectl-argo-rollouts/options:TestAddKubectlFlags: the options come from the constructor of the package, options.NewArgoRolloutsOptions, instead of from the helper that makes fake clientsets
+pkg/kubectl-argo-rollouts/options:TestExample: the options come from the constructor of the package, options.NewArgoRolloutsOptions, instead of from the helper that makes fake clientsets
+pkg/kubectl-argo-rollouts/options:TestUsageErr: the options come from the constructor of the package, options.NewArgoRolloutsOptions, instead of from the helper that makes fake clientsets
+pkg/kubectl-argo-rollouts/util/completion:TestAnalysisRunNameCompletionFuncOneArg: the options have no client, and the command that the old helper built around a fake clientset is written out in the test
+pkg/kubectl-argo-rollouts/util/completion:TestExperimentNameCompletionFuncOneArg: the options have no client, and the command that the old helper built around a fake clientset is written out in the test
+pkg/kubectl-argo-rollouts/util/completion:TestRolloutNameCompletionFuncOneArg: the options have no client, and the command that the old helper built around a fake clientset is written out in the test
