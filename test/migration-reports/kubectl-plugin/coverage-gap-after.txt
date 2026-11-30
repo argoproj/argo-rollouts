@@ -1,0 +1,33 @@
+pkg/kubectl-argo-rollouts/cmd/abort
+the old tests execute 23 blocks (40 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/create
+the old tests execute 91 blocks (170 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/get
+the old tests execute 372 blocks (635 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/list
+pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go
+  66-69     3 stmt  TestListWithWatch
+  69-71     1 stmt  TestListWithWatch
+the old tests execute 88 blocks (176 statements); 2 blocks (4 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/pause
+the old tests execute 20 blocks (35 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/promote
+the old tests execute 65 blocks (99 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/restart
+the old tests execute 27 blocks (50 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/retry
+the old tests execute 33 blocks (54 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/set
+the old tests execute 45 blocks (78 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/status
+the old tests execute 202 blocks (339 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/terminate
+the old tests execute 32 blocks (51 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/cmd/undo
+the old tests execute 78 blocks (133 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/options
+the old tests execute 19 blocks (40 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/util/completion
+the old tests execute 27 blocks (47 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+pkg/kubectl-argo-rollouts/viewcontroller
+the old tests execute 69 blocks (138 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
