@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..d27f8d01 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -160,7 +160,7 @@ func (r *Reconciler) weightPatch(ingress *ingressutil.Ingress, desiredWeight int
+ }
+ 
+ func (r *Reconciler) SetHeaderRoute(headerRoute *v1alpha1.SetHeaderRoute) error {
+-	if headerRoute == nil {
++	if headerRoute != nil {
+ 		return nil
+ 	}
+ 

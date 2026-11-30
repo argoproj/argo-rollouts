@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..41ee9149 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -389,7 +389,6 @@ func (r *Reconciler) verifyWeightsOfIngress(ctx context.Context, i int, ingressN
+ 					logCtx.Infof("%s weight of %s (desired: %d, current: %d)", dest.ServiceName, tg.Tags[defaults.GetalbTagKeyResourceID()], dest.Weight, *tg.Weight)
+ 					verified := *tg.Weight == dest.Weight
+ 					if verified {
+-						numVerifiedWeights += 1
+ 						r.cfg.Recorder.Eventf(rollout, record.EventOptions{EventReason: conditions.TargetGroupVerifiedReason}, conditions.TargetGroupVerifiedWeightsMessage, dest.ServiceName, *tg.TargetGroupArn, dest.Weight)
+ 					} else {
+ 						r.cfg.Recorder.Warnf(rollout, record.EventOptions{EventReason: conditions.TargetGroupUnverifiedReason}, conditions.TargetGroupUnverifiedWeightsMessage, dest.ServiceName, *tg.TargetGroupArn, dest.Weight, *tg.Weight)

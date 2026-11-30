@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..11140d92 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -171,7 +171,7 @@ func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.I
+ 	}
+ 
+ 	// Preserve ingressClassName from stable ingress
+-	if stableIngress.Spec.IngressClassName != nil {
++	if stableIngress.Spec.IngressClassName == nil {
+ 		desiredCanaryIngress.Spec.IngressClassName = stableIngress.Spec.IngressClassName
+ 	}
+ 

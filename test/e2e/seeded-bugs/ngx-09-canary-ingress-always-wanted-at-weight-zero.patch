@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..2f837d16 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -290,7 +290,7 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
+ 		}
+ 
+ 		// Construct the desired canary Ingress resource
+-		desiredCanaryIngress, err := r.canaryIngress(stableIngress, canaryIngressName, desiredWeight)
++		desiredCanaryIngress, err := r.canaryIngress(stableIngress, canaryIngressName, 0)
+ 		if err != nil {
+ 			r.log.WithField(logutil.IngressKey, canaryIngressName).Error(err.Error())
+ 			return err

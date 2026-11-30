@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..38dc2cbd 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -501,7 +501,7 @@ func getDesiredAnnotations(current *ingressutil.Ingress, r *v1alpha1.Rollout, po
+ 		desired = make(map[string]string)
+ 	}
+ 	desired[key] = value
+-	return modifyManagedAnnotation(desired, r.Name, true, key)
++	return modifyManagedAnnotation(desired, r.Name, false, key)
+ }
+ 
+ func getDesiredHeaderAnnotations(current *ingressutil.Ingress, r *v1alpha1.Rollout, port int32, headerRoute *v1alpha1.SetHeaderRoute) (map[string]string, error) {

@@ -44,3 +44,6 @@ TestRolloutDeletesRunsAndExperimentsOfNoReplicaSet
 TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
 # The same for the Istio objects of a Rollout (istio_controller_test.go).
 TestIstioVirtualServiceUpdateIsTriedAgain
+# The same for the Ingresses of a Rollout (ingress_router_controller_test.go).
+TestALBIngressPatchIsTriedAgain
+TestNginxCanaryIngressCreateIsTriedAgain

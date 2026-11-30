@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..56cfb808 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -287,7 +287,7 @@ func (r *Reconciler) ingressesToVerify(desiredWeight int32) ([]string, bool) {
+ 		if albsCount == 0 || albsCount != 1 {
+ 			r.cfg.Status.ALBs = make([]v1alpha1.ALBStatus, 1)
+ 		}
+-		return []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress}, true
++		return []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress}, false
+ 	}
+ }
+ 

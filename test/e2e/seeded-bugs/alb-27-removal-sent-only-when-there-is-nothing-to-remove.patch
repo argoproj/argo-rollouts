@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..d6ac6fe6 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -672,7 +672,7 @@ func (r *Reconciler) RemoveManagedRoutesPerIngress(ingresses []string) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		if !modified {
++		if modified {
+ 			r.log.Info("no changes to the ALB Ingress for header routing")
+ 			return nil
+ 		}

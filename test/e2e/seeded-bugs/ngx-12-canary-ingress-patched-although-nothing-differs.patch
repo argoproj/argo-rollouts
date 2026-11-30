@@ -1,0 +1,14 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..5cc86e30 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -361,7 +361,8 @@ func (r *Reconciler) canaryIngressPatch(canaryIngressName string, canaryIngress,
+ 		r.log.WithField(logutil.IngressKey, canaryIngressName).WithField("err", err.Error()).Error("error constructing canary ingress patch")
+ 		return nil, false, fmt.Errorf("error constructing canary ingress patch for `%s`: %v", canaryIngressName, err)
+ 	}
+-	return patch, modified, nil
++	_ = modified
++	return patch, true, nil
+ }
+ 
+ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) error {

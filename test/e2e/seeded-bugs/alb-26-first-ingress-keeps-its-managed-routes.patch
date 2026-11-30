@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..48d9860c 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -655,7 +655,7 @@ func (r *Reconciler) RemoveManagedRoutes() error {
+ }
+ 
+ func (r *Reconciler) RemoveManagedRoutesPerIngress(ingresses []string) error {
+-	for _, ingress := range ingresses {
++	for _, ingress := range ingresses[1:] {
+ 		ctx := context.TODO()
+ 		rollout := r.cfg.Rollout
+ 		ingressName := ingress

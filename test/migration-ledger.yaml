@@ -1738,3 +1738,287 @@ rollout/trafficrouting/istio:
       API server refuses the write of a user that may only read, and the error
       comes back from the call; in the second the controller's update is refused
       twice and it tries again.
+
+rollout/trafficrouting/alb:
+  # rollout/trafficrouting/alb/alb_test.go
+  TestType:
+    unit: rollout/trafficrouting/alb:TestWhatTheRouterAnswersWithoutAnIngress
+  TestTypeMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWhatTheRouterAnswersWithoutAnIngress
+    note: The old test ran the same code as TestType. The new one has a subtest for a Rollout with several Ingresses.
+  TestAddManagedAnnotation:
+    unit: rollout/trafficrouting/alb:TestAddManagedAnnotation
+  TestIngressNotFound:
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    covered: test/e2e:TestRolloutInvalidSpec, rollout:TestReferencedIngresses
+    note: >-
+      The router's own answer to an Ingress that its cache does not have is
+      asserted by the component test, with the error and that nothing is
+      written or made. The controller does not get that far: a Rollout that
+      names a missing Ingress is InvalidSpec, which the two tests that were
+      there assert.
+  TestIngressNotFoundMultiIngress:
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    covered: rollout:TestReferencedIngresses
+    note: The component test has a Rollout whose first Ingress is missing, and one whose second is.
+  TestServiceNotFoundInIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    note: >-
+      The old test was named for an Ingress without a rule for the root
+      Service and did not reach that: it put its Ingress into the cache of
+      another API version and got "not found". The table has the row it was
+      named for, with the error text, and the one for the stable Service.
+  TestServiceNotFoundInMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    note: >-
+      As the row above: the Rollout of the old test named Ingresses the test
+      did not build. What it was named for is the table's row; what it
+      showed, "not found" for the first of two Ingresses, is a step of the
+      component test.
+  TestNoChanges:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+  TestNoChangesMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses, test/e2e:TestALBRouterSetsTheWeightOnAnIngressAfterOneThatHasIt
+    note: >-
+      Two Ingresses at the weight are not written: a step of the first
+      component test. The old test passed although the call ends at the first
+      Ingress and never reads the second; the second component test asserts
+      that an Ingress behind one that has the weight gets it too, fails
+      today, and is held back as a known failure.
+  TestErrorOnInvalidManagedBy:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress, rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress, rollout/trafficrouting/alb:TestManagedRoutesPatchOfAnIngress
+    note: The old test asserted that there is an error. The tables have its text.
+  TestErrorOnInvalidManagedByMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    note: >-
+      The Rollout of the old test named Ingresses the test did not build, so
+      it showed "not found" and not what it was named for. Both are asserted:
+      the first by the table, the second by the component test.
+  TestSetInitialDesiredWeight:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    note: The old test counted one API call. The table has the patch; the component test has the Ingress after it, and the event.
+  TestSetInitialDesiredWeightMultiIngress:
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    covered: test/e2e:TestALBPingPongUpdateMultiIngress
+  TestSetWeightPingPong:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    covered: test/e2e:TestALBPingPongUpdate
+    note: The table has both ways round; the old test had pong as the stable Service only.
+  TestSetWeightPingPongMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    covered: test/e2e:TestALBPingPongUpdateMultiIngress
+  TestUpdateDesiredWeightWithStickyConfig:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    note: >-
+      The old test was named for stickiness and had none on its Rollout: it
+      passed when the patch took the stickiness out of the action. The table
+      has that row and the ones for a Rollout with stickiness, which nothing
+      executed.
+  TestUpdateDesiredWeightWithStickyConfigMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+  TestUpdateDesiredWeight:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+  TestUpdateDesiredWeightMultiIngress:
+    scenario: test/e2e:TestALBRouterSetsTheWeightOnItsIngresses
+    covered: test/e2e:TestALBPingPongUpdateMultiIngress
+  TestGetForwardActionStringMarshalsZeroCorrectly:
+    unit: rollout/trafficrouting/alb:TestGetForwardActionStringMarshalsZeroCorrectly
+  TestGetForwardActionStringMarshalsDisabledStickyConfigCorrectly:
+    unit: rollout/trafficrouting/alb:TestGetForwardActionStringMarshalsDisabledStickyConfigCorrectly
+  TestGetForwardActionStringDetectsNegativeStickyConfigDuration:
+    unit: rollout/trafficrouting/alb:TestGetForwardActionStringDetectsNegativeStickyConfigDuration
+  TestGetForwardActionStringDetectsTooLargeStickyConfigDuration:
+    unit: rollout/trafficrouting/alb:TestGetForwardActionStringDetectsTooLargeStickyConfigDuration
+  TestErrorPatching:
+    scenario: test/e2e:TestALBRouterPatchThatIsRefused, test/e2e:TestALBIngressPatchIsTriedAgain
+    note: >-
+      The old test made the fake clientset answer a patch with an error and
+      asserted that there is an error after one call. The component test has
+      the API server refuse the patch, twice over (a client that may not
+      patch; a patch that leaves a rule without paths), and asserts the
+      error's text and that nothing was written. The second test is the
+      controller's part: the sync fails and the patch is tried again.
+  TestErrorPatchingMultiIngress:
+    scenario: test/e2e:TestALBRouterPatchThatIsRefused
+    note: The component test asserts that the call ends at the first Ingress whose patch is refused.
+  TestVerifyWeight:
+    unit: rollout/trafficrouting/alb:TestWhenTheWeightsAreVerified, rollout/trafficrouting/alb:TestWeightsOfAnIngressAtAWS, rollout/trafficrouting/alb:TestWeightsVerified, rollout/trafficrouting/alb:TestTheAWSClientOfTheRouter
+    scenario: test/e2e:TestALBRouterVerifiesTheWeightsOfItsIngresses
+    note: >-
+      The old test compared the status with what a helper computed the way
+      the code does, and its last block asserted on the helper alone; its
+      block for the end of a Rollout did not reach that rule. The tables have
+      the statuses written out, the events, which nothing asserted, and the
+      rows nothing executed: no hostname yet, an error from either call to
+      AWS, verification switched off.
+  TestVerifyWeightMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWhenTheWeightsAreVerified, rollout/trafficrouting/alb:TestWeightsOfAnIngressAtAWS, rollout/trafficrouting/alb:TestWeightsVerified
+    scenario: test/e2e:TestALBRouterVerifiesTheWeightsOfItsIngresses
+  TestSetWeightWithMultipleBackends:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    covered: test/e2e:TestALBExperimentStepNoSetWeight
+  TestSetWeightWithMultipleBackendsMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightPatchOfAnIngress
+    covered: test/e2e:TestALBExperimentStepNoSetWeightMultiIngress
+  TestVerifyWeightWithAdditionalDestinations:
+    unit: rollout/trafficrouting/alb:TestWeightsOfAnIngressAtAWS, rollout/trafficrouting/alb:TestWeightsVerified
+  TestVerifyWeightWithAdditionalDestinationsMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWeightsOfAnIngressAtAWS, rollout/trafficrouting/alb:TestWeightsVerified
+    note: >-
+      The old test's block "all correct" had the target groups of the
+      experiment Services for the first of its two Ingresses only and was
+      verified. TestWeightsVerified pins why: the verdict wants as many
+      weights as there are Ingresses and experiment Services together, four
+      of the six there are, and all six are too many.
+  TestSetHeaderRoute:
+    unit: rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress, rollout/trafficrouting/alb:TestManagedRoutesPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterWritesAndRemovesAHeaderRoute
+    covered: test/e2e:TestAlbHeaderRoute
+    note: >-
+      The old test counted one patch for the route and none for the removal
+      of managed routes after it. The second count came from a cache that
+      never changed: on a cluster the removal takes the route out, which the
+      component test asserts. It matched by prefix, which the Rollout's
+      validation refuses for an ALB; the table pins what that gives and has
+      the row with an exact match.
+  TestSetHeaderRouteWithDifferentHeaderNames:
+    unit: rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress
+  TestSetHeaderRouteWithDuplicateHeaderNameMatches:
+    unit: rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress
+  TestSetHeaderRouteMultiIngress:
+    unit: rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress
+    scenario: test/e2e:TestALBRouterWritesAndRemovesAHeaderRoute
+    covered: test/e2e:TestAlbHeaderRouteMultiIngress
+  TestRemoveManagedRoutes:
+    unit: rollout/trafficrouting/alb:TestHeaderRoutePatchOfAnIngress, rollout/trafficrouting/alb:TestManagedRoutesPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterWritesAndRemovesAHeaderRoute, test/e2e:TestALBRouterPatchThatIsRefused
+    covered: test/e2e:TestAlbHeaderRoute
+    note: >-
+      The old test counted two patches, the second of which was the first
+      again, sent because the cache never changed. Its Ingress had the path
+      of the route as the only path of a rule: the tables pin that the patch
+      leaves that rule without paths, and the second component test shows
+      that the API server refuses it.
+  TestRemoveManagedRoutesMultiIngress:
+    unit: rollout/trafficrouting/alb:TestManagedRoutesPatchOfAnIngress
+    scenario: test/e2e:TestALBRouterWritesAndRemovesAHeaderRoute
+    covered: test/e2e:TestAlbHeaderRouteMultiIngress
+  TestSetMirrorRoute:
+    unit: rollout/trafficrouting/alb:TestWhatTheRouterAnswersWithoutAnIngress
+  TestSetMirrorRouteMultiIngress:
+    unit: rollout/trafficrouting/alb:TestWhatTheRouterAnswersWithoutAnIngress
+
+rollout/trafficrouting/nginx:
+  # rollout/trafficrouting/nginx/nginx_test.go
+  TestCanaryIngressCreate:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressCreate
+  TestCanaryIngressPatchWeight:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressPatchWeight
+  TestCanaryIngressUpdateRoute:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressUpdateRoute
+  TestCanaryIngressRetainIngressClass:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressRetainIngressClass
+  TestCanaryIngressRetainTLS:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressRetainTLS
+  TestCanaryIngressRetainTLSWithMultipleStableIngresses:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressRetainTLSWithMultipleStableIngresses
+  TestCanaryIngressRetainLegacyTLS:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressRetainLegacyTLS
+  TestCanaryIngressNotAddTLS:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressNotAddTLS
+  TestCanaryIngressNotAddLegacyTLS:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressNotAddLegacyTLS
+  TestCanaryIngressAdditionalAnnotations:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressAdditionalAnnotations
+  TestCanaryIngressAdditionalAnnotationsNewIngress:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressAdditionalAnnotationsNewIngress
+  TestCanaryIngressRetainCurrentAnnotations:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressRetainCurrentAnnotations
+  TestCanaryIngressMaxWeightInTrafficRouting:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressMaxWeightInTrafficRouting
+  TestReconciler_canaryIngress:
+    unit: rollout/trafficrouting/nginx:TestReconciler_canaryIngress
+  TestType:
+    unit: rollout/trafficrouting/nginx:TestWhatTheRouterAnswersWithoutAnIngress
+  TestReconcileStableIngressNotFound:
+    scenario: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress
+    covered: rollout:TestReferencedIngresses
+    note: >-
+      The old test asserted that there is an error. The component test has
+      its text and that no canary Ingress is made. The controller does not
+      get that far: a Rollout that names a missing Ingress is InvalidSpec.
+  TestReconcileStableIngressFound:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressARolloutWants
+    scenario: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterSeveralStableIngresses, test/e2e:TestNginxRolloutWithSeveralStableIngresses
+    covered: test/e2e:TestIngressCanaryIngressRecreated
+    note: >-
+      The old test counted one create per stable Ingress, on the extensions
+      API. The table has the object that is created, the component tests the
+      object as the API server stores it, its owner and the event, for one
+      stable Ingress and for two; the last scenario is a Rollout with two
+      that the controller reconciles.
+  TestReconcileStableIngressFoundWrongBackend:
+    unit: rollout/trafficrouting/nginx:TestCanaryIngressARolloutWants
+    note: The table has the whole error text, and pins that it names no Ingress for a Rollout with stableIngresses.
+  TestReconcileStableAndCanaryIngressFoundNoOwner:
+    unit: rollout/trafficrouting/nginx:TestPatchOfACanaryIngress
+    scenario: test/e2e:TestNginxRouterLeavesAnIngressThatIsNotItsOwn
+    note: The old test asserted that there is an error. Both new ones have its text; the component test also that the Ingress is not written.
+  TestReconcileStableAndCanaryIngressFoundBadOwner:
+    unit: rollout/trafficrouting/nginx:TestPatchOfACanaryIngress
+    scenario: test/e2e:TestNginxRouterLeavesAnIngressThatIsNotItsOwn
+  TestReconcileStableAndCanaryIngressFoundPatch:
+    unit: rollout/trafficrouting/nginx:TestPatchOfACanaryIngress, rollout/trafficrouting/nginx:TestCanaryIngressPatchWeight
+    scenario: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterSeveralStableIngresses
+    covered: test/e2e:TestIngressRepairedByItsRollout
+    note: >-
+      The old test counted one patch per canary Ingress, on the extensions
+      API, which no supported cluster serves. The table has the patch, for an
+      Ingress of either API; the component tests have the canary Ingress
+      after it.
+  TestReconcileWillInvokeNetworkingIngress:
+    unit: rollout/trafficrouting/nginx:TestPatchOfACanaryIngress
+    scenario: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress
+    covered: test/e2e:TestIngressRepairedByItsRollout
+    note: >-
+      The old test asserted that the patch goes to networking.k8s.io/v1. A
+      cluster has no other Ingress API: every test of test/e2e with an
+      Ingress shows it. The patch the old test sent also took the labels off
+      the canary Ingress, which the table pins and
+      test/e2e:TestNginxRouterKeepsTheLabelsOfItsCanaryIngress holds back as
+      a known failure.
+  TestReconcileStableAndCanaryIngressFoundNoChange:
+    unit: rollout/trafficrouting/nginx:TestPatchOfACanaryIngress
+    scenario: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterSeveralStableIngresses
+  TestReconcileCanaryCreateError:
+    scenario: test/e2e:TestNginxRouterWriteThatIsRefused, test/e2e:TestNginxCanaryIngressCreateIsTriedAgain
+    note: >-
+      The old test made the fake clientset answer the create with an error.
+      The component test has the API server refuse it and asserts the error's
+      text and that nothing is made, for the create and for the patch, which
+      no test made fail. The second test is the controller's part: the sync
+      fails and the create is tried again.
+  TestReconcileCanaryCreateErrorAlreadyExistsPatch:
+    scenario: test/e2e:TestNginxRouterPatchesACanaryIngressThatItsCacheDoesNotHave
+    note: >-
+      The old test made the fake clientset answer the create with "already
+      exists" and the read that follows with an Ingress. The component test
+      has a cache that never gets the canary Ingress: the API server gives
+      the answer itself, and the Ingress that is there is patched. It also
+      has the branch nothing executed, in which the read fails.
+
+rollout/trafficrouting:
+  # rollout/trafficrouting/service_helper_test.go
+  TestGetStableAndCanaryServices:
+    unit: rollout/trafficrouting:TestGetStableAndCanaryServices
+    note: >-
+      The test stays as it is. It never has ping as the stable Service;
+      rollout/trafficrouting/alb:TestWeightPatchOfAnIngress has that row.

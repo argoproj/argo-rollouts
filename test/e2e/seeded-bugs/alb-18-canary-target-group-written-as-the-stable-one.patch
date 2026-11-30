@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..334595ad 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -414,7 +414,7 @@ func updateLoadBalancerStatus(status *v1alpha1.ALBStatus, lb *elbv2types.LoadBal
+ 
+ func updateTargetGroupStatus(status *v1alpha1.ALBStatus, tg *aws.TargetGroupMeta, canaryResourceID string, stableResourceID string, log *logrus.Entry) {
+ 	if tg.Tags[defaults.GetalbTagKeyResourceID()] == canaryResourceID {
+-		status.CanaryTargetGroup.Name = *tg.TargetGroupName
++		status.StableTargetGroup.Name = *tg.TargetGroupName
+ 		status.CanaryTargetGroup.ARN = *tg.TargetGroupArn
+ 		if tgArnParts := strings.Split(*tg.TargetGroupArn, "/"); len(tgArnParts) > 1 {
+ 			status.CanaryTargetGroup.FullName = strings.Join(tgArnParts[1:], "/")

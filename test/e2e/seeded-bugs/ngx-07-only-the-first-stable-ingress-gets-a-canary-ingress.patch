@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..ccfc688f 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -264,7 +264,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ // SetWeightMultiIngress modifies each Nginx Ingress resource to reach desired state in the scenario of a rollout
+ // having multiple Ngnix Ingress resources.
+ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string) error {
+-	for _, ingress := range ingresses {
++	for _, ingress := range ingresses[:1] {
+ 		ctx := context.TODO()
+ 		stableIngressName := ingress
+ 		canaryIngressName := ingressutil.GetCanaryIngressName(r.cfg.Rollout.GetName(), stableIngressName)

@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..036d59fc 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -274,7 +274,7 @@ func (r *Reconciler) ingressesToVerify(desiredWeight int32) ([]string, bool) {
+ 		}
+ 	}
+ 
+-	if r.cfg.Status.ALB == nil {
++	if r.cfg.Status.ALB != nil {
+ 		r.cfg.Status.ALB = &v1alpha1.ALBStatus{}
+ 	}
+ 	albsCount := len(r.cfg.Status.ALBs)

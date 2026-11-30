@@ -87,19 +87,37 @@ func (c *Common) AllowUser(user string, rules ...rbacv1.PolicyRule) {
 // because the API server stores nothing for an update that changes nothing.
 func (c *Common) RecordingDynamicClient() (dynamic.Interface, *RecordedWrites) {
 	c.t.Helper()
+	config, writes := c.recordingConfig()
+	client, err := dynamic.NewForConfig(config)
+	c.CheckError(err)
+	return client, writes
+}
+
+// RecordingKubeClient is RecordingDynamicClient for a component that takes a
+// client for the built-in kinds.
+func (c *Common) RecordingKubeClient() (kubernetes.Interface, *RecordedWrites) {
+	c.t.Helper()
+	config, writes := c.recordingConfig()
+	client, err := kubernetes.NewForConfig(config)
+	c.CheckError(err)
+	return client, writes
+}
+
+// recordingConfig is the configuration of a client of the test whose writes
+// to objects in the test's namespace are kept, and the list they are kept in.
+func (c *Common) recordingConfig() (*rest.Config, *RecordedWrites) {
+	c.t.Helper()
 	sh, err := getShared()
 	c.CheckError(err)
 	config := rest.CopyConfig(sh.restConfig)
 	calls := newAPICalls(config.Host)
 	calls.watch(c.namespace)
 	config.Wrap(calls.wrap)
-	client, err := dynamic.NewForConfig(config)
-	c.CheckError(err)
-	return client, &RecordedWrites{calls: calls, namespace: c.namespace}
+	return config, &RecordedWrites{calls: calls, namespace: c.namespace}
 }
 
 // RecordedWrites is the list of the writes that went through a client of
-// RecordingDynamicClient.
+// RecordingDynamicClient or RecordingKubeClient.
 type RecordedWrites struct {
 	calls     *apiCalls
 	namespace string

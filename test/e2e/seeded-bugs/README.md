@@ -473,3 +473,60 @@ result in the `killmatrix` baseline.
 | `ist-37-tls-routes-that-are-there-are-not-found` | `rollout/trafficrouting/istio/istio.go` | The TLS routes of a VirtualService that has some are reported as not there. |
 | `ist-38-header-route-not-put-in-order` | `rollout/trafficrouting/istio/istio.go` | A header route stays where it was appended, after the routes it should come before. |
 | `ist-39-empty-match-values-are-written-and-set-ones-are-not` | `rollout/trafficrouting/istio/istio.go` | The exact, regex and prefix of a header match are written when they are empty and left out when they are set. |
+
+## The patches for the ALB and nginx traffic routers (`alb-*`, `ngx-*`)
+
+These were written when the unit tests of `rollout/trafficrouting/alb` and
+`rollout/trafficrouting/nginx` that ran the routers on a fake clientset were
+replaced. They were drawn as the ones for the Istio router were: 28 blocks of
+code at random from the 160 blocks of the ALB package that the 34 unit tests
+which go execute, and 12 from the 67 blocks of the nginx package that its 11
+execute, with one mistake written into each block.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/trafficrouting/alb-nginx-seeded-bugs.md`. They have
+no result in the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `alb-01-missing-ingress-is-no-error-for-a-weight` | `rollout/trafficrouting/alb/alb.go` | An Ingress that cannot be read is no error when a weight is set: the call ends there and says nothing. |
+| `alb-02-weight-patch-sent-as-a-json-patch` | `rollout/trafficrouting/alb/alb.go` | The patch that sets a weight is sent as a JSON patch, which it is not. |
+| `alb-03-weight-patch-from-the-annotations-the-ingress-has` | `rollout/trafficrouting/alb/alb.go` | The Ingress that is wanted for a weight is built from the annotations the Ingress has: there is never anything to send. |
+| `alb-04-header-route-step-ignored` | `rollout/trafficrouting/alb/alb.go` | A header-route step does nothing. |
+| `alb-05-header-route-for-the-wrong-list-of-ingresses` | `rollout/trafficrouting/alb/alb.go` | A header route is set for `ingresses` when the Rollout names one `ingress`, and for `ingress` when it names several. |
+| `alb-06-header-route-ends-when-its-patch-was-worked-out` | `rollout/trafficrouting/alb/alb.go` | A header route whose patch was worked out is not written, and the call goes on when working it out failed. |
+| `alb-07-no-event-for-a-header-route` | `rollout/trafficrouting/alb/alb.go` | No event says that a header route was written. |
+| `alb-08-verify-flag-inverted` | `rollout/trafficrouting/alb/alb.go` | The setting that switches weight verification on switches it off, and the other way round. |
+| `alb-09-status-for-the-load-balancer-not-made` | `rollout/trafficrouting/alb/alb.go` | The status entry for the load balancer is not made when there is none, and replaced when there is one. |
+| `alb-10-status-list-not-grown-for-more-ingresses` | `rollout/trafficrouting/alb/alb.go` | The list of load-balancer statuses is not made longer when the Rollout has more Ingresses than it has entries. |
+| `alb-11-a-single-ingress-is-never-verified` | `rollout/trafficrouting/alb/alb.go` | The weights of a Rollout with one Ingress are never verified. |
+| `alb-12-only-the-first-ingress-is-verified` | `rollout/trafficrouting/alb/alb.go` | Of several Ingresses only the first is asked about at AWS. |
+| `alb-13-aws-error-not-returned` | `rollout/trafficrouting/alb/alb.go` | An error of a call to AWS is not returned: the weights are simply not verified. |
+| `alb-14-experiment-target-groups-looked-up-by-the-canary-service` | `rollout/trafficrouting/alb/alb.go` | The target groups of an experiment's Services are looked for under the canary Service. |
+| `alb-15-status-of-every-ingress-written-into-the-first-entry` | `rollout/trafficrouting/alb/alb.go` | The name of every Ingress is written into the first entry of the status list. |
+| `alb-16-verified-experiment-weights-not-counted` | `rollout/trafficrouting/alb/alb.go` | A target group of an experiment that has its weight is not counted as verified. |
+| `alb-17-load-balancer-name-written-as-its-arn` | `rollout/trafficrouting/alb/alb.go` | The ARN of the load balancer in the status is its name. |
+| `alb-18-canary-target-group-written-as-the-stable-one` | `rollout/trafficrouting/alb/alb.go` | The name of the canary target group is written into the status of the stable one. |
+| `alb-19-unparsed-canary-arn-kept-as-full-name` | `rollout/trafficrouting/alb/alb.go` | A canary target group whose ARN cannot be parsed gets the whole ARN as its full name. |
+| `alb-20-any-other-target-group-is-the-stable-one` | `rollout/trafficrouting/alb/alb.go` | Every target group that is not the canary's, except the stable one, is written into the status as the stable one. |
+| `alb-21-unparsed-stable-arn-kept-as-full-name` | `rollout/trafficrouting/alb/alb.go` | A stable target group whose ARN cannot be parsed gets the whole ARN as its full name. |
+| `alb-22-weight-action-taken-off-the-managed-list` | `rollout/trafficrouting/alb/alb.go` | Setting a weight takes the action off the list of annotations the Rollout manages. |
+| `alb-23-condition-of-a-removed-header-route-stays` | `rollout/trafficrouting/alb/alb.go` | A header-route step without a match leaves the condition annotation of the route. |
+| `alb-24-mirror-route-is-an-error` | `rollout/trafficrouting/alb/alb.go` | A mirror-route step is an error for the ALB router, where it was nothing. |
+| `alb-25-managed-routes-removed-from-the-wrong-list-of-ingresses` | `rollout/trafficrouting/alb/alb.go` | Managed routes are removed for `ingresses` when the Rollout names one `ingress`, and for `ingress` when it names several. |
+| `alb-26-first-ingress-keeps-its-managed-routes` | `rollout/trafficrouting/alb/alb.go` | The first Ingress of a Rollout keeps its managed routes when they are removed. |
+| `alb-27-removal-sent-only-when-there-is-nothing-to-remove` | `rollout/trafficrouting/alb/alb.go` | The removal of managed routes ends when there is something to remove, and sends a patch when there is nothing. |
+| `alb-28-path-of-the-first-managed-route-stays` | `rollout/trafficrouting/alb/alb.go` | Removing the managed routes takes their annotations out of the Ingress and leaves the path of the first one. |
+| `ngx-01-canary-ingress-sends-to-the-stable-service` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress sends to the stable Service. |
+| `ngx-02-class-of-the-stable-ingress-not-taken-over` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress does not get the ingressClassName of the stable Ingress. |
+| `ngx-03-rules-without-the-stable-service-are-the-ones-taken` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress gets the rules that do not send to the stable Service, and not the ones that do. |
+| `ngx-04-canary-annotation-says-false` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress is annotated as no canary. |
+| `ngx-05-class-of-a-legacy-stable-ingress-not-taken-over` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress of an extensions/v1beta1 Ingress does not get its ingressClassName. |
+| `ngx-06-legacy-rules-without-the-stable-service-are-the-ones-taken` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress of an extensions/v1beta1 Ingress gets the rules that do not send to the stable Service. |
+| `ngx-07-only-the-first-stable-ingress-gets-a-canary-ingress` | `rollout/trafficrouting/nginx/nginx.go` | Of several stable Ingresses only the first gets a canary Ingress and its weight. |
+| `ngx-08-canary-ingress-always-taken-as-missing` | `rollout/trafficrouting/nginx/nginx.go` | A canary Ingress that exists is taken as missing: it is created again on every call. |
+| `ngx-09-canary-ingress-always-wanted-at-weight-zero` | `rollout/trafficrouting/nginx/nginx.go` | The canary Ingress is always wanted at weight 0. |
+| `ngx-10-create-when-it-exists-and-patch-when-it-does-not` | `rollout/trafficrouting/nginx/nginx.go` | A canary Ingress that exists is created and one that does not is patched. |
+| `ngx-11-already-exists-is-the-error-and-any-other-is-not` | `rollout/trafficrouting/nginx/nginx.go` | A create that is answered with "already exists" is an error, and one that fails for another reason goes on to read the Ingress. |
+| `ngx-12-canary-ingress-patched-although-nothing-differs` | `rollout/trafficrouting/nginx/nginx.go` | A canary Ingress that is as wanted is patched all the same. |
