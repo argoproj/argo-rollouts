@@ -453,8 +453,10 @@ func TestBlueGreenScaleDownDelayAndRollbackInsideIt(t *testing.T) {
 	require.True(t, seen.Before(oldDeadline.Add(-3*time.Second)), "the test is too late to go back inside the delay of the ReplicaSet")
 
 	// No promotion: with autoPromotionEnabled: false the Rollout would wait
-	// for one if the controller paused it.
-	w.UndoRollout(2).WaitForRolloutStatus("Healthy")
+	// for one if the controller paused it. The undo names no revision, as
+	// `kubectl argo rollouts undo` without --to-revision: of the three
+	// revisions there are, that is the second, the one before the newest.
+	w.UndoRollout(0).WaitForRolloutStatus("Healthy")
 	ro := w.GetRollout()
 	back := w.GetReplicaSetByName(rs2)
 	assert.Equal(t, back.Labels[hashKey], ro.Status.BlueGreen.ActiveSelector, "the active Service is not on the ReplicaSet the Rollout went back to")

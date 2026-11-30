@@ -610,6 +610,71 @@ func TestRolloutInconclusivePostPromotionAnalysis(t *testing.T) {
 	w.Then().ExpectStableRevision("1")
 }
 
+// TestRolloutPromotedPastAnInconclusiveAnalysisStep: the analysis of a canary
+// step ends without a verdict and the Rollout is paused for it; the step
+// after it is a pause. A promotion, as the kubectl plugin makes it, takes the
+// Rollout to that pause and no further: it is paused there for the step, and
+// no longer for the run. A second promotion ends the update.
+//
+// For a Rollout in this state the plugin sends more than it sends for any
+// other pause: it takes the pause conditions away, takes back
+// controllerPause and moves the step on by one. With the pause conditions
+// alone the controller pauses the Rollout for the same run again; with the
+// step moved on and controllerPause left, it takes the pause that follows
+// for one that was promoted already and goes through it.
+func TestRolloutPromotedPastAnInconclusiveAnalysisStep(t *testing.T) {
+	s := fixtures.New(t)
+	const name = "inconclusive-step"
+	server := newMetricServer(t, "maybe")
+	g := s.Given()
+	g.RolloutObjects(webAnalysisTemplate("AnalysisTemplate", "undecided", "metrics:"+webMetric("check", server.URL, verdictConditions)) +
+		rolloutForAnalysis(name, 1, "", `
+canary:
+  steps:
+  - analysis:
+      templates:
+      - templateName: undecided
+  - pause: {}`))
+	w := g.When()
+	w.ApplyManifests().WaitForRolloutStatus("Healthy")
+
+	hash := updateToNewPodHash(w)
+	runName := fmt.Sprintf("%s-%s-2-0", name, hash)
+	// state is where the Rollout is: its step, what it is paused for, and its phase.
+	state := func(w *fixtures.When) string {
+		ro := w.GetRollout()
+		return fmt.Sprintf("step %d, paused for %v, %s", stepIndexOf(ro), pauseReasonsOf(ro), ro.Status.Phase)
+	}
+	// The plugin reads the outcome of the run from the status of the Rollout, so that is waited for
+	// as well.
+	w.WaitFor("the run of the step to be inconclusive, and the Rollout to be paused for it", allOf(
+		analysisRunIs(runName, analysisRunPhase(rov1.AnalysisPhaseInconclusive)),
+		func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			return status.ControllerPause && status.Canary.CurrentStepAnalysisRunStatus != nil &&
+				status.Canary.CurrentStepAnalysisRunStatus.Status == rov1.AnalysisPhaseInconclusive &&
+				state(w) == "step 0, paused for [InconclusiveAnalysisRun], Paused"
+		}))
+	assert.Equal(t, string(rov1.PauseReasonInconclusiveAnalysis), w.GetRollout().Status.Message)
+
+	w.PromoteRollout()
+	const atThePause = "step 1, paused for [CanaryPauseStep], Paused"
+	w.WaitFor("the Rollout to be paused at the step after the analysis", func(w *fixtures.When) bool { return state(w) == atThePause })
+	// It stays there: the pause is not gone through, and no second run is made for the step before.
+	w.WaitForUnchanged("the step, the pause and the runs of the Rollout", 5*time.Second, func(w *fixtures.When) string {
+		return fmt.Sprintf("%s, %d runs", state(w), len(w.GetRolloutAnalysisRuns().Items))
+	})
+	assert.Equal(t, atThePause, state(w))
+	ro := w.GetRollout()
+	assert.Equal(t, string(rov1.PauseReasonCanaryPauseStep), ro.Status.Message)
+	assert.True(t, ro.Status.ControllerPause)
+	assert.Len(t, w.GetRolloutAnalysisRuns().Items, 1)
+	w.Then().ExpectStableRevision("1")
+
+	w.PromoteRollout().WaitForRolloutStatus("Healthy")
+	w.Then().ExpectStableRevision("2")
+}
+
 // TestRolloutHistoryLimitTakesRunsAndExperiments: with revisionHistoryLimit
 // 1, a ReplicaSet that falls out of the history is deleted, and with it the
 // AnalysisRun and the Experiment that were made for it. Those of the
