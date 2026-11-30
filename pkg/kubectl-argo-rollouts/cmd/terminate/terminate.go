@@ -3,6 +3,7 @@ package terminate
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,6 +15,10 @@ import (
 
 const (
 	terminatePatch = `{"spec":{"terminate":true}}`
+
+	// What is printed for an AnalysisRun and for an Experiment that was terminated; %s is its name.
+	analysisRunTerminated = "analysisRun '%s' terminated\n"
+	experimentTerminated  = "experiment '%s' retried\n"
 )
 
 const (
@@ -65,14 +70,13 @@ func NewCmdTerminateAnalysisRun(o *options.ArgoRolloutsOptions) *cobra.Command {
 			}
 			ns := o.Namespace()
 			analysisRunIf := o.RolloutsClientset().ArgoprojV1alpha1().AnalysisRuns(ns)
-			for _, name := range args {
+			return terminateEach(o.Out, analysisRunTerminated, args, func(name string) (string, error) {
 				ro, err := analysisRunIf.Patch(context.TODO(), name, types.MergePatchType, []byte(terminatePatch), metav1.PatchOptions{})
 				if err != nil {
-					return err
+					return "", err
 				}
-				fmt.Fprintf(o.Out, "analysisRun '%s' terminated\n", ro.Name)
-			}
-			return nil
+				return ro.Name, nil
+			})
 		},
 		ValidArgsFunction: completionutil.AnalysisRunNameCompletionFunc(o),
 	}
@@ -94,16 +98,29 @@ func NewCmdTerminateExperiment(o *options.ArgoRolloutsOptions) *cobra.Command {
 			}
 			ns := o.Namespace()
 			experimentIf := o.RolloutsClientset().ArgoprojV1alpha1().Experiments(ns)
-			for _, name := range args {
+			return terminateEach(o.Out, experimentTerminated, args, func(name string) (string, error) {
 				ro, err := experimentIf.Patch(context.TODO(), name, types.MergePatchType, []byte(terminatePatch), metav1.PatchOptions{})
 				if err != nil {
-					return err
+					return "", err
 				}
-				fmt.Fprintf(o.Out, "experiment '%s' retried\n", ro.Name)
-			}
-			return nil
+				return ro.Name, nil
+			})
 		},
 		ValidArgsFunction: completionutil.ExperimentNameCompletionFunc(o),
 	}
 	return cmd
+}
+
+// terminateEach terminates the objects of the names in turn: it calls terminate for each, which
+// returns the name of the object as it was written, and writes the message for it to out. It stops
+// at the first name for which terminate fails and returns that error.
+func terminateEach(out io.Writer, message string, names []string, terminate func(name string) (string, error)) error {
+	for _, name := range names {
+		terminated, err := terminate(name)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, message, terminated)
+	}
+	return nil
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	argoprojv1alpha1 "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/typed/rollouts/v1alpha1"
@@ -104,12 +105,18 @@ func (o *ListOptions) PrintRolloutTable(roList *v1alpha1.RolloutList) error {
 
 // PrintRolloutUpdates watches for changes to rollouts and prints the updates
 func (o *ListOptions) PrintRolloutUpdates(ctx context.Context, rolloutIf argoprojv1alpha1.RolloutInterface, roList *v1alpha1.RolloutList) error {
+	return o.printRolloutUpdates(ctx, rolloutIf.Watch, roList)
+}
+
+// printRolloutUpdates is PrintRolloutUpdates with the call that opens a watch of the rollouts given
+// as a function.
+func (o *ListOptions) printRolloutUpdates(ctx context.Context, watchRollouts func(context.Context, metav1.ListOptions) (watch.Interface, error), roList *v1alpha1.RolloutList) error {
 	w := tabwriter.NewWriter(o.Out, 0, 0, 2, ' ', 0)
 	defer w.Flush()
 
 	opts := o.ListOptions()
 	opts.ResourceVersion = roList.ListMeta.ResourceVersion
-	watchIf, err := rolloutIf.Watch(ctx, opts)
+	watchIf, err := watchRollouts(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -119,11 +126,7 @@ func (o *ListOptions) PrintRolloutUpdates(ctx context.Context, rolloutIf argopro
 
 	// prevLines remembers the most recent rollout lines we printed, so that we only print new lines
 	// when they have changed in a meaningful way
-	prevLines := make(map[infoKey]rolloutInfo)
-	for _, ro := range roList.Items {
-		roLine := newRolloutInfo(ro)
-		prevLines[roLine.key()] = roLine
-	}
+	prevLines := linesOf(roList)
 
 	var ro *v1alpha1.Rollout
 	retries := 0
@@ -141,7 +144,7 @@ L:
 		if ro == nil {
 			// if we get here, it means an error on the watch. try to re-establish the watch
 			watchIf.Stop()
-			newWatchIf, err := rolloutIf.Watch(ctx, opts)
+			newWatchIf, err := watchRollouts(ctx, opts)
 			if err != nil {
 				if retries > 5 {
 					return err
@@ -157,12 +160,34 @@ L:
 			continue
 		}
 		opts.ResourceVersion = ro.ObjectMeta.ResourceVersion
-		roLine := newRolloutInfo(*ro)
-		if prevLine, ok := prevLines[roLine.key()]; !ok || prevLine != roLine {
-			fmt.Fprintln(w, roLine.String(o.timestamps, o.allNamespaces))
-			prevLines[roLine.key()] = roLine
+		if line, changed := o.changedLine(prevLines, ro); changed {
+			fmt.Fprintln(w, line)
 		}
 	}
 	watchIf.Stop()
 	return nil
+}
+
+// linesOf returns the line of each rollout of a list, by namespace and name: what a watch that
+// follows the list remembers as printed.
+func linesOf(roList *v1alpha1.RolloutList) map[infoKey]rolloutInfo {
+	lines := make(map[infoKey]rolloutInfo)
+	for _, ro := range roList.Items {
+		roLine := newRolloutInfo(ro)
+		lines[roLine.key()] = roLine
+	}
+	return lines
+}
+
+// changedLine returns the line to print for a rollout that a watch has delivered, and whether there
+// is one: there is none when the line that prevLines has for the rollout says the same. A line that
+// is returned takes that line's place in prevLines.
+func (o *ListOptions) changedLine(prevLines map[infoKey]rolloutInfo, ro *v1alpha1.Rollout) (string, bool) {
+	roLine := newRolloutInfo(*ro)
+	if prevLine, ok := prevLines[roLine.key()]; !ok || prevLine != roLine {
+		line := roLine.String(o.timestamps, o.allNamespaces)
+		prevLines[roLine.key()] = roLine
+		return line, true
+	}
+	return "", false
 }
