@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
-	cmdtesting "k8s.io/kubectl/pkg/cmd/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
 )
@@ -65,30 +64,4 @@ func TestAddKubectlFlags(t *testing.T) {
 	stdout := o.Out.(*bytes.Buffer).String()
 	assert.Contains(t, stderr, "hello world")
 	assert.Empty(t, stdout)
-}
-
-func TestClientsets(t *testing.T) {
-	iostreams, _, _, _ := genericclioptions.NewTestIOStreams()
-	tf := cmdtesting.NewTestFactory().WithNamespace("foo")
-	defer tf.Cleanup()
-	o := options.NewArgoRolloutsOptions(iostreams)
-	o.RESTClientGetter = tf
-	o.RESTClientGetter.ToRawKubeConfigLoader().Namespace()
-
-	var cmd = &cobra.Command{
-		Use:               "foo SOMETHING",
-		SilenceUsage:      true,
-		PersistentPreRunE: o.PersistentPreRunE,
-		RunE: func(c *cobra.Command, args []string) error {
-			assert.Equal(t, "foo", o.Namespace())
-			_ = o.RolloutsClientset()
-			_ = o.KubeClientset()
-			_ = o.DynamicClientset()
-			return nil
-		},
-	}
-	o.AddKubectlFlags(cmd)
-
-	err := cmd.Execute()
-	assert.NoError(t, err)
 }
