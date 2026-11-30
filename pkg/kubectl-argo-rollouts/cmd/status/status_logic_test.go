@@ -20,6 +20,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info/testdata"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/viewcontroller"
 )
 
@@ -343,4 +344,22 @@ func TestWatchUntilDone(t *testing.T) {
 	assert.EqualError(t, err, "the Rollout is gone")
 	assert.Nil(t, got)
 	assert.Equal(t, "Degraded - ProgressDeadlineExceeded\n", out.String())
+}
+
+// `status` takes the name of one Rollout. Two names are a usage error, and the
+// command stops there: the options of this test have no client, so a command
+// that went on to look for the first name would panic. TestStatusUsage has the
+// case without a name.
+func TestStatusOfTwoNamesIsAUsageError(t *testing.T) {
+	o := optionstest.New()
+	cmd := NewCmdStatus(o)
+	cmd.PersistentPreRunE = o.PersistentPreRunE
+	cmd.SetArgs([]string{"one", "two"})
+
+	var err error
+	require.NotPanics(t, func() { err = cmd.Execute() })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Usage:\n  status ROLLOUT_NAME [flags]")
+	assert.Contains(t, o.ErrOut.(*bytes.Buffer).String(), "Usage:\n  status ROLLOUT_NAME [flags]")
+	assert.Empty(t, o.Out.(*bytes.Buffer).String())
 }

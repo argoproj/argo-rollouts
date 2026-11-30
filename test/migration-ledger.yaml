@@ -3438,10 +3438,13 @@ pkg/kubectl-argo-rollouts/cmd/set:
 pkg/kubectl-argo-rollouts/cmd/status:
   # pkg/kubectl-argo-rollouts/cmd/status/status_test.go
   TestStatusUsage:
-    unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusUsage
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusUsage, pkg/kubectl-argo-rollouts/cmd/status:TestStatusOfTwoNamesIsAUsageError
     note: >-
       The body is as it was but for the options, which come from
-      options/optionstest and have no client.
+      options/optionstest and have no client. The old test has the command
+      without a name. TestStatusOfTwoNamesIsAUsageError has it with two, which
+      no test had: a sampled mistake that lets a second name through
+      (seeded bug plg-23) was caught by nothing before it.
   TestStatusRolloutNotFound:
     scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
     note: >-
@@ -3657,7 +3660,15 @@ pkg/kubectl-argo-rollouts/info:
   TestAge:
     unit: pkg/kubectl-argo-rollouts/info:TestAge
   TestCanaryRolloutInfo:
-    unit: pkg/kubectl-argo-rollouts/info:TestCanaryRolloutInfo
+    unit: pkg/kubectl-argo-rollouts/info:TestCanaryRolloutInfo, pkg/kubectl-argo-rollouts/info:TestInfoOfAPod, pkg/kubectl-argo-rollouts/info:TestHealthOfAReplicaSet, pkg/kubectl-argo-rollouts/info:TestWhenARolloutWasRestarted
+    note: >-
+      The test stays as it is. The three tests named beside it are new and
+      stand for no old test. Mistakes that were drawn at random for the code
+      of the plugin were caught by no test, before the migration or after it:
+      in the status of a pod (seeded bugs plg-26 and plg-27), in the health
+      of a ReplicaSet (plg-29) and in the time a Rollout was restarted
+      (plg-33). The three are tables that call the functions of this package
+      with objects.
   TestCanaryRolloutInfoWeights:
     unit: pkg/kubectl-argo-rollouts/info:TestCanaryRolloutInfoWeights
   TestPingPongCanaryRolloutInfo:
