@@ -113,7 +113,14 @@ TestRolloutAbortRetryPromote: >-
   setWeight step as done on the pods a ReplicaSet reports, also when the
   report is older than the ReplicaSet's last change
   (TestCompletedCurrentCanaryStep in rollout/canary_logic_test.go has the
-  case). The test passed when run again. All expectations are unchanged.
+  case). The test passed when run again. The pause step of the Rollout is 15
+  seconds, where it was 3. The pause runs from the moment the Rollout says
+  Paused, which after a retry is before the pod of revision 2 is back; with
+  3 seconds the pause was over and revision 1 scaled down by the time that
+  pod was available, and "revision:1 pod count == 1" failed with 0, in 2 of
+  5 passes on Kubernetes 1.34 (fork run 46467909255: retried and Paused at
+  17:03:10, the pod available at 17:03:13, revision 1 gone). All
+  expectations are unchanged.
 TestCanaryProgressDeadlineExceededWithPause: >-
   periodSeconds of the readiness probe in the manifest went from 30 to 5.
   With 30, a pod whose first probe failed was not ready for another half
@@ -134,3 +141,19 @@ TestBlueGreenPostPromotionFail: >-
   The same for the analysis after the promotion: the message says
   "Blue/green post-promotion analysis phase error/failed". gofmt also
   respaced `Sleep(2*time.Second)` in the chain, which is longer now.
+TestSMIExperimentStep: >-
+  The Sleep(5s) after the Rollout reaches its Experiment step became a wait
+  for the TrafficSplit to have three backends, which is the first thing the
+  step that follows asserts. The backend of the Experiment is written when
+  its pods are available, and with other tests running that took longer than
+  five seconds: the first attempt found two backends in the full fork runs
+  46460954618 (Kubernetes 1.35) and 46463007124 (1.34). Upstream's CI has not
+  run this test: its cluster does not serve the TrafficSplit at the version
+  the test looks for. The assertions are unchanged.
+TestCanaryDuration_Retry: >-
+  The wait for Paused after the retry no longer has a bound of ten seconds of
+  its own; it has the bound every wait has. The Rollout is Paused when the
+  canary pod that the abort removed is back and ready, and in fork run
+  46463007124 (Kubernetes 1.34) that took a little over ten seconds: the dump
+  printed at the failure shows the Rollout Paused with a canary pod ten
+  seconds old. The assertions are unchanged.

@@ -33,9 +33,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
+	watchtools "k8s.io/client-go/tools/watch"
 	"sigs.k8s.io/yaml"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -773,11 +776,30 @@ func (c *Common) GetDestinationRule() *istio.DestinationRule {
 // 1. the kubernetes event recorder can dedupe multiple events into one Event object
 // 2. listing events may return events out-of-order from when they were produced
 func (c *Common) StartEventWatch(ctx context.Context) {
-	watchEventsIf, err := c.kubeClient.CoreV1().Events(c.namespace).Watch(ctx, metav1.ListOptions{})
 	c.events = nil
+	eventsIf := c.kubeClient.CoreV1().Events(c.namespace)
+
+	// The events that are there now, and then a watch from the resource version of that list.
+	// It is what a watch without a resource version gives: the objects that exist and then the
+	// changes. Done in two steps it has a resource version to start again from. The API server
+	// sometimes ends a watch, and now and then it answers one with an error object: the k3s of
+	// the CI jobs was seen to send "etcdserver: mvcc: required revision is a future revision".
+	// The retry watcher of client-go then watches again from the last event it handed on, so
+	// no event is lost and none comes twice. It gives up when the resource version is too old
+	// to watch from, and that is recorded as before.
+	list, err := eventsIf.List(ctx, metav1.ListOptions{})
+	c.CheckError(err)
+	watchEventsIf, err := watchtools.NewRetryWatcherWithContext(ctx, list.ResourceVersion, &cache.ListWatch{
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			return eventsIf.Watch(ctx, options)
+		},
+	})
 	c.CheckError(err)
 	c.log.Infof("Event watcher started")
 	events := &eventLog{}
+	for _, event := range list.Items {
+		events.add(event)
+	}
 	c.events = events
 	logCtx := c.log
 
@@ -785,6 +807,7 @@ func (c *Common) StartEventWatch(ctx context.Context) {
 	// not allowed, and the watcher can outlive the test. A broken watch is
 	// recorded and reported by GetRolloutEventReasons instead.
 	go func() {
+		defer watchEventsIf.Stop()
 		for {
 			select {
 			case watchEvent, open := <-watchEventsIf.ResultChan():

@@ -248,7 +248,7 @@ func TestCanaryDuration_Retry(t *testing.T) {
 		// Retry after abort
 		Sleep(2*time.Second).
 		RetryRollout().
-		WaitForRolloutStatus("Paused", 10*time.Second).
+		WaitForRolloutStatus("Paused").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()

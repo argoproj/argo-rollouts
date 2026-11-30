@@ -50,7 +50,9 @@ func TestSMIExperimentStep(t *testing.T) {
 		When().
 		UpdateSpec().
 		WaitForRolloutCanaryStepIndex(1).
-		Sleep(5*time.Second).
+		WaitFor("the TrafficSplit has a backend for the Experiment", func(w *fixtures.When) bool {
+			return len(w.GetTrafficSplit().Spec.Backends) == 3
+		}).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ts := t.GetTrafficSplit()

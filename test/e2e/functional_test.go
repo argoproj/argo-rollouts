@@ -48,7 +48,7 @@ spec:
     canary: 
       steps:
       - setWeight: 50
-      - pause: {duration: 3s}
+      - pause: {duration: 15s}
   selector:
     matchLabels:
       app: abort-retry-promote
@@ -76,8 +76,8 @@ spec:
 		WaitForRolloutStatus("Degraded").
 		RetryRollout().
 		WaitForRolloutStatus("Paused").
-		// The Rollout can say Paused before the pod of revision 2 is back;
-		// see test/e2e/body-exceptions.yaml.
+		// The Rollout can say Paused before the pod of revision 2 is back, and
+		// its pause runs from then; see test/e2e/body-exceptions.yaml.
 		WaitFor("the ReplicaSet of revision 2 to have caught up and to have its pod", func(w *fixtures.When) bool {
 			rs := w.GetReplicaSetByRevision("2")
 			return rs.Status.ObservedGeneration == rs.Generation && rs.Status.AvailableReplicas == 1 && w.LivePodsOfReplicaSet(rs.Name) == 1
@@ -86,7 +86,7 @@ spec:
 		ExpectRevisionPodCount("1", 1).
 		ExpectRevisionPodCount("2", 1).
 		When().
-		WaitForRolloutStatus("Healthy"). // will auto-promote after `pause: {duration: 3s}` step
+		WaitForRolloutStatus("Healthy"). // will auto-promote after `pause: {duration: 15s}` step
 		Then().
 		ExpectRevisionPodCount("1", 0).
 		ExpectRevisionPodCount("2", 1).
@@ -108,7 +108,7 @@ spec:
 			"ScalingReplicaSet",      // Scaled up ReplicaSet abort-retry-promote-75dcb5ddd6 (revision 2) from 0 to 1
 			"RolloutStepCompleted",   // Rollout step 1/2 completed (setWeight: 50)
 			"RolloutPaused",          // Rollout is paused (CanaryPauseStep)
-			"RolloutStepCompleted",   // Rollout step 2/2 completed (pause: 3s)
+			"RolloutStepCompleted",   // Rollout step 2/2 completed (pause: 15s)
 			"RolloutResumed",         // Rollout is resumed
 			"ScalingReplicaSet",      // Scaled down ReplicaSet abort-retry-promote-698fbfb9dc (revision 1) from 1 to 0
 			"RolloutCompleted",       // Rollout completed update to revision 2 (75dcb5ddd6): Completed all 2 canary steps
