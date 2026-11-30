@@ -94,6 +94,23 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 	if err != nil {
 		return err
 	}
+	err = setServiceWeights(traefikService, rollout, desiredWeight)
+	if err != nil {
+		return err
+	}
+	_, err = r.Client.Update(ctx, traefikService, metav1.UpdateOptions{})
+	if err != nil {
+		msg := fmt.Sprintf("Error updating traefik service %q: %s", traefikService.GetName(), err)
+		r.sendWarningEvent(TraefikServiceUpdateError, msg)
+	}
+	return err
+}
+
+// setServiceWeights sets the weights of a TraefikService for a canary weight
+// of a Rollout: the entry of the Rollout's canary Service gets the weight and
+// the entry of its stable Service what is left of 100. It changes the object
+// it is given, and leaves it as it was when it returns an error.
+func setServiceWeights(traefikService *unstructured.Unstructured, rollout *v1alpha1.Rollout, desiredWeight int32) error {
 	canaryServiceName := rollout.Spec.Strategy.Canary.CanaryService
 	stableServiceName := rollout.Spec.Strategy.Canary.StableService
 	services, isFound, err := unstructured.NestedSlice(traefikService.Object, "spec", "weighted", "services")
@@ -125,16 +142,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 	if err != nil {
 		return err
 	}
-	err = unstructured.SetNestedSlice(traefikService.Object, services, "spec", "weighted", "services")
-	if err != nil {
-		return err
-	}
-	_, err = r.Client.Update(ctx, traefikService, metav1.UpdateOptions{})
-	if err != nil {
-		msg := fmt.Sprintf("Error updating traefik service %q: %s", traefikService.GetName(), err)
-		r.sendWarningEvent(TraefikServiceUpdateError, msg)
-	}
-	return err
+	return unstructured.SetNestedSlice(traefikService.Object, services, "spec", "weighted", "services")
 }
 
 func getService(serviceName string, services []any) (map[string]any, error) {
