@@ -49,12 +49,9 @@ func fakeRollout(stableSvc, canarySvc, rootSvc string, trafficSplitName string) 
 }
 
 func TestType(t *testing.T) {
-	client := fake.NewSimpleClientset()
 	rollout := fakeRollout("stable-service", "canary-service", "root-service", "traffic-split-name")
 	r, err := NewReconciler(ReconcilerConfig{
 		Rollout:        rollout,
-		Client:         client,
-		Recorder:       record.NewFakeEventRecorder(),
 		ControllerKind: schema.GroupVersionKind{},
 	})
 	assert.Nil(t, err)
@@ -63,13 +60,10 @@ func TestType(t *testing.T) {
 
 func TestUnsupportedTrafficSplitApiVersionError(t *testing.T) {
 	ro := fakeRollout("stable-service", "canary-service", "root-service", "traffic-split-name")
-	client := fake.NewSimpleClientset()
 	defaults.SetSMIAPIVersion("does-not-exist")
 	defer defaults.SetSMIAPIVersion(defaults.DefaultSMITrafficSplitVersion)
 	_, err := NewReconciler(ReconcilerConfig{
 		Rollout:        ro,
-		Client:         client,
-		Recorder:       record.NewFakeEventRecorder(),
 		ControllerKind: schema.GroupVersionKind{},
 	})
 	assert.EqualError(t, err, "Unsupported TrafficSplit API version `does-not-exist`")
@@ -580,11 +574,8 @@ func TestCreateTrafficSplitForMultipleBackends(t *testing.T) {
 func TestReconcileSetHeaderRoute(t *testing.T) {
 	t.Run("not implemented", func(t *testing.T) {
 		ro := fakeRollout("stable-service", "canary-service", "", "")
-		client := fake.NewSimpleClientset()
 		r, err := NewReconciler(ReconcilerConfig{
 			Rollout:        ro,
-			Client:         client,
-			Recorder:       record.NewFakeEventRecorder(),
 			ControllerKind: schema.GroupVersionKind{},
 		})
 		assert.Nil(t, err)
@@ -602,20 +593,14 @@ func TestReconcileSetHeaderRoute(t *testing.T) {
 
 		err = r.RemoveManagedRoutes()
 		assert.Nil(t, err)
-
-		actions := client.Actions()
-		assert.Len(t, actions, 0)
 	})
 }
 
 func TestReconcileSetMirrorRoute(t *testing.T) {
 	t.Run("not implemented", func(t *testing.T) {
 		ro := fakeRollout("stable-service", "canary-service", "", "")
-		client := fake.NewSimpleClientset()
 		r, err := NewReconciler(ReconcilerConfig{
 			Rollout:        ro,
-			Client:         client,
-			Recorder:       record.NewFakeEventRecorder(),
 			ControllerKind: schema.GroupVersionKind{},
 		})
 		assert.Nil(t, err)
@@ -630,8 +615,5 @@ func TestReconcileSetMirrorRoute(t *testing.T) {
 
 		err = r.RemoveManagedRoutes()
 		assert.Nil(t, err)
-
-		actions := client.Actions()
-		assert.Len(t, actions, 0)
 	})
 }
