@@ -524,25 +524,17 @@ func TestReconciler_SetWeight(t *testing.T) {
 func TestReconcilerSetHeaderRoute(t *testing.T) {
 	type fixture struct {
 		rollout    *v1alpha1.Rollout
-		fakeClient *fakeClient
-		recorder   record.EventRecorder
 		reconciler *ambassador.Reconciler
 	}
 
 	setup := func() *fixture {
 		r := rollout("main-service", "canary-service", []string{"myapp-mapping"})
-		fakeClient := &fakeClient{}
-		rec := record.NewFakeEventRecorder()
 		l, _ := test.NewNullLogger()
 		return &fixture{
-			rollout:    r,
-			fakeClient: fakeClient,
-			recorder:   rec,
+			rollout: r,
 			reconciler: &ambassador.Reconciler{
-				Rollout:  r,
-				Client:   fakeClient,
-				Recorder: rec,
-				Log:      l.WithContext(context.TODO()),
+				Rollout: r,
+				Log:     l.WithContext(context.TODO()),
 			},
 		}
 	}
@@ -575,25 +567,17 @@ func TestReconcilerSetHeaderRoute(t *testing.T) {
 func TestReconcilerSetMirrorRoute(t *testing.T) {
 	type fixture struct {
 		rollout    *v1alpha1.Rollout
-		fakeClient *fakeClient
-		recorder   record.EventRecorder
 		reconciler *ambassador.Reconciler
 	}
 
 	setup := func() *fixture {
 		r := rollout("main-service", "canary-service", []string{"myapp-mapping"})
-		fakeClient := &fakeClient{}
-		rec := record.NewFakeEventRecorder()
 		l, _ := test.NewNullLogger()
 		return &fixture{
-			rollout:    r,
-			fakeClient: fakeClient,
-			recorder:   rec,
+			rollout: r,
 			reconciler: &ambassador.Reconciler{
-				Rollout:  r,
-				Client:   fakeClient,
-				Recorder: rec,
-				Log:      l.WithContext(context.TODO()),
+				Rollout: r,
+				Log:     l.WithContext(context.TODO()),
 			},
 		}
 	}
