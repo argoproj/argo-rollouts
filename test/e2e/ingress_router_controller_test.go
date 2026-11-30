@@ -132,11 +132,13 @@ func TestALBIngressPatchIsTriedAgain(t *testing.T) {
 	})
 	w.UpdateSpec().
 		WaitFor("two patches of the Ingress to be refused", func(*fixtures.When) bool { return refused.Hits() == 2 })
-	// The controller says which of its writes failed.
-	said := slices.ContainsFunc(s.ControllerLog(), func(line string) bool {
-		return strings.Contains(line, "error patching alb ingress")
+	// The sync in which the patch was refused ended in that error: the controller says so, and that is
+	// what has the Rollout looked at again.
+	w.WaitFor("a sync of the Rollout to end in the error of the patch", func(*fixtures.When) bool {
+		return slices.ContainsFunc(s.ControllerLog(), func(line string) bool {
+			return strings.Contains(line, "syncHandler error") && strings.Contains(line, "error patching alb ingress")
+		})
 	})
-	assert.True(t, said, "no line of the controller's log is about the patch of the Ingress that failed")
 
 	w.WaitFor("the Ingress to have the weight of the step", albSplitIs(name, ingress, 25)).
 		WaitForRolloutStatus("Paused")
@@ -258,11 +260,13 @@ func TestNginxCanaryIngressCreateIsTriedAgain(t *testing.T) {
 		When().
 		ApplyManifests().
 		WaitFor("two creates of the canary Ingress to be refused", func(*fixtures.When) bool { return refused.Hits() == 2 })
-	// The controller says which of its writes failed.
-	said := slices.ContainsFunc(s.ControllerLog(), func(line string) bool {
-		return strings.Contains(line, "error creating canary ingress")
+	// The sync in which the create was refused ended in that error: the controller says so, and that
+	// is what has the Rollout looked at again.
+	w.WaitFor("a sync of the Rollout to end in the error of the create", func(*fixtures.When) bool {
+		return slices.ContainsFunc(s.ControllerLog(), func(line string) bool {
+			return strings.Contains(line, "syncHandler error") && strings.Contains(line, "error creating canary ingress")
+		})
 	})
-	assert.True(t, said, "no line of the controller's log is about the create of the canary Ingress that failed")
 
 	w.WaitFor("the canary Ingress with a weight of 0", nginxWeightIs(canary, "0")).
 		WaitForRolloutStatus("Healthy")

@@ -390,6 +390,22 @@ func TestCanaryIngressARolloutWants(t *testing.T) {
 	}
 }
 
+// TestCanaryIngressOfAnOldStableIngressWithoutTheStableService: for a stable
+// Ingress of extensions/v1beta1 the canary Ingress is worked out by code of
+// its own, and that code has the same error for a stable Ingress none of
+// whose paths send to the stable Service.
+func TestCanaryIngressOfAnOldStableIngressWithoutTheStableService(t *testing.T) {
+	r := nginxRouter(nginxRollout(nil))
+	stable := extensionsIngress(StableIngress, 80, "other-service")
+	before := stable.DeepCopy()
+
+	desired, err := r.canaryIngress(ingressutil.NewLegacyIngress(stable), "rollout-stable-ingress-canary", 10)
+
+	require.EqualError(t, err, "ingress `stable-ingress` has no rules using service stable-service backend")
+	assert.Nil(t, desired)
+	assert.Equal(t, before, stable, "the stable Ingress that was read was changed")
+}
+
 // TestPatchOfACanaryIngress is the table of what setting a weight sends for
 // a canary Ingress that exists: the merge patch that turns the Ingress as it
 // was read into the one the Rollout wants (TestCanaryIngressARolloutWants),

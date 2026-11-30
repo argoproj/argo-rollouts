@@ -147,8 +147,8 @@ func nginxRouterOwner(ro *rov1.Rollout) []metav1.OwnerReference {
 // of the stable Ingress, the two canary annotations with the weight, and the
 // Rollout as its owner. From then on it patches it: for another weight, and
 // for a change to the stable Ingress. When the canary Ingress is as wanted,
-// nothing is written. A stable Ingress that is not there is an error, and
-// nothing is made.
+// nothing is written. A stable Ingress that is not there, or that does not
+// send to the stable Service, is an error, and nothing is made.
 func TestNginxRouterMakesAndPatchesItsCanaryIngress(t *testing.T) {
 	s := fixtures.New(t)
 	defer s.ReportPanic()
@@ -170,7 +170,16 @@ func TestNginxRouterMakesAndPatchesItsCanaryIngress(t *testing.T) {
 	assert.Empty(t, events.Take())
 	assert.Empty(t, writes.Take())
 
-	// The stable Ingress is there, a canary Ingress is not.
+	// The stable Ingress is there and sends to another Service: an error that names both, and nothing
+	// is made.
+	s.ApplyManifests(strings.Replace(nginxRouterStableIngress("first"), "name: stable", "name: something-else", 1))
+	ingressOnceCached(s, ingresses, "first")
+	require.EqualError(t, router.SetWeight(10), "ingress `first` has no rules using service stable backend")
+	assert.Nil(t, s.FindIngress(canary), "a canary Ingress was made for a stable Ingress without the stable Service")
+	assert.Empty(t, events.Take())
+	assert.Empty(t, writes.Take())
+
+	// The stable Ingress sends to the stable Service, a canary Ingress is not there.
 	s.ApplyManifests(nginxRouterStableIngress("first"))
 	ingressOnceCached(s, ingresses, "first")
 	require.NoError(t, router.SetWeight(10))

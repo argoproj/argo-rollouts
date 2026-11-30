@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -255,7 +256,7 @@ func newALBRouter(t *testing.T, ro *rov1.Rollout, ingresses *ingressutil.Ingress
 // canary and the stable Service and with the action listed as managed by the
 // Rollout: one patch and one event each. When it is there already, nothing
 // is written and nothing recorded. An Ingress that is not there is an error,
-// and none is made.
+// and none is made; so is one whose list of what is managed cannot be read.
 func TestALBRouterSetsTheWeightOnItsIngresses(t *testing.T) {
 	s := fixtures.New(t)
 	defer s.ReportPanic()
@@ -328,6 +329,15 @@ func TestALBRouterSetsTheWeightOnItsIngresses(t *testing.T) {
 	assert.Equal(t, []string{"Normal PatchingALBIngress: Updating Ingress `first` to desiredWeight '50'"}, events.Take())
 	assert.Equal(t, []string{"patch ingresses/first"}, writes.Take())
 	assert.Nil(t, s.FindIngress("missing"), "the Ingress that was missing was made")
+
+	// An Ingress whose list of what is managed cannot be read: the error of reading it, and neither it
+	// nor the Ingress after it is written.
+	s.ApplyManifests(albRouterIngress("unreadable", map[string]string{albRouterManaged: "test"}, []string{"stable"}))
+	ingressOnceCached(s, ingresses, "unreadable")
+	router, events = newALBRouter(t, albRouterRollout(s, "weights", []string{"unreadable", "second"}), ingresses)
+	require.EqualError(t, router.SetWeight(60), "invalid character 'e' in literal true (expecting 'r')")
+	assert.Empty(t, writes.Take(), "an Ingress was written")
+	assert.Empty(t, events.Take())
 }
 
 // Each Ingress of a Rollout has to get the weight, whatever the Ingresses
@@ -480,8 +490,23 @@ func TestALBRouterWritesAndRemovesAHeaderRoute(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "the step: not a NotFound error: %v", err)
 	err = router.RemoveManagedRoutes()
 	assert.True(t, k8serrors.IsNotFound(err), "the removal: not a NotFound error: %v", err)
+	// And for a weight: this Rollout names its Ingress in alb.ingress, the others of these tests that
+	// have an error from SetWeight name theirs in alb.ingresses.
+	err = router.SetWeight(10)
+	assert.True(t, k8serrors.IsNotFound(err), "the weight: not a NotFound error: %v", err)
 	assert.Empty(t, events.Take())
 	assert.Empty(t, writes.Take())
+
+	// An Ingress whose list of what is managed cannot be read: the step and the removal return the
+	// error of reading it, and neither it nor the Ingress after it is written.
+	const unreadable = "invalid character 'e' in literal true (expecting 'r')"
+	s.ApplyManifests(albRouterIngress("unreadable", map[string]string{albRouterManaged: "test"}, []string{"stable"}))
+	ingressOnceCached(s, ingresses, "unreadable")
+	router, events = newALBRouter(t, albRouterRollout(s, "routes", []string{"unreadable", "first"}, "header-route"), ingresses)
+	require.EqualError(t, router.SetHeaderRoute(step), unreadable)
+	require.EqualError(t, router.RemoveManagedRoutes(), unreadable)
+	assert.Empty(t, events.Take())
+	assert.Empty(t, writes.Take(), "an Ingress was written")
 }
 
 // A patch that the API server refuses is an error that names the Ingress and
@@ -603,15 +628,20 @@ func TestALBRouterWorksWithAnIngressWithoutAnnotations(t *testing.T) {
 
 // albRouterAWS is AWS for the test of the verification: the load balancers
 // it has by DNS name, and the target groups of each by its ARN. asked counts
-// the questions it was asked.
+// the questions it was asked. With fails, the question for a load balancer
+// is answered with that error.
 type albRouterAWS struct {
 	loadBalancers map[string]*elbv2types.LoadBalancer
 	targetGroups  map[string][]aws.TargetGroupMeta
 	asked         int
+	fails         error
 }
 
 func (a *albRouterAWS) FindLoadBalancerByDNSName(_ context.Context, dnsName string) (*elbv2types.LoadBalancer, error) {
 	a.asked++
+	if a.fails != nil {
+		return nil, a.fails
+	}
 	return a.loadBalancers[dnsName], nil
 }
 
@@ -629,24 +659,45 @@ func (a *albRouterAWS) GetTargetGroupHealth(_ context.Context, _ string) ([]elbv
 // group for its canary Service that has this weight and one for its stable
 // Service, tagged as the AWS load balancer controller tags them.
 func (a *albRouterAWS) add(s *fixtures.Test, ingress string, canaryWeight int32) {
-	arn := "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/lb-of-" + ingress + "/1234567890123456"
+	arn := albRouterLoadBalancerARN(ingress)
 	a.loadBalancers[albRouterHostname(ingress)] = &elbv2types.LoadBalancer{
 		LoadBalancerName: ptr.To("lb-of-" + ingress),
 		LoadBalancerArn:  ptr.To(arn),
 		DNSName:          ptr.To(albRouterHostname(ingress)),
 	}
-	group := func(service string, weight int32) aws.TargetGroupMeta {
-		name := service + "-of-" + ingress
-		return aws.TargetGroupMeta{
-			TargetGroup: elbv2types.TargetGroup{
-				TargetGroupName: ptr.To(name),
-				TargetGroupArn:  ptr.To("arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/" + name + "/1234567890123456"),
-			},
-			Weight: ptr.To(weight),
-			Tags:   map[string]string{"ingress.k8s.aws/resource": fmt.Sprintf("%s/%s-%s:80", s.Namespace(), ingress, service)},
-		}
+	a.targetGroups[arn] = []aws.TargetGroupMeta{
+		albRouterTargetGroup(s, ingress, "canary", canaryWeight),
+		albRouterTargetGroup(s, ingress, "stable", 100-canaryWeight),
 	}
-	a.targetGroups[arn] = []aws.TargetGroupMeta{group("canary", canaryWeight), group("stable", 100-canaryWeight)}
+}
+
+// addGroup gives the load balancer of an Ingress one more target group, for
+// this Service at this weight: what the AWS load balancer controller makes
+// for a Service of an experiment that the action of the Ingress names.
+func (a *albRouterAWS) addGroup(s *fixtures.Test, ingress, service string, weight int32) {
+	arn := albRouterLoadBalancerARN(ingress)
+	a.targetGroups[arn] = append(a.targetGroups[arn], albRouterTargetGroup(s, ingress, service, weight))
+}
+
+// albRouterLoadBalancerARN is the ARN that the test gives the load balancer
+// of an Ingress.
+func albRouterLoadBalancerARN(ingress string) string {
+	return "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/lb-of-" + ingress + "/1234567890123456"
+}
+
+// albRouterTargetGroup is the target group of a Service at the load balancer
+// of an Ingress, at this weight, tagged as the AWS load balancer controller
+// tags it.
+func albRouterTargetGroup(s *fixtures.Test, ingress, service string, weight int32) aws.TargetGroupMeta {
+	name := service + "-of-" + ingress
+	return aws.TargetGroupMeta{
+		TargetGroup: elbv2types.TargetGroup{
+			TargetGroupName: ptr.To(name),
+			TargetGroupArn:  ptr.To("arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/" + name + "/1234567890123456"),
+		},
+		Weight: ptr.To(weight),
+		Tags:   map[string]string{"ingress.k8s.aws/resource": fmt.Sprintf("%s/%s-%s:80", s.Namespace(), ingress, service)},
+	}
 }
 
 // albRouterHostname is the hostname that the test gives the load balancer of
@@ -768,6 +819,78 @@ func TestALBRouterVerifiesTheWeightsOfItsIngresses(t *testing.T) {
 	assert.False(t, *verified)
 	assert.Equal(t, rov1.RolloutStatus{ALB: ptr.To(albRouterFound("first")), ALBs: []rov1.ALBStatus{albRouterFound("first"), {}}}, *status)
 	assert.Equal(t, []string{canaryVerified("first", 10)}, events.Take())
+
+	// The Service of an experiment is verified with the canary: its target group has to be there and at
+	// its weight.
+	experiment := rov1.WeightDestination{ServiceName: "experiment", Weight: 5}
+	experimentGroup := "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/experiment-of-%s/1234567890123456"
+	experimentVerified := func(ingress string) string {
+		return fmt.Sprintf("Normal TargetGroupVerified: Service experiment (TargetGroup "+experimentGroup+") verified: canary weight 5 set", ingress)
+	}
+	withExperiment := func(experimentWeights map[string]int32) *albRouterAWS {
+		at := &albRouterAWS{loadBalancers: map[string]*elbv2types.LoadBalancer{}, targetGroups: map[string][]aws.TargetGroupMeta{}}
+		for _, ingress := range []string{"first", "second"} {
+			at.add(s, ingress, 10)
+			if weight, ok := experimentWeights[ingress]; ok {
+				at.addGroup(s, ingress, "experiment", weight)
+			}
+		}
+		return at
+	}
+	// AWS has no target group for it.
+	router, _, events = verifying([]string{"first"}, withExperiment(nil))
+	verified, err = router.VerifyWeight(10, experiment)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	assert.False(t, *verified)
+	assert.Equal(t, []string{canaryVerified("first", 10)}, events.Take())
+	// Its target group is at another weight.
+	router, _, events = verifying([]string{"first"}, withExperiment(map[string]int32{"first": 20}))
+	verified, err = router.VerifyWeight(10, experiment)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	assert.False(t, *verified)
+	assert.Equal(t, []string{
+		canaryVerified("first", 10),
+		fmt.Sprintf("Warning TargetGroupUnverified: Service experiment (TargetGroup "+experimentGroup+") not verified: canary weight 5 not yet set (current: 20)", "first"),
+	}, events.Take())
+	// It is at its weight.
+	router, _, events = verifying([]string{"first"}, withExperiment(map[string]int32{"first": 5}))
+	verified, err = router.VerifyWeight(10, experiment)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	assert.True(t, *verified)
+	assert.Equal(t, []string{canaryVerified("first", 10), experimentVerified("first")}, events.Take())
+	// Two Ingresses, and at each load balancer the canary and the experiment at their weights. What the
+	// code does: that is not verified. Four weights are found as asked for, and the verdict wants as
+	// many as there are Ingresses and experiment Services together, which is three
+	// (test/migration-reports/fix-plans/alb-weights-verified-by-a-count-that-does-not-fit.md).
+	router, _, events = verifying([]string{"first", "second"}, withExperiment(map[string]int32{"first": 5, "second": 5}))
+	verified, err = router.VerifyWeight(10, experiment)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	assert.False(t, *verified)
+	assert.Equal(t, []string{
+		canaryVerified("first", 10), experimentVerified("first"),
+		canaryVerified("second", 10), experimentVerified("second"),
+	}, events.Take())
+	// And with the experiment's target group of the second at another weight it is verified.
+	router, _, _ = verifying([]string{"first", "second"}, withExperiment(map[string]int32{"first": 5, "second": 20}))
+	verified, err = router.VerifyWeight(10, experiment)
+	require.NoError(t, err)
+	require.NotNil(t, verified)
+	assert.True(t, *verified)
+
+	// AWS answers with an error: not verified, with that error and an event that has it, and AWS is not
+	// asked about the Ingress after it.
+	failing := &albRouterAWS{fails: errors.New("Throttling: Rate exceeded")}
+	router, _, events = verifying([]string{"first", "second"}, failing)
+	verified, err = router.VerifyWeight(10)
+	require.EqualError(t, err, "Throttling: Rate exceeded")
+	require.NotNil(t, verified)
+	assert.False(t, *verified)
+	assert.Equal(t, []string{"Warning TargetGroupVerifyError: Failed to verify Service canary (TargetGroup unknown): Throttling: Rate exceeded"}, events.Take())
+	assert.Equal(t, 1, failing.asked, "AWS was asked again after it had answered with an error")
 
 	// Verification switched off: there is no answer, AWS is not asked, and what the status had about
 	// load balancers is cleared.

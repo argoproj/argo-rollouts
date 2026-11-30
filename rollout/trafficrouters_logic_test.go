@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -137,10 +136,12 @@ func TestRoutersBuiltForARollout(t *testing.T) {
 	}
 	// The Ambassador, the Traefik and the APISIX router take what the
 	// dynamic client gives them for their kind of object when they are
-	// built. This is a client of client-go for an address at which nothing
-	// listens; making it and building a router with it sends nothing.
-	nowhere, err := dynamic.NewForConfig(&rest.Config{Host: "127.0.0.1:1"})
+	// built. This is a client of client-go without a cluster: it keeps
+	// what it is asked, and building a router has to ask nothing.
+	asked := &noCluster{}
+	nowhere, err := dynamic.NewForConfig(asked.config())
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.Empty(t, asked.take(), "building a router asked the cluster for something") })
 	// The Istio router is built with listers once the informer of the
 	// VirtualServices has synced. This informer was never started, so it
 	// has not.
@@ -209,6 +210,24 @@ func TestRoutersBuiltForARollout(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{kind}, types)
 		}
+	})
+
+	t.Run("the Istio router gets the ReplicaSets of the Rollout", func(t *testing.T) {
+		// A Rollout that splits by the subsets of a DestinationRule alone. Its router does not give the
+		// rule the hash of a ReplicaSet that lacks pods, and it knows the ReplicaSets only from what it
+		// is built with: here a canary that wants one pod and has none. It says so before it reads
+		// anything.
+		v := routedCanaryAt(10, tenThenPause, 0, pods{10, 10}, pods{1, 0})
+		v.ro.Spec.Strategy.Canary.CanaryService = ""
+		v.ro.Spec.Strategy.Canary.StableService = ""
+		v.ro.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{
+			DestinationRule: &v1alpha1.IstioDestinationRule{Name: "rule", CanarySubsetName: "canary", StableSubsetName: "stable"},
+		}}
+		routers, err := controller.NewTrafficRoutingReconciler(&rolloutContext{rollout: v.ro, log: logutil.WithRollout(v.ro), allRSs: v.sets})
+		require.NoError(t, err)
+		require.Len(t, routers, 1)
+		assert.EqualError(t, routers[0].UpdateHash(v.hash(2), v.hash(1)),
+			"delaying destination rule switch: ReplicaSet "+v.sets[1].Name+" not fully available")
 	})
 
 	t.Run("the client for AWS cannot be made: the error, and the routers that were built before ALB", func(t *testing.T) {

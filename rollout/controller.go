@@ -244,12 +244,8 @@ func NewController(cfg ControllerConfig) *Controller {
 		DestinationRuleInformer: cfg.IstioDestinationRuleInformer,
 	})
 	controller.newTrafficRoutingReconciler = controller.NewTrafficRoutingReconciler
-	controller.targetGroupBindingsOf = func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
-		return aws.GetTargetGroupBindingsByService(ctx, cfg.DynamicClientSet, svc)
-	}
-	controller.endpointsOf = func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
-		return cfg.KubeClientSet.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
-	}
+	controller.targetGroupBindingsOf = targetGroupBindingsReader(cfg.DynamicClientSet)
+	controller.endpointsOf = endpointsReader(cfg.KubeClientSet)
 
 	log.Info("Setting up event handlers")
 	// Set up an event handler for when rollout resources change
@@ -729,6 +725,20 @@ func (c *rolloutContext) getRolloutReferencedResources() (*validation.Referenced
 	refResources.AppMeshResources = appmeshResources
 
 	return &refResources, nil
+}
+
+// targetGroupBindingsReader is the read of the TargetGroupBindings that refer to a Service, through this client.
+func targetGroupBindingsReader(client dynamic.Interface) func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
+	return func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
+		return aws.GetTargetGroupBindingsByService(ctx, client, svc)
+	}
+}
+
+// endpointsReader is the read of the Endpoints of a Service, through this client.
+func endpointsReader(client kubernetes.Interface) func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
+	return func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
+		return client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	}
 }
 
 func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstructured, error) {
