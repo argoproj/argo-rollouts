@@ -561,8 +561,12 @@ func (c *rolloutContext) beginPass(rollout *v1alpha1.Rollout) {
 		c.log.Warnf("Removing abort condition from fully promoted rollout")
 		c.pauseContext.RemoveAbort()
 	}
-	// carry over existing recorded weights
-	c.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+	// carry over existing recorded weights. Only the canary strategy uses them; dropping them
+	// otherwise clears weights left over from a switch to blue-green, which would keep the old
+	// stable ReplicaSet referenced and prevent it from being scaled down.
+	if rollout.Spec.Strategy.Canary != nil {
+		c.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+	}
 }
 
 // assembleRolloutContext builds the context of a pass from the Rollout and from the ReplicaSets, Experiments and
