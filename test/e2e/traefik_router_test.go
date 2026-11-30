@@ -106,11 +106,12 @@ func traefikRouterWeights(s *fixtures.Test, name string) string {
 	return strings.Join(entries, ", ")
 }
 
-// A weight goes into the two entries of the Rollout's TraefikService. One
-// that is not there, has no weighted Services or no entry for one of the
-// Rollout's Services is an error and is not written.
+// A weight goes into the two entries of the Rollout's TraefikService, with
+// one update. One that is not there, has no weighted Services or no entry
+// for one of the Rollout's Services is an error and nothing is sent.
 func TestTraefikRouterSetsWeightsInItsTraefikService(t *testing.T) {
 	s := newTraefikRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(traefikRouterService("weighted", "stable", "canary") + traefikRouterService("of-another-rollout", "stable", "canary-of-another") + `
 ---
 apiVersion: traefik.io/v1alpha1
@@ -122,35 +123,40 @@ spec:
     name: stable
     port: 80
 `)
+	client, writes := s.RecordingDynamicClient()
 
-	router, events := newTraefikRouter(s, s.DynamicClient(), "weighted")
+	router, events := newTraefikRouter(s, client, "weighted")
 	require.NoError(t, router.SetWeight(30))
 	assert.Equal(t, "stable:80 70, canary:80 30", traefikRouterWeights(s, "weighted"))
+	assert.Equal(t, []string{"update traefikservices/weighted"}, writes.Take())
 	assert.Empty(t, events.Take())
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, "stable:80 100, canary:80 0", traefikRouterWeights(s, "weighted"))
+	assert.Equal(t, []string{"update traefikservices/weighted"}, writes.Take())
 	assert.Empty(t, events.Take())
-	// The other TraefikServices of the namespace are not the Rollout's.
-	assert.Equal(t, "stable:80 100, canary-of-another:80 0", traefikRouterWeights(s, "of-another-rollout"))
 
-	router, events = newTraefikRouter(s, s.DynamicClient(), "service-that-is-not-there")
+	// What the code does: the weight the object has is an update again. The Rollout controller sets
+	// the weight on every reconcile.
+	require.NoError(t, router.SetWeight(0))
+	assert.Equal(t, []string{"update traefikservices/weighted"}, writes.Take())
+
+	router, events = newTraefikRouter(s, client, "service-that-is-not-there")
 	err := router.SetWeight(30)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
+	assert.Empty(t, writes.Take())
 	assert.Empty(t, events.Take())
-	_, err = s.DynamicClient().Resource(traefik.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "service-that-is-not-there", metav1.GetOptions{})
-	assert.True(t, k8serrors.IsNotFound(err), "the TraefikService that was missing: %v", err)
 
 	for name, wantErr := range map[string]string{
 		"of-another-rollout": "traefik canary service was not found",
 		"mirroring":          "spec.weighted.services was not found in traefik service manifest",
 	} {
-		written := traefikRouterObject(s, name).GetResourceVersion()
-		router, events = newTraefikRouter(s, s.DynamicClient(), name)
+		router, events = newTraefikRouter(s, client, name)
 		assert.EqualError(t, router.SetWeight(30), wantErr, name)
+		assert.Empty(t, writes.Take(), "the TraefikService %s was written", name)
 		assert.Empty(t, events.Take(), name)
-		assert.Equal(t, written, traefikRouterObject(s, name).GetResourceVersion(), "the TraefikService %s was written", name)
 	}
+	// The other TraefikServices of the namespace are as they were.
 	assert.Equal(t, "stable:80 100, canary-of-another:80 0", traefikRouterWeights(s, "of-another-rollout"))
 }
 
@@ -159,37 +165,38 @@ spec:
 // user that may only read, and then as one that may do nothing.
 func TestTraefikRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	s := newTraefikRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(traefikRouterService("weighted", "stable", "canary"))
 
 	const reader, nobody = "traefik-router-reader", "traefik-router-nobody"
 	s.AllowUser(reader, rbacv1.PolicyRule{APIGroups: []string{"traefik.io"}, Resources: []string{"traefikservices"}, Verbs: []string{"get"}})
-	mayRead := s.DynamicClientAs(reader)
+	mayRead, readerWrites := s.RecordingDynamicClientAs(reader)
 	require.Eventually(t, func() bool {
 		_, err := mayRead.Resource(traefik.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "weighted", metav1.GetOptions{})
 		return err == nil
 	}, 30*time.Second, 250*time.Millisecond, "the reader was not allowed to read")
-	written := traefikRouterObject(s, "weighted").GetResourceVersion()
 
 	// The read goes through and the update is refused: for another weight, and for the weight the
-	// object has. What the code does: the TraefikService is updated on every call, changed or not,
-	// so a user that may only read cannot set even the weight it has.
+	// object has, which is an update too.
 	router, events := newTraefikRouter(s, mayRead, "weighted")
 	for _, weight := range []int32{30, 0} {
 		err := router.SetWeight(weight)
 		require.Error(t, err)
 		assert.True(t, k8serrors.IsForbidden(err), "not the refusal of the API server: %v", err)
 		assert.Contains(t, err.Error(), `cannot update resource "traefikservices"`)
+		assert.Equal(t, []string{"update traefikservices/weighted -> 403"}, readerWrites.Take())
 		assert.Equal(t, []string{`Warning TraefikServiceUpdateError: Error updating traefik service "weighted": ` + err.Error()}, events.Take())
 	}
 
-	// The read is refused.
-	router, events = newTraefikRouter(s, s.DynamicClientAs(nobody), "weighted")
+	// The read is refused: nothing is sent.
+	mayNothing, nobodyWrites := s.RecordingDynamicClientAs(nobody)
+	router, events = newTraefikRouter(s, mayNothing, "weighted")
 	err := router.SetWeight(30)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsForbidden(err), "not the refusal of the API server: %v", err)
 	assert.Contains(t, err.Error(), `cannot get resource "traefikservices"`)
+	assert.Empty(t, nobodyWrites.Take())
 	assert.Empty(t, events.Take())
 
 	assert.Equal(t, "stable:80 100, canary:80 0", traefikRouterWeights(s, "weighted"))
-	assert.Equal(t, written, traefikRouterObject(s, "weighted").GetResourceVersion(), "the TraefikService was written")
 }

@@ -136,26 +136,20 @@ func smiSplit(s *fixtures.Test, name string) string {
 	return text + "; owned by " + strings.Join(owners, ", ")
 }
 
-// smiSplitVersion is the resourceVersion of a TrafficSplit: what tells
-// whether it was written.
-func smiSplitVersion(s *fixtures.Test, name string) string {
-	s.T().Helper()
-	split, err := s.SMIClient().SplitV1alpha1().TrafficSplits(s.Namespace()).Get(context.Background(), name, metav1.GetOptions{})
-	require.NoError(s.T(), err)
-	return split.ResourceVersion
-}
-
 // A Rollout without a TrafficSplit gets one: named after the Rollout when it
 // names none, with the stable Service as its root, owned by the Rollout. A
 // weight after that is a patch of the backends, and a weight the
 // TrafficSplit has already is no write at all.
 func TestSMIRouterCreatesAndPatchesItsTrafficSplit(t *testing.T) {
 	s := newSMIRouterTest(t)
+	defer s.ReportPanic()
 	rollouts := smiRouterRollouts(s, map[string]string{"named": "split-of-named"}, "unnamed", "named")
-	router, events := newSMIRouter(t, s.SMIClient(), rollouts["unnamed"])
+	client, writes := s.RecordingSMIClient()
+	router, events := newSMIRouter(t, client, rollouts["unnamed"])
 
 	require.NoError(t, router.SetWeight(10))
 	assert.Equal(t, "root stable: canary 10, stable 90; owned by Rollout unnamed (controller)", smiSplit(s, "unnamed"))
+	assert.Equal(t, []string{"create trafficsplits"}, writes.Take())
 	assert.Equal(t, []string{"Normal TrafficSplitCreated: TrafficSplit `unnamed` created"}, events.Take())
 	// The owner reference as the API server took it: the garbage collector goes by the UID.
 	created, err := s.SMIClient().SplitV1alpha1().TrafficSplits(s.Namespace()).Get(context.Background(), "unnamed", metav1.GetOptions{})
@@ -170,28 +164,28 @@ func TestSMIRouterCreatesAndPatchesItsTrafficSplit(t *testing.T) {
 	}}, created.OwnerReferences)
 
 	// Another weight, and two more destinations as an experiment step gives them: a patch, no event.
-	written := smiSplitVersion(s, "unnamed")
 	experiment := []rov1.WeightDestination{{ServiceName: "experiment-a", Weight: 5}, {ServiceName: "experiment-b", Weight: 5}}
 	require.NoError(t, router.SetWeight(50, experiment...))
 	assert.Equal(t, "root stable: canary 50, experiment-a 5, experiment-b 5, stable 40; owned by Rollout unnamed (controller)", smiSplit(s, "unnamed"))
-	assert.NotEqual(t, written, smiSplitVersion(s, "unnamed"))
+	assert.Equal(t, []string{"patch trafficsplits/unnamed"}, writes.Take())
 	assert.Empty(t, events.Take())
 
-	// The same again: nothing is written.
-	written = smiSplitVersion(s, "unnamed")
+	// The same again: nothing is sent.
 	require.NoError(t, router.SetWeight(50, experiment...))
-	assert.Equal(t, written, smiSplitVersion(s, "unnamed"), "a TrafficSplit that had the weights was written")
+	assert.Empty(t, writes.Take(), "a TrafficSplit that had the weights was written")
 	assert.Empty(t, events.Take())
 
 	// Back to 0: the TrafficSplit stays, with the canary at 0.
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, "root stable: canary 0, stable 100; owned by Rollout unnamed (controller)", smiSplit(s, "unnamed"))
+	assert.Equal(t, []string{"patch trafficsplits/unnamed"}, writes.Take())
 	assert.Empty(t, events.Take())
 
 	// A Rollout that names its TrafficSplit gets one of that name, and none of its own name.
-	router, events = newSMIRouter(t, s.SMIClient(), rollouts["named"])
+	router, events = newSMIRouter(t, client, rollouts["named"])
 	require.NoError(t, router.SetWeight(100))
 	assert.Equal(t, "root stable: canary 100, stable 0; owned by Rollout named (controller)", smiSplit(s, "split-of-named"))
+	assert.Equal(t, []string{"create trafficsplits"}, writes.Take())
 	assert.Equal(t, []string{"Normal TrafficSplitCreated: TrafficSplit `split-of-named` created"}, events.Take())
 	_, err = s.SMIClient().SplitV1alpha1().TrafficSplits(s.Namespace()).Get(context.Background(), "named", metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "a TrafficSplit with the name of the Rollout: %v", err)
@@ -201,6 +195,7 @@ func TestSMIRouterCreatesAndPatchesItsTrafficSplit(t *testing.T) {
 // weight is an error: one that nobody owns, and one of another Rollout.
 func TestSMIRouterLeavesATrafficSplitThatIsNotItsOwn(t *testing.T) {
 	s := newSMIRouterTest(t)
+	defer s.ReportPanic()
 	rollouts := smiRouterRollouts(s, map[string]string{"wants-nobodys": "nobodys", "wants-the-neighbours": "neighbour"}, "wants-nobodys", "wants-the-neighbours", "neighbour")
 	s.ApplyManifests(`
 apiVersion: split.smi-spec.io/v1alpha1
@@ -216,19 +211,19 @@ spec:
     weight: "99"
 `)
 	// The neighbour's TrafficSplit is made by the neighbour's router.
-	neighbour, _ := newSMIRouter(t, s.SMIClient(), rollouts["neighbour"])
+	client, writes := s.RecordingSMIClient()
+	neighbour, _ := newSMIRouter(t, client, rollouts["neighbour"])
 	require.NoError(t, neighbour.SetWeight(20))
+	assert.Equal(t, []string{"create trafficsplits"}, writes.Take())
 
 	for split, rollout := range map[string]string{"nobodys": "wants-nobodys", "neighbour": "wants-the-neighbours"} {
-		before, written := smiSplit(s, split), smiSplitVersion(s, split)
-		router, events := newSMIRouter(t, s.SMIClient(), rollouts[rollout])
+		router, events := newSMIRouter(t, client, rollouts[rollout])
 
 		// 20 is what the neighbour's has: the refusal comes before any comparing.
 		for _, weight := range []int32{20, 50} {
 			assert.EqualError(t, router.SetWeight(weight), "Rollout does not own TrafficSplit `"+split+"`")
 		}
-		assert.Equal(t, before, smiSplit(s, split))
-		assert.Equal(t, written, smiSplitVersion(s, split), "the TrafficSplit %s was written", split)
+		assert.Empty(t, writes.Take(), "something was sent for the TrafficSplit %s", split)
 		assert.Empty(t, events.Take())
 	}
 	assert.Equal(t, "root stable: canary 1, stable 99; owned by nobody", smiSplit(s, "nobodys"))
@@ -242,6 +237,7 @@ spec:
 // one that may do nothing.
 func TestSMIRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	s := newSMIRouterTest(t)
+	defer s.ReportPanic()
 	rollouts := smiRouterRollouts(s, nil, "has-a-split", "has-none")
 	owner, _ := newSMIRouter(t, s.SMIClient(), rollouts["has-a-split"])
 	require.NoError(t, owner.SetWeight(10))
@@ -252,12 +248,11 @@ func TestSMIRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 		Resources: []string{"trafficsplits"},
 		Verbs:     []string{"get"},
 	})
-	mayRead := s.SMIClientAs(reader)
+	mayRead, readerWrites := s.RecordingSMIClientAs(reader)
 	require.Eventually(t, func() bool {
 		_, err := mayRead.SplitV1alpha1().TrafficSplits(s.Namespace()).Get(context.Background(), "has-a-split", metav1.GetOptions{})
 		return err == nil
 	}, 30*time.Second, 250*time.Millisecond, "the reader was not allowed to read")
-	before, written := smiSplit(s, "has-a-split"), smiSplitVersion(s, "has-a-split")
 
 	// The read goes through and the patch is refused.
 	router, events := newSMIRouter(t, mayRead, rollouts["has-a-split"])
@@ -265,10 +260,12 @@ func TestSMIRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsForbidden(err), "not the refusal of the API server: %v", err)
 	assert.Contains(t, err.Error(), `cannot patch resource "trafficsplits"`)
+	assert.Equal(t, []string{"patch trafficsplits/has-a-split -> 403"}, readerWrites.Take())
 	assert.Empty(t, events.Take())
 
 	// The weight it has needs no patch, so a user that may only read can set it.
 	require.NoError(t, router.SetWeight(10))
+	assert.Empty(t, readerWrites.Take())
 	assert.Empty(t, events.Take())
 
 	// The read says there is none, and the create is refused. What the code does: the event for a
@@ -278,22 +275,23 @@ func TestSMIRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsForbidden(err), "not the refusal of the API server: %v", err)
 	assert.Contains(t, err.Error(), `cannot create resource "trafficsplits"`)
+	assert.Equal(t, []string{"create trafficsplits -> 403"}, readerWrites.Take())
 	assert.Equal(t, []string{"Normal TrafficSplitNotCreated: TrafficSplit `has-none` failed creation: " + err.Error()}, events.Take())
 
 	// The read is refused. That is not "not found": the router does not go on to create one, for
-	// the Rollout that has a TrafficSplit and for the one that has none.
-	mayNothing := s.SMIClientAs(nobody)
+	// the Rollout that has a TrafficSplit and for the one that has none. Nothing is sent at all.
+	mayNothing, nobodyWrites := s.RecordingSMIClientAs(nobody)
 	for _, name := range []string{"has-a-split", "has-none"} {
 		router, events = newSMIRouter(t, mayNothing, rollouts[name])
 		err = router.SetWeight(60)
 		require.Error(t, err, name)
 		assert.True(t, k8serrors.IsForbidden(err), "%s: not the refusal of the API server: %v", name, err)
 		assert.Contains(t, err.Error(), `cannot get resource "trafficsplits"`, name)
+		assert.Empty(t, nobodyWrites.Take(), "%s: something was sent after a read that was refused", name)
 		assert.Empty(t, events.Take(), name)
 	}
 
-	assert.Equal(t, before, smiSplit(s, "has-a-split"))
-	assert.Equal(t, written, smiSplitVersion(s, "has-a-split"), "the TrafficSplit was written")
+	assert.Equal(t, "root stable: canary 10, stable 90; owned by Rollout has-a-split (controller)", smiSplit(s, "has-a-split"))
 	_, err = s.SMIClient().SplitV1alpha1().TrafficSplits(s.Namespace()).Get(context.Background(), "has-none", metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "a TrafficSplit for the Rollout that had none: %v", err)
 }

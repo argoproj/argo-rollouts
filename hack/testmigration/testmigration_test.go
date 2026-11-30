@@ -267,6 +267,34 @@ func TestScale(t *testing.T) {
 		assert.Contains(t, findings[0].Diff, "+ \t\tHealthyRollout(\"@b.yaml\").")
 	})
 
+	t.Run("an exception by directory and name is for that test alone", func(t *testing.T) {
+		head := inv(t, `package e2e
+func TestScale(t *testing.T) {
+	s := newCanaryTest(t)
+	s.Given().
+		HealthyRollout("@b.yaml").
+		When().
+		UpdateSpec()
+}
+`)
+		m := mapTests(base, head, nil)
+		findings, _ := compareBodies(m, nil)
+		require.Len(t, findings, 1)
+		id := findings[0].Pair.Head.id()
+		require.NotEqual(t, findings[0].Pair.Head.name(), id)
+
+		findings, stale := compareBodies(m, map[string]string{id: "the manifest was renamed"})
+		require.Len(t, findings, 1)
+		assert.True(t, findings[0].accepted())
+		assert.Equal(t, "the manifest was renamed", findings[0].Reason)
+		assert.Empty(t, stale)
+
+		findings, stale = compareBodies(m, map[string]string{"another/dir:TestScale": "not this one"})
+		require.Len(t, findings, 1)
+		assert.False(t, findings[0].accepted())
+		assert.Equal(t, []string{"another/dir:TestScale"}, stale)
+	})
+
 	t.Run("missing constructor", func(t *testing.T) {
 		head := inv(t, `package e2e
 func TestScale(t *testing.T) {

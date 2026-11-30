@@ -194,15 +194,6 @@ func a6RouterRules(s *fixtures.Test, name string) []string {
 	return lines
 }
 
-// a6RouterVersion is the resourceVersion of an ApisixRoute: what tells
-// whether it was changed.
-func a6RouterVersion(s *fixtures.Test, name string) string {
-	s.T().Helper()
-	route, err := a6RouterRoute(s, name)
-	require.NoError(s.T(), err)
-	return route.GetResourceVersion()
-}
-
 func a6RouterGone(s *fixtures.Test, name string) bool {
 	_, err := a6RouterRoute(s, name)
 	return k8serrors.IsNotFound(err)
@@ -211,9 +202,10 @@ func a6RouterGone(s *fixtures.Test, name string) bool {
 // A weight goes into the backends of the Rollout's rules of its route: the
 // rule with the name of the route when the Rollout names none, the rules it
 // names otherwise. A route that is not there, or has no backend for one of
-// the Services, is an error and is not written.
+// the Services, is an error and nothing is sent.
 func TestApisixRouterSetsWeightsInItsRoute(t *testing.T) {
 	s := newApisixRouterTest(t)
+	defer s.ReportPanic()
 	ro := a6RouterRollout(s)
 	s.ApplyManifests(a6RouterBaseRoute + `
 ---
@@ -235,29 +227,36 @@ spec:
       servicePort: 80
       weight: 0
 `)
+	client, writes := s.RecordingDynamicClient()
 
-	router, events := newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "base", nil))
+	router, events := newA6Router(s, client, a6RouterWith(ro, "base", nil))
 	require.NoError(t, router.SetWeight(30))
 	assert.Equal(t, []string{"base: stable 70, canary 30", "other: stable 100, canary 0"}, a6RouterRules(s, "base"))
+	assert.Equal(t, []string{"update apisixroutes/base"}, writes.Take())
 	assert.Empty(t, events.Take())
 
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "base", []string{"other"}))
+	// What the code does: the weight the route has is an update again. The Rollout controller sets
+	// the weight on every reconcile.
+	require.NoError(t, router.SetWeight(30))
+	assert.Equal(t, []string{"update apisixroutes/base"}, writes.Take())
+
+	router, events = newA6Router(s, client, a6RouterWith(ro, "base", []string{"other"}))
 	require.NoError(t, router.SetWeight(10))
 	assert.Equal(t, []string{"base: stable 70, canary 30", "other: stable 90, canary 10"}, a6RouterRules(s, "base"))
+	assert.Equal(t, []string{"update apisixroutes/base"}, writes.Take())
 	assert.Empty(t, events.Take())
 
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "route-that-is-not-there", nil))
+	router, events = newA6Router(s, client, a6RouterWith(ro, "route-that-is-not-there", nil))
 	err := router.SetWeight(50)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
+	assert.Empty(t, writes.Take())
 	assert.Empty(t, events.Take())
-	assert.True(t, a6RouterGone(s, "route-that-is-not-there"), "the route that was missing is there")
 
-	written := a6RouterVersion(s, "of-another-rollout")
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "of-another-rollout", nil))
+	router, events = newA6Router(s, client, a6RouterWith(ro, "of-another-rollout", nil))
 	assert.EqualError(t, router.SetWeight(50), "apisix route canary backend was not found")
+	assert.Empty(t, writes.Take(), "a route without a backend for the canary was written")
 	assert.Empty(t, events.Take())
-	assert.Equal(t, written, a6RouterVersion(s, "of-another-rollout"), "a route without a backend for the canary was written")
 	assert.Equal(t, []string{"of-another-rollout: stable 100, canary-of-another 0"}, a6RouterRules(s, "of-another-rollout"))
 }
 
@@ -265,9 +264,11 @@ spec:
 // the Rollout's route that the Rollout owns; a step with another match
 // updates it; a step without a match deletes it. RemoveManagedRoutes deletes
 // the managed routes that the Rollout owns. A route of that name that is not
-// the Rollout's is left alone by all of them.
+// the Rollout's is left alone by all of them, and the Rollout's own route is
+// never written.
 func TestApisixRouterMakesChangesAndRemovesItsHeaderRoute(t *testing.T) {
 	s := newApisixRouterTest(t)
+	defer s.ReportPanic()
 	ro := a6RouterRollout(s)
 	s.ApplyManifests(a6RouterBaseRoute + `
 ---
@@ -288,12 +289,14 @@ spec:
 	base, err := a6RouterRoute(s, "base")
 	require.NoError(t, err)
 	byTrace := &rov1.SetHeaderRoute{Name: "set-header", Match: []rov1.HeaderRoutingMatch{{HeaderName: "trace", HeaderValue: &rov1.StringMatch{Exact: "debug"}}}}
+	client, writes := s.RecordingDynamicClient()
 
-	router, events := newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "base", nil, "set-header"))
+	router, events := newA6Router(s, client, a6RouterWith(ro, "base", nil, "set-header"))
 	require.NoError(t, router.SetHeaderRoute(byTrace))
 	// What the code does: the header route is a copy of the whole route. The rule "other" is not the
 	// Rollout's, and it is in the header route as it is in the Rollout's route.
 	assert.Equal(t, []string{"base priority 1: canary 100 when Header trace Equal debug", "other: stable 100, canary 0"}, a6RouterRules(s, "set-header"))
+	assert.Equal(t, []string{"create apisixroutes"}, writes.Take())
 	created, err := a6RouterRoute(s, "set-header")
 	require.NoError(t, err)
 	assert.Equal(t, []metav1.OwnerReference{{
@@ -318,14 +321,21 @@ spec:
 	}}
 	require.NoError(t, router.SetHeaderRoute(byAgent))
 	assert.Equal(t, []string{"base priority 1: canary 100 when Header agent RegexMatch fire.* and Header agent RegexMatch ^chrome.*", "other: stable 100, canary 0"}, a6RouterRules(s, "set-header"))
+	assert.Equal(t, []string{"update apisixroutes/set-header"}, writes.Take())
 	assert.Empty(t, events.Take())
 
-	// A step without a match: the route is deleted. Again: nothing is made.
+	// What the code does: the match the route has is an update again. The Rollout controller sets
+	// the header route on every reconcile while the Rollout is at the step.
+	require.NoError(t, router.SetHeaderRoute(byAgent))
+	assert.Equal(t, []string{"update apisixroutes/set-header"}, writes.Take())
+
+	// A step without a match: the route is deleted. Again: nothing is sent.
 	withoutMatch := &rov1.SetHeaderRoute{Name: "set-header"}
 	require.NoError(t, router.SetHeaderRoute(withoutMatch))
 	assert.True(t, a6RouterGone(s, "set-header"), "the header route is still there")
+	assert.Equal(t, []string{"delete apisixroutes/set-header"}, writes.Take())
 	require.NoError(t, router.SetHeaderRoute(withoutMatch))
-	assert.True(t, a6RouterGone(s, "set-header"), "a header route was made for a step without a match")
+	assert.Empty(t, writes.Take(), "something was sent for a step without a match and without a route")
 	assert.Empty(t, events.Take())
 
 	// What the code does: an empty list of matches is not "no match". The router asks for a route
@@ -334,42 +344,42 @@ spec:
 	err = router.SetHeaderRoute(&rov1.SetHeaderRoute{Name: "set-header", Match: []rov1.HeaderRoutingMatch{}})
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsInvalid(err), "not refused as invalid: %v", err)
+	assert.Equal(t, []string{"create apisixroutes -> 422"}, writes.Take())
 	assert.Equal(t, []string{`Warning ApisixRouteCreateError: Error create apisix route "set-header": ` + err.Error()}, events.Take())
 	assert.True(t, a6RouterGone(s, "set-header"))
 
 	// A route of the name of the step that is not the Rollout's: an error with and without a match,
-	// and the removal passes it over.
-	written := a6RouterVersion(s, "of-someone-else")
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "base", nil, "of-someone-else"))
+	// and the removal passes it over. Nothing is sent.
+	router, events = newA6Router(s, client, a6RouterWith(ro, "base", nil, "of-someone-else"))
 	const duplicate = "duplicate ApisixRoute [of-someone-else] already exists"
 	assert.EqualError(t, router.SetHeaderRoute(&rov1.SetHeaderRoute{Name: "of-someone-else", Match: byTrace.Match}), duplicate)
 	assert.EqualError(t, router.SetHeaderRoute(&rov1.SetHeaderRoute{Name: "of-someone-else"}), duplicate)
 	require.NoError(t, router.RemoveManagedRoutes())
+	assert.Empty(t, writes.Take(), "something was sent for the route of someone else")
 	assert.Empty(t, events.Take())
-	assert.Equal(t, written, a6RouterVersion(s, "of-someone-else"), "the route of someone else was changed")
-	assert.Equal(t, []string{"base: elsewhere no weight"}, a6RouterRules(s, "of-someone-else"))
 
 	// The removal: of three managed routes, the one the Rollout owns is deleted, the one of someone
 	// else is left, and the one that is not there is passed over. Again: nothing to do.
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "base", nil, "route-that-is-not-there", "of-someone-else", "set-header"))
+	router, events = newA6Router(s, client, a6RouterWith(ro, "base", nil, "route-that-is-not-there", "of-someone-else", "set-header"))
 	require.NoError(t, router.SetHeaderRoute(byTrace))
 	assert.Equal(t, []string{"base priority 1: canary 100 when Header trace Equal debug", "other: stable 100, canary 0"}, a6RouterRules(s, "set-header"))
+	assert.Equal(t, []string{"create apisixroutes"}, writes.Take())
 	require.NoError(t, router.RemoveManagedRoutes())
 	assert.True(t, a6RouterGone(s, "set-header"), "the header route is still there")
-	assert.Equal(t, written, a6RouterVersion(s, "of-someone-else"), "the route of someone else was changed")
+	assert.Equal(t, []string{"delete apisixroutes/set-header"}, writes.Take())
 	require.NoError(t, router.RemoveManagedRoutes())
+	assert.Empty(t, writes.Take())
 	assert.Empty(t, events.Take())
+	assert.Equal(t, []string{"base: elsewhere no weight"}, a6RouterRules(s, "of-someone-else"))
 
 	// The Rollout's route is not there: nothing to copy, so no header route.
-	router, events = newA6Router(s, s.DynamicClient(), a6RouterWith(ro, "route-that-is-not-there", nil, "set-header"))
+	router, events = newA6Router(s, client, a6RouterWith(ro, "route-that-is-not-there", nil, "set-header"))
 	err = router.SetHeaderRoute(byTrace)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
+	assert.Empty(t, writes.Take())
 	assert.Empty(t, events.Take())
 	assert.True(t, a6RouterGone(s, "set-header"))
-
-	// None of this wrote the Rollout's route.
-	assert.Equal(t, base.GetResourceVersion(), a6RouterVersion(s, "base"), "the route of the Rollout was changed")
 }
 
 // What the API server refuses, the router returns, and a write that is
@@ -379,6 +389,7 @@ spec:
 // fewer rights.
 func TestApisixRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	s := newApisixRouterTest(t)
+	defer s.ReportPanic()
 	ro := a6RouterRollout(s)
 	s.ApplyManifests(a6RouterBaseRoute)
 	byTrace := &rov1.SetHeaderRoute{Name: "set-header", Match: []rov1.HeaderRoutingMatch{{HeaderName: "trace", HeaderValue: &rov1.StringMatch{Exact: "debug"}}}}
@@ -391,7 +402,10 @@ func TestApisixRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	const reader, baseReader, nobody = "a6-router-reader", "a6-router-base-reader", "a6-router-nobody"
 	s.AllowUser(reader, rbacv1.PolicyRule{APIGroups: []string{"apisix.apache.org"}, Resources: []string{"apisixroutes"}, Verbs: []string{"get"}})
 	s.AllowUser(baseReader, rbacv1.PolicyRule{APIGroups: []string{"apisix.apache.org"}, Resources: []string{"apisixroutes"}, ResourceNames: []string{"base"}, Verbs: []string{"get"}})
-	clients := map[string]dynamic.Interface{reader: s.DynamicClientAs(reader), baseReader: s.DynamicClientAs(baseReader), nobody: s.DynamicClientAs(nobody)}
+	clients, writes := map[string]dynamic.Interface{}, map[string]*fixtures.RecordedWrites{}
+	for _, user := range []string{reader, baseReader, nobody} {
+		clients[user], writes[user] = s.RecordingDynamicClientAs(user)
+	}
 	for _, user := range []string{reader, baseReader} {
 		require.Eventually(t, func() bool {
 			_, err := a6util.NewDynamicClient(clients[user], s.Namespace()).Get(context.Background(), "base", metav1.GetOptions{})
@@ -408,25 +422,30 @@ func TestApisixRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 		assert.Contains(t, err.Error(), fmt.Sprintf(`cannot %s resource "apisixroutes"`, verb), what)
 		return err.Error()
 	}
-	rulesBefore, baseWritten, headerWritten := a6RouterRules(s, "base"), a6RouterVersion(s, "base"), a6RouterVersion(s, "set-header")
+	rulesBefore, headerRulesBefore := a6RouterRules(s, "base"), a6RouterRules(s, "set-header")
 
 	// The reads go through and every write is refused.
 	router, events := newA6Router(s, clients[reader], withHeaderRoute)
 	text := refused("a weight, the update", router.SetWeight(30), "update")
+	assert.Equal(t, []string{"update apisixroutes/base -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteUpdateError: Error updating apisix route "base": ` + text}, events.Take())
-	// What the code does: the weight the route has is an update too. The router writes the route on
-	// every call, changed or not, so a user that may only read cannot set even that.
+	// The weight the route has is an update too, so a user that may only read cannot set even that.
 	text = refused("the weight the route has", router.SetWeight(0), "update")
+	assert.Equal(t, []string{"update apisixroutes/base -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteUpdateError: Error updating apisix route "base": ` + text}, events.Take())
 	// The same for the header route: the step that made it is an update of it.
 	text = refused("a header route that exists, the update", router.SetHeaderRoute(byTrace), "update")
+	assert.Equal(t, []string{"update apisixroutes/set-header -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteUpdateError: Error update apisix route "set-header": ` + text}, events.Take())
 	text = refused("a step without a match, the deletion", router.SetHeaderRoute(&rov1.SetHeaderRoute{Name: "set-header"}), "delete")
+	assert.Equal(t, []string{"delete apisixroutes/set-header -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteDeleteError: Error delete apisix route "set-header": ` + text}, events.Take())
 	text = refused("the removal of managed routes, the deletion", router.RemoveManagedRoutes(), "delete")
+	assert.Equal(t, []string{"delete apisixroutes/set-header -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteDeleteError: Error deleting apisix route "set-header": ` + text}, events.Take())
 	router, events = newA6Router(s, clients[reader], a6RouterWith(ro, "base", nil, "another-header"))
 	text = refused("a new header route, the create", router.SetHeaderRoute(&rov1.SetHeaderRoute{Name: "another-header", Match: byTrace.Match}), "create")
+	assert.Equal(t, []string{"create apisixroutes -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{`Warning ApisixRouteCreateError: Error create apisix route "another-header": ` + text}, events.Take())
 
 	// The Rollout's route can be read and the header route cannot. That is not "there is no header
@@ -434,16 +453,17 @@ func TestApisixRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	router, events = newA6Router(s, clients[baseReader], withHeaderRoute)
 	refused("a header route, the read of it", router.SetHeaderRoute(byTrace), "get")
 	refused("the removal of managed routes, the read", router.RemoveManagedRoutes(), "get")
+	assert.Empty(t, writes[baseReader].Take(), "something was sent after a read that was refused")
 	assert.Empty(t, events.Take())
 
 	// Nothing can be read.
 	router, events = newA6Router(s, clients[nobody], withHeaderRoute)
 	refused("a weight, the read", router.SetWeight(30), "get")
 	refused("a header route, the read of the Rollout's route", router.SetHeaderRoute(byTrace), "get")
+	assert.Empty(t, writes[nobody].Take(), "something was sent after a read that was refused")
 	assert.Empty(t, events.Take())
 
 	assert.Equal(t, rulesBefore, a6RouterRules(s, "base"))
-	assert.Equal(t, baseWritten, a6RouterVersion(s, "base"), "the route of the Rollout was changed")
-	assert.Equal(t, headerWritten, a6RouterVersion(s, "set-header"), "the header route was changed")
+	assert.Equal(t, headerRulesBefore, a6RouterRules(s, "set-header"))
 	assert.True(t, a6RouterGone(s, "another-header"), "a header route was made though the create was refused")
 }

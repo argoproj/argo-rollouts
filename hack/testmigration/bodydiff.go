@@ -26,7 +26,8 @@ func (f bodyFinding) accepted() bool { return f.Reason != "" }
 //     rest of the body must be identical to the old method body. Options
 //     passed to the constructor count as a difference.
 //
-// exceptions maps a HEAD test name to the reason its difference is accepted.
+// exceptions maps a HEAD test, by "dir:name" or by its name alone, to the
+// reason its difference is accepted.
 // The second return value lists exception entries that no longer apply.
 func compareBodies(m mapping, exceptions map[string]string) ([]bodyFinding, []string) {
 	var findings []bodyFinding
@@ -58,9 +59,15 @@ func compareBodies(m mapping, exceptions map[string]string) ([]bodyFinding, []st
 		if f.Problem == "" && f.Diff == "" {
 			continue
 		}
-		name := p.Head.name()
-		differing[name] = true
-		if reason, ok := exceptions[name]; ok {
+		// An exception is looked up by "dir:name" first and then by the bare
+		// name: several packages below one directory may have a test of
+		// the same name.
+		key := p.Head.name()
+		if _, ok := exceptions[p.Head.id()]; ok {
+			key = p.Head.id()
+		}
+		differing[key] = true
+		if reason, ok := exceptions[key]; ok {
 			f.Reason = reason
 		}
 		findings = append(findings, f)

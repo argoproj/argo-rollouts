@@ -252,7 +252,8 @@ Run logs:
 ## Resolution
 
 Added by the author of the tests, after the review. The review is of the
-tree at `b47ba327`. What was changed for it is in `2034a3fd` and `98386309`.
+tree at `b47ba327`. What was changed for it is in `2034a3fd`, `98386309` and
+`99d97d7d`.
 The cluster scenario that was written for it ran on the fork, three passes
 with reruns off on four Kubernetes versions, and passed every time (run
 46433144365).
@@ -264,13 +265,13 @@ with reruns off on four Kubernetes versions, and passed every time (run
 | Gap 3, row 4: the duration metric | `TestRolloutDurationMetricFollowsTheStatusWrite` is a key of the row, and the note says that it ends its update by an abort |
 | Gap 4, row 7: a stage that drops the error of its own sync | `TestCanaryStagesHandOnTheErrorOfTheirSync`: the two real stages, for a ReplicaSet whose revision is behind, on a client without a cluster. The update is asked for, the stage ends the pass with its error and without a status, and the context keeps its new ReplicaSet. 3 of 3 |
 | Gap 5, row 1: that the controller scales the canary to the count | A cluster scenario, `TestNginxRolloutWithAMaxTrafficWeight`: 5 replicas at `setWeight: 200` of `maxTrafficWeight: 1000` give one canary pod, a stable ReplicaSet that keeps its five, weights of 200 and 800 in the status and a canary Ingress asked for 200 of 1000 |
-| Gap 6, row 2: App Mesh | `TestGetReferencedAppMeshResources` is not deleted. It stays, on the fixture, until a cluster of the tests has the App Mesh CRDs: the lookup through a client and the hand-over of its result to the validation then become a row of `TestRolloutInvalidSpec`. The row says so |
+| Gap 6, row 2: App Mesh | The cluster of the tests got the App Mesh kinds with the tests of the App Mesh router. `TestRolloutInvalidSpec` has two rows for them (`99d97d7d`): a VirtualService that is missing, and one whose VirtualRouter has a route with three targets, which is InvalidSpec with the message of the validation. The second shows that the router the controller looks up, through a client, is what the validation is given. Both passed on the fork, three passes with reruns off (run 46436060233). `TestAppMeshCanaryRollout`, which was there before and skipped, runs the lookup for a Rollout whose objects are in order. The old test goes with the others |
 | Gap 7, row 20: the Istio router once its informer has synced | The row names `TestIstioHostSplit` under `covered`: every Istio test on a cluster builds that router and fails when another one is built in its place |
 | Gap 8, row 25: the ReplicaSets handed to the Istio router | A case of `TestRoutersBuiltForARollout`: the router that the controller builds for a Rollout that splits by subsets refuses the switch for a canary ReplicaSet without pods, which it knows only from what it was built with. 1 of 1. The writes of the old test's first pass were counted, not looked at, and are not carried over; the row says so |
 | Gap 9, rows 16, 18, 19, 30, 31: the ReplicaSet update in passing | The five rows say that it is not carried over as such, and where the sizes (the tables of `utils/replicaset`) and the writes (the cluster tests of the canary with dynamicStableScale) are asserted |
 | The note of `TestCheckReplicaSetAvailable` cites a weight row that is not the old test's state | Corrected: the row of the stage table is the old test's own state, the weight table has the states next to it |
 | `TestCanaryRolloutWithMaxWeightInTrafficRouting` names a test that replaces nothing of it | Left as it is: the rows of that table with maxTrafficWeight are new and the note says so. The row now has the scenario of gap 5 |
-| `TestRun` still stands on the fixture | It is proposed as dropped and stays until the maintainer accepts that. The fixture stays for it and for the App Mesh test |
+| `TestRun` still stands on the fixture | It is proposed as dropped and stays until the maintainer accepts that. The fixture stays for it alone |
 | Rows 13, 15, 17 and 9: only a cluster test fails when the Service switch is not carried out, or when the deadline stays on a ReplicaSet at 0 | So it is. The rows name those cluster tests: `TestCanaryDynamicStableScale`, `TestCanaryScaleDownDelay` |
 | Replacement tests that pin what looks like a defect | They are on the results page among the behaviour the maintainer may want changed. None has a fix plan: each was seen in a unit test only |
 | The extractions | Nothing to do. The hazard the review names, a context that was not built by `NewController`, exists in tests only, which set the two functions themselves |

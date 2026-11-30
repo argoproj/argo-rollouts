@@ -386,6 +386,68 @@ spec:
 			},
 		)
 	}
+	if s.AppMeshEnabled {
+		// An App Mesh VirtualService that is not there, and one that is there whose VirtualRouter has
+		// a route with three targets: the router that the controller looks up for the VirtualService
+		// is what the validation of the Rollout is given.
+		const meshVsvc, meshRouter = "rc-invalid-mesh-vsvc", "rc-invalid-mesh-of-vsvc"
+		const meshStable, meshCanary = "rc-invalid-mesh-stable", "rc-invalid-mesh-canary"
+		s.ApplyManifests(plainService(meshStable, "app: rc-invalid-mesh-router", "") + plainService(meshCanary, "app: rc-invalid-mesh-router", "") + fmt.Sprintf(`
+---
+apiVersion: appmesh.k8s.aws/v1beta2
+kind: VirtualService
+metadata:
+  name: %[1]s
+spec:
+  provider:
+    virtualRouter:
+      virtualRouterRef:
+        name: %[2]s
+---
+apiVersion: appmesh.k8s.aws/v1beta2
+kind: VirtualRouter
+metadata:
+  name: %[2]s
+spec:
+  routes:
+  - name: primary
+    httpRoute:
+      match:
+        prefix: /
+      action:
+        weightedTargets:
+        - virtualNodeRef:
+            name: one
+          weight: 50
+        - virtualNodeRef:
+            name: two
+          weight: 25
+        - virtualNodeRef:
+            name: three
+          weight: 25
+`, meshVsvc, meshRouter))
+		meshWith := func(stableService, canaryService, vsvc string) string {
+			return canaryWith("stableService: " + stableService + "\ncanaryService: " + canaryService +
+				"\ntrafficRouting:\n  appMesh:\n    virtualService:\n      name: " + vsvc +
+				"\n    virtualNodeGroup:\n      canaryVirtualNodeRef:\n        name: canary-node\n      stableVirtualNodeRef:\n        name: stable-node")
+		}
+		rows = append(rows,
+			invalidRollout{
+				name:     "rc-invalid-mesh-vsvc-missing",
+				manifest: rcRollout("rc-invalid-mesh-vsvc-missing", meshWith(stable, canary, "missing-vsvc"), ""),
+				want: `spec.strategy.canary.trafficRouting.appmesh.virtualService: Invalid value: "missing-vsvc.` + s.Namespace() +
+					`": virtualservices.appmesh.k8s.aws "missing-vsvc" not found`,
+			},
+			invalidRollout{
+				// The Services of a Rollout are looked at before its VirtualRouter, so this one has
+				// Services of its own, which select its pods.
+				name:     "rc-invalid-mesh-router",
+				manifest: rcRollout("rc-invalid-mesh-router", meshWith(meshStable, meshCanary, meshVsvc), ""),
+				want: `spec.routes[0].httpRoute.action.weightedTargets: Invalid value: "` + meshRouter +
+					`": Invalid number of weightedTargets (3) for AppMesh virtual-router ` + meshRouter + ` and route primary, expected 2`,
+			},
+		)
+	}
 	for i := range rows {
 		require.Contains(t, rows[i].manifest, "name: "+rows[i].name+"\n")
 		if rows[i].name == "rc-invalid-no-selector" {
@@ -456,6 +518,41 @@ spec:
 	first.w.WaitForRolloutCondition(func(ro *rov1.Rollout) bool { return rcInvalidSpec(ro) == nil }, "no InvalidSpec").
 		WaitForRolloutStatus("Healthy")
 	assert.Len(t, rcReplicaSetNames(s), 1)
+}
+
+// The status of a Rollout that is invalid says so. When the write of that
+// status fails, the sync ends in the error of the write, the Rollout is
+// looked at again, and the condition is there once a write goes through.
+func TestRolloutInvalidSpecIsWrittenAfterAStatusWriteThatFailed(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := newRolloutControllerTest(t)
+	const name = "rc-invalid-status-refused"
+	fault := s.FailControllerCalls(fixtures.Fault{
+		Verb: "patch", Resource: "rollouts", Subresource: "status", Name: name, Status: http.StatusInternalServerError, Times: 2,
+	})
+	w := s.Given().
+		RolloutObjects(rcRollout(name, "replicas: 0\nstrategy:\n  blueGreen:\n    activeService: missing-active", "")).
+		When().
+		ApplyManifests().
+		WaitFor("two writes of the status to fail", func(*fixtures.When) bool { return fault.Hits() == 2 }).
+		WaitFor("the controller to say that a sync ended in the error of the write", func(*fixtures.When) bool {
+			for _, line := range s.ControllerLog() {
+				if strings.Contains(line, "injected by the e2e test") && strings.Contains(line, name) {
+					return true
+				}
+			}
+			return false
+		}).
+		WaitForRolloutCondition(func(ro *rov1.Rollout) bool { return rcInvalidSpec(ro) != nil }, "InvalidSpec")
+	assert.Equal(t, 2, fault.Hits())
+	ro := w.GetRollout()
+	if cond := rcInvalidSpec(ro); assert.NotNil(t, cond) {
+		assert.Equal(t, fmt.Sprintf("The Rollout %q is invalid: ", name)+
+			`spec.strategy.blueGreen.activeService: Invalid value: "missing-active": service "missing-active" not found`, cond.Message)
+		assert.Equal(t, corev1.ConditionTrue, cond.Status)
+	}
+	assert.Equal(t, rov1.RolloutPhaseDegraded, ro.Status.Phase)
+	assert.Empty(t, rcReplicaSetNames(s), "an invalid Rollout got a ReplicaSet")
 }
 
 // TestRolloutFirstStatusWriteFails: the first write to the status of a new

@@ -1117,23 +1117,27 @@ rollout:
   TestGetReferencedIngressesNginxMultiIngress:
     unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
   TestGetReferencedAppMeshResources:
-    unit: rollout:TestReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster, rollout:TestGetReferencedAppMeshResources
+    unit: rollout:TestReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+    scenario: test/e2e:TestRolloutInvalidSpec, test/e2e:TestRolloutInvalidSpecIsWrittenAfterAStatusWriteThatFailed
+    covered: test/e2e:TestAppMeshCanaryRollout
     note: >-
-      Three of the four cases of the old test never reached the lookup they are
-      named for: the Rollout named no Services, validation stopped there, and
-      the status write failed because the Rollout was not in the fake
+      Three of the four cases of the old test never reached the lookup they
+      are named for: the Rollout named no Services, validation stopped there,
+      and the status write failed because the Rollout was not in the fake
       clientset; each asserted only that there was some error. The table has
       the cases the names promise, with the exact error and whether it is an
-      invalid field of the Rollout: no VirtualService named, the VirtualService
-      missing, its VirtualRouter missing, either not readable, and both there
-      (the old fourth case, now with the whole VirtualRouter compared). The two
-      reads are answered by the test; that they go through the dynamic client
-      to the right kinds is not run by any test of this package any more, and
-      no cluster of the CI has the App Mesh CRDs.
-      Until a cluster of the tests has the App Mesh CRDs, the old test stays,
-      on the fixture: its fourth case is the only test in which the
-      VirtualRouter that was looked up reaches the validation of the Rollout,
-      and in which the reads go through a dynamic client.
+      invalid reference, and the old fourth case with the whole VirtualRouter
+      compared. The table answers the two reads itself. That they go through a
+      client, and that the router which was looked up is what the validation
+      of the Rollout is given, is the scenario, on a cluster that has the App
+      Mesh kinds: a VirtualService that is missing, and one whose
+      VirtualRouter has a route with three targets, are InvalidSpec with the
+      message of the lookup and of the validation. The lookup for a Rollout
+      whose objects are in order is run by the App Mesh test that was there
+      before, which no longer skips. What the three cases that stopped at
+      validation ran without meaning to, a write of the InvalidSpec condition
+      that fails, is the second scenario: the sync ends in the error of the
+      write, and the condition is written when a write goes through.
   TestGetAmbassadorMappings:
     unit: rollout:TestReferencedMappingsAndMeshesWithoutACluster
     note: "It asserted only that building the context failed, and that failed for another reason than a missing Mapping: the Rollout was not in the fake clientset, so the status write did. Nothing to carry over; TestReferencedMappingsAndMeshesWithoutACluster asserts the error for a Rollout that names no Mapping, which this test did not."
@@ -2327,3 +2331,316 @@ rollout/trafficrouting:
     note: >-
       The test stays as it is. It never has ping as the stable Service;
       rollout/trafficrouting/alb:TestWeightPatchOfAnIngress has that row.
+
+rollout/trafficrouting/smi:
+  # rollout/trafficrouting/smi/smi_test.go
+  TestType:
+    unit: rollout/trafficrouting/smi:TestType
+    note: >-
+      Stays, without the fake: it built the SMI SDK's fake clientset and a
+      recorder on a fake Kubernetes clientset and called neither.
+  TestUnsupportedTrafficSplitApiVersionError:
+    unit: rollout/trafficrouting/smi:TestUnsupportedTrafficSplitApiVersionError
+    note: Stays, without the fake, as TestType.
+  TestReconcileCreateNewTrafficSplit:
+    unit: rollout/trafficrouting/smi:TestTrafficSplitARolloutWants
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+    note: >-
+      The table has the object at v1alpha1, v1alpha2 and v1alpha3, with an
+      owner reference the API server takes (the old one had no kind and no
+      UID); the old v1alpha2 and v1alpha3 subtests compared the object with
+      the output of the function that built it. The component test has the
+      create at v1alpha1. At v1alpha2 and v1alpha3 the calls themselves
+      (which client is asked) are run by no test now: the version is a
+      setting of the whole process, which a test in the e2e binary must not
+      change.
+  TestReconcilePatchExistingTrafficSplit:
+    unit: rollout/trafficrouting/smi:TestPatchOfAnExistingTrafficSplit
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+    note: >-
+      The table has the whole patch at the three versions; the component test
+      sends it at v1alpha1. For v1alpha2 and v1alpha3 see
+      TestReconcileCreateNewTrafficSplit.
+  TestReconcilePatchExistingTrafficSplitNoChange:
+    unit: rollout/trafficrouting/smi:TestPatchOfAnExistingTrafficSplit
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The old test asserted a line of the log. The table says there is
+      nothing to send; the first component test shows the object unchanged,
+      the second that a user who may not patch can set the weight the
+      TrafficSplit has.
+  TestReconcileGetTrafficSplitError:
+    scenario: test/e2e:TestSMIRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The old test made the fake answer a get with ServerTimeout. Here the
+      API server refuses the read of a user without rights (403), and the
+      test also shows that nothing is created after it.
+  TestReconcileRolloutDoesNotOwnTrafficSplitError:
+    scenario: test/e2e:TestSMIRouterLeavesATrafficSplitThatIsNotItsOwn
+    note: >-
+      At v1alpha1, for a TrafficSplit nobody owns and for one of another
+      Rollout, with the object shown to be unchanged. For v1alpha2 and
+      v1alpha3 see TestReconcileCreateNewTrafficSplit.
+  TestCreateTrafficSplitForMultipleBackends:
+    unit: rollout/trafficrouting/smi:TestTrafficSplitARolloutWants
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+  TestReconcileSetHeaderRoute:
+    unit: rollout/trafficrouting/smi:TestReconcileSetHeaderRoute
+    note: >-
+      Stays, without the fake. It counted the fake's actions and expected
+      none; the router now has no client, so a call is a nil dereference.
+  TestReconcileSetMirrorRoute:
+    unit: rollout/trafficrouting/smi:TestReconcileSetMirrorRoute
+    note: Stays, without the fake, as TestReconcileSetHeaderRoute.
+
+rollout/trafficrouting/appmesh:
+  # rollout/trafficrouting/appmesh/appmesh_test.go
+  TestSetWeightWithMissingVsvc:
+    scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter
+    note: The component test also reads the Warning, which the old test did not.
+  TestSetWeightVsvcWithVnodeProvider:
+    unit: rollout/trafficrouting/appmesh:TestVirtualRouterOfAVirtualService
+    scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter
+  TestSetWeightForVsvcWithMissingVrouter:
+    scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter
+  TestSetWeightForVsvcWithVrouter:
+    unit: rollout/trafficrouting/appmesh:TestWeightsOfAVirtualRouter
+    scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter, test/e2e:TestAppMeshRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The eight rows (four route types, a change and none) are in the table.
+      That no update is sent for the weight the router has is in the second
+      component test: a user who may not update can set it.
+  TestSetWeightWithUpdateVirtualRouterError:
+    scenario: test/e2e:TestAppMeshRouterReturnsWhatTheAPIServerRefuses
+    note: The old test made the fake fail the update. Here the API server refuses it (403).
+  TestSetWeightWithInvalidRoutes:
+    unit: rollout/trafficrouting/appmesh:TestWeightsOfAVirtualRouter
+    note: The table has the whole error text; the old test read the field path.
+  TestSetWeightForRolloutWithRouteFilter:
+    unit: rollout/trafficrouting/appmesh:TestWeightsOfAVirtualRouter
+    scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter
+    note: >-
+      The old router had one route, so "only the named route" was never
+      shown. The table and the component test have two.
+  TestUpdateHash:
+    unit: rollout/trafficrouting/appmesh:TestHashesOfTheVirtualNodes, rollout/trafficrouting/appmesh:TestVirtualNodeWithAHash
+    scenario: test/e2e:TestAppMeshRouterWritesTheHashesIntoItsVirtualNodes
+  TestSetHeaderRoute:
+    unit: rollout/trafficrouting/appmesh:TestSetHeaderRoute
+    note: >-
+      Stays, without the fake: it built the fake dynamic client and a
+      recorder on a fake Kubernetes clientset and called neither. It counted
+      the fake's actions and expected none; the router now has no client, so
+      a call is a nil dereference.
+  TestSetMirrorRoute:
+    unit: rollout/trafficrouting/appmesh:TestSetMirrorRoute
+    note: Stays, without the fake, as TestSetHeaderRoute.
+  TestUpdateHashWhenGetStableVirtualNodeFails:
+    scenario: test/e2e:TestAppMeshRouterWritesTheHashesIntoItsVirtualNodes
+  TestUpdateHashWhenGetCanaryVirtualNodeFails:
+    scenario: test/e2e:TestAppMeshRouterWritesTheHashesIntoItsVirtualNodes
+  TestUpdateHashWhenUpdateStableVirtualNodeFails:
+    scenario: test/e2e:TestAppMeshRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The old test made the fake fail the update of one node. Here a user may
+      read the nodes and update none: the refusal names the stable node, and
+      the canary node is unchanged.
+  TestUpdateHashWhenUpdateCanaryVirtualNodeFails:
+    scenario: test/e2e:TestAppMeshRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      Here a user may update the stable node and no other: the stable node
+      has its new hash and the refusal names the canary node.
+  TestUpdateHashWithVirtualNodeMissingMatchLabels:
+    unit: rollout/trafficrouting/appmesh:TestVirtualNodeWithAHash
+    scenario: test/e2e:TestAppMeshRouterWritesTheHashesIntoItsVirtualNodes
+
+rollout/trafficrouting/ambassador:
+  # rollout/trafficrouting/ambassador/ambassador_test.go
+  TestReconciler_SetWeight:
+    unit: rollout/trafficrouting/ambassador:TestCanaryMappingOfABaseMapping, rollout/trafficrouting/ambassador:TestNameOfTheCanaryMapping, rollout/trafficrouting/ambassador:TestErrorsOfSeveralMappings, rollout/trafficrouting/ambassador:TestWeightOfAMapping, rollout/trafficrouting/ambassador:TestWhatTheRouterDoesWithoutItsClient
+    scenario: test/e2e:TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping, test/e2e:TestAmbassadorRouterRefusesABaseMappingItCannotUse, test/e2e:TestAmbassadorRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      Thirteen subtests. What the canary mapping looks like (with and without
+      a port, and for the AmbassadorMapping kind, which the old subtest set
+      up and did not look at), its name at 253 characters, and the joined
+      error are in the tables. Type, VerifyWeight and UpdateHash are in
+      TestWhatTheRouterDoesWithoutItsClient. The calls are in the component
+      tests: create, update (with the weight, which the old subtest did not
+      read), update and delete at weight 0, a base mapping with a weight
+      and one that is missing (with the error text and the Warning, which
+      the old subtests did not read), three mappings (the old subtest was
+      named for three creates and asserted three updates; the component
+      test has three creates), and three reads that fail (refused by the
+      API server, where the old subtest had three made-up errors).
+  TestReconcilerSetHeaderRoute:
+    unit: rollout/trafficrouting/ambassador:TestReconcilerSetHeaderRoute
+    note: >-
+      Stays, without the mock: it built the hand-written mock of the mapping
+      client and a recorder on a fake Kubernetes clientset and called
+      neither.
+  TestReconcilerSetMirrorRoute:
+    unit: rollout/trafficrouting/ambassador:TestReconcilerSetMirrorRoute
+    note: Stays, without the mock, as TestReconcilerSetHeaderRoute.
+  TestGetMappingService:
+    unit: rollout/trafficrouting/ambassador:TestGetMappingService
+  TestGetMappingGVR:
+    unit: rollout/trafficrouting/ambassador:TestGetMappingGVR, rollout/trafficrouting/ambassador:TestMappingResourceOfAnAPIVersion
+    note: >-
+      Stays as it is; it uses no fake. It leaves the Ambassador API version of
+      the process at x.getambassador.io/v3alpha1 and its first subtest
+      expects the default, so it fails when it runs twice in one process
+      (-count=2). TestMappingResourceOfAnAPIVersion asserts the same and more
+      on the function that takes the version, without touching the setting.
+
+rollout/trafficrouting/apisix:
+  # rollout/trafficrouting/apisix/apisix_test.go
+  TestUpdateHash:
+    unit: rollout/trafficrouting/apisix:TestUpdateHash
+    note: >-
+      Stays, without the mock: it built the hand-written mock of the dynamic
+      client from apisix/mocks and never called it.
+  TestSetWeight:
+    unit: rollout/trafficrouting/apisix:TestWeightsOfAnApisixRoute
+    scenario: test/e2e:TestApisixRouterSetsWeightsInItsRoute, test/e2e:TestApisixRouterReturnsWhatTheAPIServerRefuses
+    covered: test/e2e:TestAPISIXCanaryStep
+    note: >-
+      The old test read the weights from the object the mock had handed out,
+      which the code changes in place: it passed with the update taken out of
+      the code. Its error subtests accepted any error. The table has the
+      rules and the error texts; the component tests have the object as
+      stored, a route that is not there, and the read and the update refused
+      by the API server with the Warning of the update.
+  TestGetHttpRouteError:
+    unit: rollout/trafficrouting/apisix:TestGetHttpRouteError
+  TestGetBackendsError:
+    unit: rollout/trafficrouting/apisix:TestGetBackendsError
+  TestSetBackendWeightError:
+    unit: rollout/trafficrouting/apisix:TestSetBackendWeightError
+  TestSetHeaderRoute:
+    unit: rollout/trafficrouting/apisix:TestRulesOfAHeaderRoute, rollout/trafficrouting/apisix:TestHeaderRouteMadeFromTheRouteOfTheRollout, rollout/trafficrouting/apisix:TestWhatTheRouterDoesWithoutItsClient
+    scenario: test/e2e:TestApisixRouterMakesChangesAndRemovesItsHeaderRoute, test/e2e:TestApisixRouterReturnsWhatTheAPIServerRefuses
+    covered: test/e2e:TestAPISIXCanarySetHeaderStep
+    note: >-
+      Fourteen subtests. Priority and expressions, on a new route and on one
+      that exists, are in TestRulesOfAHeaderRoute, with the backends and the
+      whole rule, which the old subtests did not read (their loop over the
+      expressions passed with none). A Rollout without managed routes is in
+      TestWhatTheRouterDoesWithoutItsClient. The duplicate route, the step
+      without a match with and without a route, and the route as the API
+      server stores it are in the first component test; the six subtests
+      that made the mock fail a get, a create, an update or a delete are in
+      the second, refused by the API server, each with its Warning.
+  TestSetMirrorRoute:
+    unit: rollout/trafficrouting/apisix:TestWhatTheRouterDoesWithoutItsClient
+    scenario: test/e2e:TestApisixRouterMakesChangesAndRemovesItsHeaderRoute
+    note: >-
+      The old test passed only after TestSetHeaderRoute had filled a variable
+      of the mock package; run alone it panics. SetMirrorRoute returning nil
+      is in the unit test; the removal of a managed route, which was its
+      second half, is in the component test.
+  TestRemoveManagedRoutes:
+    scenario: test/e2e:TestApisixRouterMakesChangesAndRemovesItsHeaderRoute, test/e2e:TestApisixRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The route the Rollout owns is deleted and one that is not there is
+      passed over, in the first; a read that fails ends the removal, in the
+      second. The first also shows that a route of someone else is left,
+      which no test asserted.
+  TestVerifyWeight:
+    unit: rollout/trafficrouting/apisix:TestVerifyWeight
+    note: Stays, without the mock, as TestUpdateHash.
+  TestType:
+    unit: rollout/trafficrouting/apisix:TestType
+    note: >-
+      Stays, without the mock, as TestUpdateHash; the line that filled a
+      variable of the mock package is gone too.
+  # rollout/trafficrouting/apisix/rbac_test.go
+  TestAPISIXRouteRBAC:
+    unit: rollout/trafficrouting/apisix:TestAPISIXRouteRBAC
+
+rollout/trafficrouting/traefik:
+  # rollout/trafficrouting/traefik/traefik_test.go
+  TestNewDynamicClient:
+    unit: rollout/trafficrouting/traefik:TestResourceOfTheTraefikService
+    scenario: test/e2e:TestTraefikRouterSetsWeightsInItsTraefikService
+    note: >-
+      The old test called NewDynamicClient on a mock and looked at nothing.
+      The unit test asserts the resource it asks for; the component test
+      uses the client it returns.
+  TestUpdateHash:
+    unit: rollout/trafficrouting/traefik:TestUpdateHash
+    note: >-
+      Stays, without the mock: it built the hand-written mock of the dynamic
+      client from traefik/mocks and never called it.
+  TestSetWeight:
+    unit: rollout/trafficrouting/traefik:TestWeightsOfATraefikService
+    scenario: test/e2e:TestTraefikRouterSetsWeightsInItsTraefikService, test/e2e:TestTraefikRouterReturnsWhatTheAPIServerRefuses
+    note: >-
+      The old test read the weights from the object the mock had handed out,
+      which the code changes in place: it passed with the update taken out of
+      the code. Its error subtests accepted any error. The table has the
+      object and the error texts; the component tests have the object as
+      stored, one that is not there, and the read and the update refused by
+      the API server with the Warning of the update.
+  TestSetHeaderRoute:
+    unit: rollout/trafficrouting/traefik:TestSetHeaderRoute
+    note: Stays, without the mock, as TestUpdateHash.
+  TestSetMirrorRoute:
+    unit: rollout/trafficrouting/traefik:TestSetMirrorRoute
+    note: Stays, without the mock, as TestUpdateHash.
+  TestVerifyWeight:
+    unit: rollout/trafficrouting/traefik:TestVerifyWeight
+    note: Stays, without the mock, as TestUpdateHash.
+  TestType:
+    unit: rollout/trafficrouting/traefik:TestType
+    note: >-
+      Stays, without the mock, as TestUpdateHash; the line that filled a
+      variable of the mock package is gone too.
+  TestGetService:
+    unit: rollout/trafficrouting/traefik:TestGetService
+    note: >-
+      Stays. It uses no fake; it took a struct with one field from
+      traefik/mocks as a list entry that is not an object, and has a struct
+      of its own for that now. One line.
+
+rollout/trafficrouting/plugin/client:
+  # rollout/trafficrouting/plugin/client/client_test.go
+  # None of these uses a fake of Kubernetes: they serve a plugin over
+  # go-plugin in the test process, or build one and start it.
+  TestStartPlugin_ExistingPluginPingSuccess:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_ExistingPluginPingSuccess
+  TestStartPlugin_ExistingPluginPingFailure:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_ExistingPluginPingFailure
+  TestStartPlugin_ReinitializeWhenRpcClientNil:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_ReinitializeWhenRpcClientNil
+  TestGetTrafficPlugin_NotConfigured:
+    unit: rollout/trafficrouting/plugin/client:TestGetTrafficPlugin_NotConfigured
+  TestStartPlugin_NewPluginFullFlow:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_NewPluginFullFlow
+  TestStartPlugin_NewPluginInitSuccess:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_NewPluginInitSuccess
+  TestGetTrafficPlugin_WithExistingPlugin:
+    unit: rollout/trafficrouting/plugin/client:TestGetTrafficPlugin_WithExistingPlugin
+  TestStartPlugin_FullInitFlow:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_FullInitFlow
+  TestStartPlugin_InitPluginHasError:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_InitPluginHasError
+  TestStartPlugin_GetPluginClientError:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_GetPluginClientError
+  TestStartPlugin_DispenseError:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_DispenseError
+  TestStartPlugin_PingFailureInIfBranch:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_PingFailureInIfBranch
+  TestStartPlugin_TypeAssertionFailure:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_TypeAssertionFailure
+  TestStartPlugin_PingFailureAfterInit:
+    unit: rollout/trafficrouting/plugin/client:TestStartPlugin_PingFailureAfterInit
+
+rollout/trafficrouting/plugin/rpc:
+  # rollout/trafficrouting/plugin/rpc/rpc_test.go
+  # No fake of Kubernetes here either.
+  TestPlugin:
+    unit: rollout/trafficrouting/plugin/rpc:TestPlugin
+  TestPluginClosedConnection:
+    unit: rollout/trafficrouting/plugin/rpc:TestPluginClosedConnection
+  TestInvalidArgs:
+    unit: rollout/trafficrouting/plugin/rpc:TestInvalidArgs

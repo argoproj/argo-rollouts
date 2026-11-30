@@ -126,25 +126,33 @@ func ambassadorWeightEvent(weight int) string {
 // sets it to 0, waits, and deletes it. The base mapping is never written.
 func TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping(t *testing.T) {
 	s := newAmbassadorRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(ambassadorMappings("base"))
-	base, err := s.DynamicClient().Resource(ambassador.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "base", metav1.GetOptions{})
-	require.NoError(t, err)
-	router, events := newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "base"))
+	client, writes := s.RecordingDynamicClient()
+	router, events := newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "base"))
 
 	// Weight 0 and no canary mapping: the state of every Rollout that is not in the middle of an
 	// update. What the code does: every call records that the weight was set, whatever it did.
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, "not there", ambassadorMapping(s, "base-canary"))
+	assert.Empty(t, writes.Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
 
 	// What the code does: the canary mapping has neither the labels of the base mapping (the harness
 	// gives every object it applies some) nor an owner.
 	require.NoError(t, router.SetWeight(13))
 	assert.Equal(t, "/base/ to canary:8080 at 13", ambassadorMapping(s, "base-canary"))
+	assert.Equal(t, []string{"create mappings"}, writes.Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 
 	require.NoError(t, router.SetWeight(30))
 	assert.Equal(t, "/base/ to canary:8080 at 30", ambassadorMapping(s, "base-canary"))
+	assert.Equal(t, []string{"update mappings/base-canary"}, writes.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(30)}, events.Take())
+
+	// What the code does: the weight the canary mapping has is an update again.
+	require.NoError(t, router.SetWeight(30))
+	assert.Equal(t, []string{"update mappings/base-canary"}, writes.Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(30)}, events.Take())
 
 	// What the code does: with a canary mapping there, weight 0 holds the caller for five seconds
@@ -153,12 +161,11 @@ func TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping(t *testing.T) 
 	require.NoError(t, router.SetWeight(0))
 	assert.GreaterOrEqual(t, time.Since(started), 5*time.Second, "SetWeight(0) came back before its wait was over")
 	assert.Equal(t, "not there", ambassadorMapping(s, "base-canary"))
+	assert.Equal(t, []string{"update mappings/base-canary", "delete mappings/base-canary"}, writes.Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
 
+	// None of the writes was of the base mapping.
 	assert.Equal(t, "/base/ to stable:8080 at no weight with labels", ambassadorMapping(s, "base"))
-	after, err := s.DynamicClient().Resource(ambassador.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "base", metav1.GetOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, base.GetResourceVersion(), after.GetResourceVersion(), "the base mapping was changed")
 }
 
 // A base mapping that has a weight of its own, or is not there, is an error
@@ -167,6 +174,7 @@ func TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping(t *testing.T) 
 // the others come back together.
 func TestAmbassadorRouterRefusesABaseMappingItCannotUse(t *testing.T) {
 	s := newAmbassadorRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(ambassadorMappings("one", "two", "three") + `
 ---
 apiVersion: getambassador.io/v2
@@ -179,57 +187,64 @@ spec:
   weight: 20
 `)
 	const hasAWeight = `Ambassador mapping "weighted" can not define weight`
+	client, writes := s.RecordingDynamicClient()
 
-	router, events := newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "weighted"))
+	router, events := newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "weighted"))
 	assert.EqualError(t, router.SetWeight(20), hasAWeight)
 	assert.Equal(t, []string{ambassadorWeightEvent(20), "Warning AmbassadorMappingConfigError: " + hasAWeight}, events.Take())
-	assert.Equal(t, "not there", ambassadorMapping(s, "weighted-canary"))
+	assert.Empty(t, writes.Take())
 
-	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "absent"))
+	router, events = newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "absent"))
 	err := router.SetWeight(20)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
 	assert.Equal(t, []string{ambassadorWeightEvent(20), `Warning AmbassadorMappingNotFound: Ambassador mapping "absent" not found`}, events.Take())
-	assert.Equal(t, "not there", ambassadorMapping(s, "absent-canary"))
+	assert.Empty(t, writes.Take())
 
 	// What the code does: at weight 0 the base mappings are not read, so neither of the two is an
 	// error then.
-	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "weighted", "absent"))
+	router, events = newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "weighted", "absent"))
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
+	assert.Empty(t, writes.Take())
 
 	// Three mappings: three canary mappings.
-	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "one", "two", "three"))
+	router, events = newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "one", "two", "three"))
 	require.NoError(t, router.SetWeight(13))
 	for _, name := range []string{"one", "two", "three"} {
 		assert.Equal(t, "/"+name+"/ to canary:8080 at 13", ambassadorMapping(s, name+"-canary"))
 	}
+	assert.Equal(t, []string{"create mappings", "create mappings", "create mappings"}, writes.Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 
 	// One that can be handled and two that cannot. The mappings are handled at the same time, so the
 	// order of the two errors, in the text and among the events, is not fixed.
-	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "weighted", "one", "absent"))
+	router, events = newAmbassadorRouter(s, client, ambassadorRouterRollout(s, "weighted", "one", "absent"))
 	err = router.SetWeight(40)
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), "2 errors found: ["), err.Error())
 	assert.Contains(t, err.Error(), "["+hasAWeight+"]")
 	assert.Contains(t, err.Error(), `"absent" not found]`)
 	assert.Equal(t, "/one/ to canary:8080 at 40", ambassadorMapping(s, "one-canary"))
+	assert.Equal(t, []string{"update mappings/one-canary"}, writes.Take())
 	recorded := events.Take()
 	require.NotEmpty(t, recorded)
 	assert.Equal(t, ambassadorWeightEvent(40), recorded[0])
 	warnings := recorded[1:]
 	slices.Sort(warnings)
 	assert.Equal(t, []string{"Warning AmbassadorMappingConfigError: " + hasAWeight, `Warning AmbassadorMappingNotFound: Ambassador mapping "absent" not found`}, warnings)
+	assert.Equal(t, "not there", ambassadorMapping(s, "weighted-canary"))
+	assert.Equal(t, "not there", ambassadorMapping(s, "absent-canary"))
 }
 
 // What the API server refuses, the router returns and records as a Warning,
 // with one exception that is what the code does: a canary mapping that
 // cannot be deleted is recorded and not returned. A read that is refused is
-// not taken for "there is none". The refusals are real: the router's client
-// acts as users with fewer and fewer rights.
+// not taken for "there is none": nothing is sent after it. The refusals are
+// real: the router's client acts as users with fewer and fewer rights.
 func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	s := newAmbassadorRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(ambassadorMappings("has-a-canary", "has-none", "another"))
 	owner, _ := newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "has-a-canary"))
 	require.NoError(t, owner.SetWeight(13))
@@ -241,7 +256,10 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	}
 	s.AllowUser(reader, mappings("get"))
 	s.AllowUser(updater, mappings("get", "update"))
-	clients := map[string]dynamic.Interface{reader: s.DynamicClientAs(reader), updater: s.DynamicClientAs(updater), nobody: s.DynamicClientAs(nobody)}
+	clients, writes := map[string]dynamic.Interface{}, map[string]*fixtures.RecordedWrites{}
+	for _, user := range []string{reader, updater, nobody} {
+		clients[user], writes[user] = s.RecordingDynamicClientAs(user)
+	}
 	for _, user := range []string{reader, updater} {
 		require.Eventually(t, func() bool {
 			_, err := clients[user].Resource(ambassador.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "has-none", metav1.GetOptions{})
@@ -261,20 +279,21 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	router, events := newAmbassadorRouter(s, clients[reader], ambassadorRouterRollout(s, "has-none"))
 	err := router.SetWeight(13)
 	refused("the create", err, "create")
+	assert.Equal(t, []string{"create mappings -> 403"}, writes[reader].Take())
 	assert.Equal(t, []string{ambassadorWeightEvent(13), "Warning CanaryMappingCreationError: Error creating canary mapping: " + err.Error()}, events.Take())
-	assert.Equal(t, "not there", ambassadorMapping(s, "has-none-canary"))
 
-	// The update is refused: for another weight, and for the weight the canary mapping has. What the
-	// code does: the canary mapping is updated on every call, changed or not.
+	// The update is refused: for another weight, and for the weight the canary mapping has, which
+	// is an update too.
 	router, events = newAmbassadorRouter(s, clients[reader], ambassadorRouterRollout(s, "has-a-canary"))
 	for _, weight := range []int{40, 13} {
 		err = router.SetWeight(int32(weight))
 		refused(fmt.Sprintf("the update to %d", weight), err, "update")
+		assert.Equal(t, []string{"update mappings/has-a-canary-canary -> 403"}, writes[reader].Take())
 		assert.Equal(t, []string{ambassadorWeightEvent(weight), `Warning CanaryMappingUpdateError: Error updating canary mapping "has-a-canary-canary": ` + err.Error()}, events.Take())
 	}
 	assert.Equal(t, "/has-a-canary/ to canary:8080 at 13", ambassadorMapping(s, "has-a-canary-canary"))
 
-	// The read is refused. That is not "there is no canary mapping": nothing is created, for one
+	// The read is refused. That is not "there is no canary mapping": nothing is sent, for one
 	// mapping and for three, whose errors come back together.
 	router, events = newAmbassadorRouter(s, clients[nobody], ambassadorRouterRollout(s, "has-none"))
 	refused("the read", router.SetWeight(13), "get")
@@ -287,6 +306,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 		assert.Contains(t, err.Error(), fmt.Sprintf(`[mappings.getambassador.io %q is forbidden: `, name))
 	}
 	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
+	assert.Empty(t, writes[nobody].Take(), "something was sent after a read that was refused")
 	assert.Equal(t, "not there", ambassadorMapping(s, "has-none-canary"))
 	assert.Equal(t, "not there", ambassadorMapping(s, "another-canary"))
 
@@ -295,6 +315,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	router, events = newAmbassadorRouter(s, clients[updater], ambassadorRouterRollout(s, "has-a-canary"))
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, "/has-a-canary/ to canary:8080 at 0", ambassadorMapping(s, "has-a-canary-canary"))
+	assert.Equal(t, []string{"update mappings/has-a-canary-canary", "delete mappings/has-a-canary-canary -> 403"}, writes[updater].Take())
 	recorded := events.Take()
 	require.Len(t, recorded, 2, "%v", recorded)
 	assert.Equal(t, ambassadorWeightEvent(0), recorded[0])
