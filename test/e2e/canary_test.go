@@ -510,7 +510,7 @@ spec:
       annotations:
         rev: two`). // update to revision 2
 		WaitForRolloutStatus("Healthy").
-		Sleep(2 * time.Second). // sleep is necessary since scale down delay annotation happens in s subsequent reconciliation
+		Sleep(2*time.Second). // sleep is necessary since scale down delay annotation happens in s subsequent reconciliation
 		Then().
 		Assert(func(t *fixtures.Then) {
 			rs1 := t.GetReplicaSetByRevision("1")
@@ -525,6 +525,11 @@ spec:
       annotations:
         rev: three`). // update to revision 3
 		WaitForRolloutStatus("Healthy").
+		// The scale-down comes in a reconcile after the one that makes the
+		// Rollout Healthy; see test/e2e/body-exceptions.yaml.
+		WaitFor("the ReplicaSet of revision 1 to be scaled down", func(w *fixtures.When) bool {
+			return *w.GetReplicaSetByRevision("1").Spec.Replicas == 0
+		}).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			time.Sleep(time.Second)

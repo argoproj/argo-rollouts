@@ -157,3 +157,13 @@ TestCanaryDuration_Retry: >-
   46463007124 (Kubernetes 1.34) that took a little over ten seconds: the dump
   printed at the failure shows the Rollout Paused with a canary pod ten
   seconds old. The assertions are unchanged.
+TestCanaryScaleDownDelay: >-
+  After the update to revision 3 and the wait for Healthy, a wait was added
+  for the ReplicaSet of revision 1 to be scaled to zero, in front of the
+  assertions. The body slept one second there; the ReplicaSet is scaled
+  down, and loses its deadline annotation in the same write, in a reconcile
+  after the one that makes the Rollout Healthy, and in the full fork run
+  46471350801 (Kubernetes 1.35) that was more than a second later: the first
+  attempt found one replica and the annotation. The sleep and the
+  assertions are unchanged; gofmt respaced `Sleep(2*time.Second)` earlier in
+  the chain, which is longer now.
