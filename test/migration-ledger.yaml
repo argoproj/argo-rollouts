@@ -970,25 +970,28 @@ rollout:
     unit: rollout:TestCanaryStatus
     covered: test/e2e:TestCanaryDuration_InitialRollout, test/e2e:TestRolloutAbortRetryPromote
   TestCanaryRolloutWithMaxWeightInTrafficRouting:
-    scenario: test/e2e:TestRolloutNotesItsReplicaSetInTheProgressingCondition
+    scenario: test/e2e:TestRolloutNotesItsReplicaSetInTheProgressingCondition, test/e2e:TestNginxRolloutWithAMaxTrafficWeight
     unit: utils/replicaset:TestTrafficRoutedCanaryWithMaxTrafficWeight, rollout:TestDesiredReplicaSet, rollout:TestWhatAPassAsksOfItsTrafficRouter
     note: >-
       The old test asserted three things over two syncs. The new ReplicaSet is
       created without pods: TestDesiredReplicaSet. It is then scaled to 1 for
       setWeight 10 of 100 and to 2 for setWeight 200 of maxTrafficWeight 1000,
       with 10 replicas: the rows "10 of 100 for 10 replicas" and "200 of 1000
-      for 10 replicas" of TestTrafficRoutedCanaryWithMaxTrafficWeight. The first
-      write of the Rollout has the Progressing condition NewReplicaSetCreated
-      with the name of the ReplicaSet: the scenario, read for this row, asserts
-      status, reason and the message with the name, for a ReplicaSet the
-      controller makes for a canary. The rows with maxTrafficWeight of
-      TestWhatAPassAsksOfItsTrafficRouter are new: what a router is asked for,
-      that 200 of 1000 is reached with 2 pods of 10, and that stable is asked
-      for the pods of the other 800. The old test ran on a Rollout whose
-      status named a stable ReplicaSet that did not exist, so its second sync
-      promoted a ReplicaSet without an available pod; nothing asserted that.
-      No test runs the controller on a cluster with maxTrafficWeight, and none
-      did.
+      for 10 replicas" of TestTrafficRoutedCanaryWithMaxTrafficWeight. The
+      first write of the Rollout has the Progressing condition
+      NewReplicaSetCreated with the name of the ReplicaSet: the scenario, read
+      for this row, asserts status, reason and the message with the name, for
+      a ReplicaSet the controller makes for a canary. The rows with
+      maxTrafficWeight of TestWhatAPassAsksOfItsTrafficRouter are new: what a
+      router is asked for, that 200 of 1000 is reached with 2 pods of 10, and
+      that stable is asked for the pods of the other 800. The old test ran on
+      a Rollout whose status named a stable ReplicaSet that did not exist, so
+      its second sync promoted a ReplicaSet without an available pod; nothing
+      asserted that. That the controller scales the canary to that count is
+      test/e2e:TestNginxRolloutWithAMaxTrafficWeight, which was written for
+      this row: 200 of maxTrafficWeight 1000 with 5 replicas is 1 canary pod,
+      a stable ReplicaSet that keeps its 5, and a canary Ingress asked for 200
+      of 1000.
   TestCanaryRolloutCreateNewReplicaWithCorrectWeight:
     scenario: test/e2e:TestRolloutNotesItsReplicaSetInTheProgressingCondition
     covered: test/e2e:TestRolloutScalingWhenPaused, test/e2e:TestCanarySetCanaryScale, utils/replicaset:TestCalculateReplicaCountsForCanary
@@ -1114,7 +1117,7 @@ rollout:
   TestGetReferencedIngressesNginxMultiIngress:
     unit: rollout:TestReferencedServices, rollout:TestReferencedIngresses, rollout:TestInvalidAnalysisReferences, rollout:TestReferencedMappingsAndMeshesWithoutACluster
   TestGetReferencedAppMeshResources:
-    unit: rollout:TestReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster
+    unit: rollout:TestReferencedAppMeshResources, rollout:TestReferencedMappingsAndMeshesWithoutACluster, rollout:TestGetReferencedAppMeshResources
     note: >-
       Three of the four cases of the old test never reached the lookup they are
       named for: the Rollout named no Services, validation stopped there, and
@@ -1127,6 +1130,10 @@ rollout:
       reads are answered by the test; that they go through the dynamic client
       to the right kinds is not run by any test of this package any more, and
       no cluster of the CI has the App Mesh CRDs.
+      Until a cluster of the tests has the App Mesh CRDs, the old test stays,
+      on the fixture: its fourth case is the only test in which the
+      VirtualRouter that was looked up reaches the validation of the Rollout,
+      and in which the reads go through a dynamic client.
   TestGetAmbassadorMappings:
     unit: rollout:TestReferencedMappingsAndMeshesWithoutACluster
     note: "It asserted only that building the context failed, and that failed for another reason than a missing Mapping: the Rollout was not in the fake clientset, so the status write did. Nothing to carry over; TestReferencedMappingsAndMeshesWithoutACluster asserts the error for a Rollout that names no Mapping, which this test did not."
@@ -1316,6 +1323,7 @@ rollout:
       test expected a "get endpoints") is not run by any test now, and no
       cluster of the CI has TargetGroupBindings.
   TestBlueGreenAWSVerifyTargetGroupsReady:
+    scenario: test/e2e:TestRolloutDurationMetricFollowsTheStatusWrite
     unit: rollout:TestBlueGreenIsPromotedOnceItsTargetGroupHasThePods, rollout:TestVerifyTargetGroupsOfAService, rollout:TestNoteTargetGroupVerification, rollout:TestBlueGreenStatus, rollout:TestTargetGroupReadsAskTheCluster
     note: >-
       The row "every pod is registered" of the first test: stable set, phase
@@ -1324,6 +1332,8 @@ rollout:
       duration noted to be reported once. The old test counted one call of the
       metrics mock after the status write; that the metric follows the write is
       test/e2e:TestRolloutDurationMetricFollowsTheStatusWrite.
+      That scenario ends its update by an abort, not by a promotion: what it
+      shows is that the duration is reported, once, after the status write.
   TestCanaryAWSVerifyTargetGroupsNotYetReady:
     unit: rollout:TestCanaryKeepsItsOldReplicaSetsUntilTheStableTargetGroupHasThePods, rollout:TestVerifyTargetGroupsOfAService, rollout:TestNeedsTargetGroupVerification, rollout:TestTargetGroupReadsAskTheCluster
     note: >-
@@ -1333,6 +1343,7 @@ rollout:
       TargetGroupUnverified, and the request to look again. A write would end
       the test with a nil pointer, which is how "no write" is asserted.
   TestCanaryAWSVerifyTargetGroupsReady:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt
     unit: rollout:TestCanaryKeepsItsOldReplicaSetsUntilTheStableTargetGroupHasThePods, rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan, rollout:TestTargetGroupReadsAskTheCluster
     covered: test/e2e:TestCanaryScaleDownDelay
     note: >-
@@ -1343,6 +1354,10 @@ rollout:
       deadline is written on the ReplicaSet is the cluster test, for an ALB
       canary without verification; the two halves are not run together by any
       test, since the write takes a clientset and the verification takes AWS.
+      The value that is written, the moment of the write plus the delay, comes
+      from the one function that writes a deadline for either strategy; the
+      blue-green scenario asserts it against the moment of the promotion and
+      the moment the test saw it.
   TestCanaryAWSVerifyTargetGroupsSkip:
     unit: rollout:TestNeedsTargetGroupVerification, rollout:TestBlueGreenStatus, rollout:TestNoteTargetGroupVerification, rollout:TestAreTargetsVerified
   TestShouldVerifyTargetGroups:
@@ -1458,6 +1473,7 @@ rollout:
     covered: test/e2e:TestWorkloadRefTemplate
   # rollout/trafficrouting_test.go
   TestCanaryWithTrafficRoutingAddScaleDownDelay:
+    scenario: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt
     covered: test/e2e:TestCanaryScaleDownDelay
     unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan
     note: >-
@@ -1468,6 +1484,10 @@ rollout:
       plan: "routed, promoted: the old ReplicaSet gets a deadline and keeps its
       pods" and "canary with traffic routing, no deadline yet: the default
       delay of 30 seconds".
+      The value that is written, the moment of the write plus the delay, comes
+      from the one function that writes a deadline for either strategy; the
+      blue-green scenario asserts it against the moment of the promotion and
+      the moment the test saw it.
   TestCanaryWithTrafficRoutingScaleDownLimit:
     covered: test/e2e:TestCanaryScaleDownDelay
     unit: rollout:TestCanaryOldReplicaSetPlans, rollout:TestScaleDownDelayPlan
@@ -1483,9 +1503,9 @@ rollout:
     covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
     note: >-
       Row "the same with a step weight stable has no room for yet: nothing is
-      asked" of the first test, and "taken back at the pause after setWeight
-      60, the status has 70, stable has 1 pod of 10" of the second for the
-      weight.
+      asked" of the first test, . The second table has the weight for states
+      next to this one (the status at 70 where the old test had 10); the row
+      of the first test is the old test's own state.
   TestCheckReplicasAvailableWithCustomMaxTrafficWeight:
     unit: rollout:TestCheckReplicasAvailableWithCustomMaxTrafficWeight
   TestCheckReplicasAvailableWithReplicaProgressThreshold:
@@ -1544,6 +1564,15 @@ rollout:
       for the write see TestDynamicScalingAbortWithZeroReplicas.
   TestDynamicScalingDecreaseWeightAccordingToStepWeightsAvailabilityWhenAborted:
     unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test also expected one update of a ReplicaSet in that pass,
+      without looking at which ReplicaSet or at its size. That is not carried
+      over as such: the sizes a pass works out are the tables of
+      utils/replicaset
+      (TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale and its
+      neighbours), and that the controller scales a canary and its stable
+      ReplicaSet to them is asserted on a cluster, by
+      test/e2e:TestCanaryDynamicStableScale among others.
   TestDynamicScalingDontIncreaseWeightWhenAborted:
     unit: rollout:TestWeightWhileTrafficGoesBackToStable, rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestCanaryServiceSwitchOfAnAbortedRollout
     covered: test/e2e:TestCanaryDynamicStableScale
@@ -1562,9 +1591,27 @@ rollout:
       The row also has what the old test did not look at: the routes are taken
       out before the pass finds that stable lacks the pods, and the weights of
       the status stay as they were.
+      The old test also expected one update of a ReplicaSet in that pass,
+      without looking at which ReplicaSet or at its size. That is not carried
+      over as such: the sizes a pass works out are the tables of
+      utils/replicaset
+      (TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale and its
+      neighbours), and that the controller scales a canary and its stable
+      ReplicaSet to them is asserted on a cluster, by
+      test/e2e:TestCanaryDynamicStableScale among others.
   TestNewRolloutResetsWeightBeforeUpdatingHash:
     unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test also expected one update of a ReplicaSet in that pass,
+      without looking at which ReplicaSet or at its size. That is not carried
+      over as such: the sizes a pass works out are the tables of
+      utils/replicaset
+      (TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale and its
+      neighbours), and that the controller scales a canary and its stable
+      ReplicaSet to them is asserted on a cluster, by
+      test/e2e:TestCanaryDynamicStableScale among others.
   TestNewTrafficRoutingReconciler:
+    covered: test/e2e:TestIstioHostSplit
     unit: rollout:TestTrafficRoutersOfARollout, rollout:TestRoutersBuiltForARollout
     note: >-
       Which routers and in which order is now a list worked out from the
@@ -1579,7 +1626,9 @@ rollout:
       nothing listens at, which the Ambassador, Traefik and APISIX routers
       take at building and do not call. Not kept: the Istio router built with
       listers after the informer has synced, which takes a running informer;
-      every Istio test on a cluster builds that one.
+      every Istio test on a cluster builds that one, and fails when another
+      router is built in its place: test/e2e:TestIstioHostSplit stands for
+      them.
   TestReconcileTrafficRoutingSetWeightErr:
     unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
     note: >-
@@ -1609,7 +1658,7 @@ rollout:
       delay away. The row has the 10 seconds and the weights with verified
       false; the second test, that the step is held back for it.
   TestRollbackDestinationRuleBeforeSetWeight:
-    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+    unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets, rollout:TestRoutersBuiltForARollout
     note: >-
       The old test ran the real Istio router on a fake dynamic client and read
       the controller's log for "delaying destination rule switch" and for the
@@ -1618,6 +1667,12 @@ rollout:
       router. That the pass then sets no weight is the rows "UpdateHash fails:
       the error, and no weight is set" and "after the last step, UpdateHash
       fails".
+      That the controller builds the Istio router with the ReplicaSets of the
+      Rollout, without which the router could not refuse, is the case "the
+      Istio router gets the ReplicaSets of the Rollout" of
+      TestRoutersBuiltForARollout. The ReplicaSet and Rollout writes of the
+      old test's first pass were counted, not looked at, and are not carried
+      over.
   TestRolloutReplicaIsAvailableAndGenerationNotBeModifiedShouldModifyVirtualServiceSHeaderRoute:
     unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
     covered: test/e2e:TestIstioHostHeaderRoute
@@ -1644,8 +1699,25 @@ rollout:
       rows have it with a stable ReplicaSet that has the pods (the weight
       stays what the status has), as it ran (nothing is asked), and without
       weights in the status.
+      The old test also expected one update of a ReplicaSet in that pass,
+      without looking at which ReplicaSet or at its size. That is not carried
+      over as such: the sizes a pass works out are the tables of
+      utils/replicaset
+      (TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale and its
+      neighbours), and that the controller scales a canary and its stable
+      ReplicaSet to them is asserted on a cluster, by
+      test/e2e:TestCanaryDynamicStableScale among others.
   TestRolloutUsePreviousSetWeight:
     unit: rollout:TestWhatAPassAsksOfItsTrafficRouter
+    note: >-
+      The old test also expected one update of a ReplicaSet in that pass,
+      without looking at which ReplicaSet or at its size. That is not carried
+      over as such: the sizes a pass works out are the tables of
+      utils/replicaset
+      (TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale and its
+      neighbours), and that the controller scales a canary and its stable
+      ReplicaSet to them is asserted on a cluster, by
+      test/e2e:TestCanaryDynamicStableScale among others.
   TestRolloutWithExperimentStep:
     unit: rollout:TestWhatAPassAsksOfItsTrafficRouter, rollout:TestDestinationsOfAnExperiment, rollout:TestWeightsOfTheStatus, rollout:TestTrafficWeightUpdatedMessage
     covered: test/e2e:TestALBExperimentStep

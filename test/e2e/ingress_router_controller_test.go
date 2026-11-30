@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/argoproj/argo-rollouts/test/fixtures"
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
@@ -309,4 +310,45 @@ func TestNginxRolloutWithSeveralStableIngresses(t *testing.T) {
 		PatchIngress(firstCanary, half).
 		WaitFor("the first canary Ingress to have the weight of the step again", nginxWeightIs(firstCanary, "25"))
 	assert.Equal(t, "25", s.GetIngressByName(secondCanary).Annotations[nginxCanaryWeight])
+}
+
+// A Rollout whose weights are parts of a maxTrafficWeight other than 100
+// gets the canary pods for that share: 200 of 1000 is a fifth, one pod of
+// five, and the stable ReplicaSet keeps all of its pods, as it does with a
+// traffic router. The router is asked for 200 of 1000.
+func TestNginxRolloutWithAMaxTrafficWeight(t *testing.T) {
+	s := fixtures.New(t)
+	const name, ingress = "nginx-max-weight", "nginx-max-weight-ingress"
+	const total = "nginx.ingress.kubernetes.io/canary-weight-total"
+	canary := ingressutil.GetCanaryIngressName(name, ingress)
+	manifest := nginxRolloutOf(name, ingress)
+	for old, changed := range map[string]string{
+		"  replicas: 1\n":                         "  replicas: 5\n",
+		"      trafficRouting:\n        nginx:\n": "      trafficRouting:\n        maxTrafficWeight: 1000\n        nginx:\n",
+		"      - setWeight: 25\n":                 "      - setWeight: 200\n",
+	} {
+		require.Equal(t, 1, strings.Count(manifest, old), "the manifest of the Rollout has no %q to change", old)
+		manifest = strings.Replace(manifest, old, changed, 1)
+	}
+	w := s.Given().
+		RolloutObjects(manifest).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		WaitFor("the canary Ingress with a weight of 0", nginxWeightIs(canary, "0"))
+	assert.Equal(t, "1000", s.GetIngressByName(canary).Annotations[total])
+
+	w.UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		WaitFor("the canary Ingress with the weight of the step", nginxWeightIs(canary, "200"))
+	assert.Equal(t, "1000", s.GetIngressByName(canary).Annotations[total])
+	stable, updated := w.GetReplicaSetByRevision("1"), w.GetReplicaSetByRevision("2")
+	assert.EqualValues(t, 1, *updated.Spec.Replicas, "the canary ReplicaSet has the pods of another share than 200 of 1000")
+	assert.EqualValues(t, 1, updated.Status.AvailableReplicas)
+	assert.EqualValues(t, 5, *stable.Spec.Replicas, "the stable ReplicaSet gave up pods for the canary")
+	weights := w.GetRollout().Status.Canary.Weights
+	if assert.NotNil(t, weights) {
+		assert.EqualValues(t, 200, weights.Canary.Weight)
+		assert.EqualValues(t, 800, weights.Stable.Weight)
+	}
 }
