@@ -330,7 +330,7 @@ func NewPrometheusAPI(metric v1alpha1.Metric) (v1.API, error) {
 			TokenURL:     metric.Provider.Prometheus.Authentication.OAuth2.TokenURL,
 			Scopes:       metric.Provider.Prometheus.Authentication.OAuth2.Scopes,
 		}
-		httpClient = &http.Client{Transport: newOAuth2RoundTripper(oauthCfg, httpClient)}
+		httpClient = &http.Client{Transport: oauth2RoundTripper{config: oauthCfg, tokenClient: httpClient}}
 	}
 
 	prometheusApiConfig := api.Config{
