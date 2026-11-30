@@ -55,7 +55,7 @@ cluster tests that were there before, 2 are `dropped`.
 | Code the deleted tests execute and nothing else does | The 202 execute 1559 blocks (2572 statements) of `rollout/*.go`. The unit tests that remain leave 249 of those blocks (442 statements), one run of the cluster suite leaves 39 (47), and the two together leave 6 (10): the return of `requiresManualAction` for a pause that asks nobody, a Service that has no selector at all, a failed read from the cache after a ReplicaSet turned out to exist already, and the three blocks of the function that stops the informers of workload references when the controller shuts down. Without the 35 tests that stay on the fixture it is 12 blocks (17 statements) | `coverage-gap-after.txt`, `coverage-gap-after-without-fixture.txt` |
 | Independent review | Three reports, 212 tests, every point answered | `behaviour-analysis-*.md` |
 | The new cluster tests, repeated | Each batch three times by name with reruns off, and again after every change: all pass except the known failures, which fail every time for the reason they give | fork runs 46309684779, 46309939156, 46310553749, 46313020518, 46319089405 |
-| The whole suite | Passes on four Kubernetes versions: 248 tests at `edb51dba` with no test run twice, 257 tests at `bc80f20e` with one test run twice. What the runs of the last day showed beyond that is under "The suite at the end" below | fork runs 46313023245 and 46322021767 |
+| The whole suite | Passes on four Kubernetes versions: 248 tests at `edb51dba` with no test run twice, 257 tests at `bc80f20e` with one test run twice, and 258 tests at `f90c1653`, after the deletion, with no test run twice. What the runs of the last day showed beyond that is under "The suite at the end" below | fork runs 46313023245, 46322021767 and 46328664619 |
 
 Statement coverage of `rollout/*.go`:
 
@@ -73,12 +73,18 @@ cut out, and the fixes of the earlier phases.
 
 ## The suite at the end, and what the last runs showed
 
-The e2e suite has 257 tests. In the last full run with the defaults (fork
-run 46322021767) the step that builds and runs it took 515, 831, 650 and 541
-seconds on Kubernetes 1.34 to 1.37; the tests themselves took 464, 654, 448
-and 396 seconds. That is over the ten minutes the suite is meant to stay
-under on two versions, on one of them because a test was run twice after a
-timeout of 95 seconds.
+The e2e suite has 258 tests. The full run after the deletion (fork run
+46328664619, `f90c1653`) passed on Kubernetes 1.34 to 1.37 with no test run
+twice. The step that builds and runs the suite took 465, 663, 613 and 629
+seconds; the tests themselves took 430, 523, 428 and 442 seconds. The unit
+tests of `rollout` took 9 seconds in the same run. In the full run before
+it (46322021767, `bc80f20e`) the step took 515, 831, 650 and 541 seconds,
+one of them with a test run twice after a timeout of 95 seconds.
+
+So the tests run in seven to nine minutes, and the step is over the ten
+minutes the suite is meant to stay under on three of the four versions, by
+up to a minute when no test is run twice. The maintainer has said since
+that the suite may take longer than ten minutes.
 
 | What a run showed | What was done |
 |---|---|
