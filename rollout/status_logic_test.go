@@ -980,6 +980,38 @@ func TestBlueGreenStatus(t *testing.T) {
 	})
 }
 
+// TestBlueGreenRolloutDropsTheWeightsOfACanary is upstream's
+// TestBlueGreenClearsCanaryWeights on the same objects, without its fake
+// clientsets. Weights that were recorded while a Rollout was a traffic-routed
+// canary name the ReplicaSet that was stable then. Left in the status of a
+// Rollout that is blue-green now, they keep that ReplicaSet "referenced", and
+// it is never scaled down (upstream issue 4223). So a pass over a blue-green
+// Rollout does not carry them over, and the status it saves has none. That a
+// pass over a canary Rollout does carry them over is in
+// TestAPassStartsFromACopyOfTheStatus.
+func TestBlueGreenRolloutDropsTheWeightsOfACanary(t *testing.T) {
+	r1 := newBlueGreenRollout("foo", 1, nil, "bar", "")
+	r2 := bumpVersion(r1)
+	rs1 := newReplicaSetWithStatus(r1, 1, 1)
+	rs2 := newReplicaSetWithStatus(r2, 1, 1)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	active := newService("bar", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}, r2)
+	r2 = updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 1, 1, 2, 1, false, true, true)
+	stale := v1alpha1.TrafficWeights{
+		Canary: v1alpha1.WeightDestination{PodTemplateHash: rs1PodHash},
+		Stable: v1alpha1.WeightDestination{Weight: 100, PodTemplateHash: rs1PodHash},
+	}
+	r2.Status.Canary.Weights = stale.DeepCopy()
+
+	c, _ := passContext(t, r2, []*appsv1.ReplicaSet{rs1, rs2}, active)
+	assert.Nil(t, c.newStatus.Canary.Weights, "the pass starts from the weights of the canary")
+	status := blueGreenStatusOfPass(t, c, nil, active)
+	assert.Nil(t, status.Canary.Weights, "the status that is saved has the weights of the canary")
+	// The Rollout as it was read still has them: the patch that saves the status takes them out.
+	assert.Equal(t, &stale, r2.Status.Canary.Weights)
+}
+
 // TestAPassStartsFromACopyOfTheStatus: the status a pass builds carries over
 // the restart time, the load balancer entries, the duration and the traffic
 // weights of the Rollout, and shares none of the first three with it:

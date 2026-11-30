@@ -1,12 +1,12 @@
 diff --git a/rollout/controller.go b/rollout/controller.go
-index 153a590d..a8813157 100644
+index 3e848bef..5c23acdd 100644
 --- a/rollout/controller.go
 +++ b/rollout/controller.go
-@@ -552,7 +552,6 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
+@@ -559,7 +559,6 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
  func (c *rolloutContext) beginPass(rollout *v1alpha1.Rollout) {
  	if rolloututil.IsFullyPromoted(rollout) && c.pauseContext.IsAborted() {
  		c.log.Warnf("Removing abort condition from fully promoted rollout")
 -		c.pauseContext.RemoveAbort()
  	}
- 	// carry over existing recorded weights
- 	c.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+ 	// carry over existing recorded weights. Only the canary strategy uses them; dropping them
+ 	// otherwise clears weights left over from a switch to blue-green, which would keep the old

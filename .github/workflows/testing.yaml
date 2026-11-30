@@ -148,8 +148,10 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     env:
-      # The upstream commit the conversion started from.
-      BASELINE: b8d4cc3e1d79f1545702bf79d366d36d54214183
+      # The upstream commit the tests of this branch are compared with: the
+      # tip of upstream master that was last merged into it. The conversion
+      # started from b8d4cc3e.
+      BASELINE: 62d3a0a7d1f9cdfe86b7644b7da5a571254e94f4
     steps:
       - name: Set up Go
         uses: actions/setup-go@v7.0.0

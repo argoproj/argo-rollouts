@@ -554,8 +554,8 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 }
 
 // beginPass is the last of the preparations of a pass: an abort that is left on a Rollout which is fully promoted
-// is taken off, and the weights the traffic had are carried over into the status the pass builds. rollout is the
-// Rollout as the pass found it.
+// is taken off, and the weights the traffic had are carried over into the status the pass builds, for a canary
+// Rollout only. rollout is the Rollout as the pass found it.
 func (c *rolloutContext) beginPass(rollout *v1alpha1.Rollout) {
 	if rolloututil.IsFullyPromoted(rollout) && c.pauseContext.IsAborted() {
 		c.log.Warnf("Removing abort condition from fully promoted rollout")

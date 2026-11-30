@@ -1739,6 +1739,22 @@ rollout:
       The old test asserted some error and that the call was made. The rows
       have the error, the event for the failed SetWeight, and that nothing is
       asked after the failed call.
+  # rollout/bluegreen_test.go, upstream after the migration had begun
+  TestBlueGreenClearsCanaryWeights:
+    unit: rollout:TestBlueGreenRolloutDropsTheWeightsOfACanary, rollout:TestAPassStartsFromACopyOfTheStatus
+    covered: test/e2e:TestCanaryToBlueGreen
+    note: >-
+      This test came with upstream's fix for issue 4223 (#5189), after the
+      fixture tests of rollout/ were gone from this branch; it was written
+      on the fixture with fake clientsets and was never here. It asserted
+      the status patch of one sync of a blue-green Rollout whose status has
+      the weights of a canary: the weights are null. The first unit test
+      is the same Rollout, ReplicaSets and Service, given to the pass
+      without clients: the pass starts without the weights and the status
+      it works out has none. The second has the other side: a canary keeps
+      its weights. Three one-line mistakes in the fix are caught by the
+      two. That the ReplicaSet the weights named is scaled down once the
+      Rollout is blue-green is the e2e test that came with the same fix.
 
 rollout/trafficrouting/istio:
   # rollout/trafficrouting/istio/controller_test.go
