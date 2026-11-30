@@ -1,0 +1,14 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..126d5d09 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -925,9 +925,6 @@ func (r *Reconciler) applyHeaderRoute(virtualService v1alpha1.IstioVirtualServic
+ 		return fmt.Errorf("[SetHeaderRoute] failed to reconcile header routes: %w", err)
+ 	}
+ 
+-	if err := r.orderRoutes(vsvc); err != nil && err.Error() != SpecHttpNotFound {
+-		return fmt.Errorf("[SetHeaderRoute] failed to order routes: %w", err)
+-	}
+ 	return nil
+ }
+ 

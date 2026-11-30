@@ -91,7 +91,16 @@ spec:
 	theirs, err := istioObject(s, istioutil.GetIstioDestinationRuleGVR(), "of-someone-else")
 	require.NoError(t, err)
 
+	// Each change is made when the controller is done with what came before: a reconcile that was on
+	// its way anyway would put it right too, and say nothing about the watch.
+	atRest := func() {
+		w.WaitForUnchanged("the VirtualService and the DestinationRule", 2*time.Second, func(*fixtures.When) string {
+			return strings.Join(istioVersions(s, vsvc), " ") + " " + istioRule(s, rule)
+		})
+	}
+
 	// The weights.
+	atRest()
 	istioChange(s, istioutil.GetIstioVirtualServiceGVR(), vsvc, func(obj *unstructured.Unstructured) {
 		routes, _, _ := unstructured.NestedSlice(obj.Object, "spec", "http")
 		destinations := routes[0].(map[string]any)["route"].([]any)
@@ -102,6 +111,7 @@ spec:
 	w.WaitFor("the weights of the step to be put back", asTheStepWantsIt)
 
 	// The hash of the canary subset.
+	atRest()
 	istioChange(s, istioutil.GetIstioDestinationRuleGVR(), rule, func(obj *unstructured.Unstructured) {
 		subsets, _, _ := unstructured.NestedSlice(obj.Object, "spec", "subsets")
 		labels := subsets[canarySubset].(map[string]any)["labels"].(map[string]any)

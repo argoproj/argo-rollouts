@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..90c580bd 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1121,7 +1121,7 @@ func searchTlsRoute(tlsRoute v1alpha1.TLSRoute, istioTlsRoutes []VirtualServiceT
+ // getTcpRouteIndexesToPatch returns array indices of the tcpRoutes which need to be patched when updating weights
+ func getTcpRouteIndexesToPatch(tcpRoutes []v1alpha1.TCPRoute, istioTcpRoutes []VirtualServiceTCPRoute) ([]int, error) {
+ 	if len(tcpRoutes) == 0 {
+-		return []int{0}, nil
++		return []int{}, nil
+ 	}
+ 
+ 	var routeIndexesToPatch []int

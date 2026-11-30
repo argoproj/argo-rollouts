@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..ac3adc11 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -144,7 +144,7 @@ func (patches virtualServicePatches) patchVirtualService(httpRoutes []any, tlsRo
+ 		}
+ 		if patch.routeType == Http {
+ 			httpRoutes[patch.routeIndex] = route
+-		} else if patch.routeType == Tls {
++		} else if patch.routeType != Tls {
+ 			tlsRoutes[patch.routeIndex] = route
+ 		} else if patch.routeType == Tcp {
+ 			tcpRoutes[patch.routeIndex] = route

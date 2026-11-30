@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"fmt"
+	"runtime/debug"
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
@@ -77,6 +78,66 @@ func (c *Common) AllowUser(user string, rules ...rbacv1.PolicyRule) {
 		RoleRef:    rbacv1.RoleRef{Kind: "Role", APIGroup: rbacv1.GroupName, Name: meta.Name},
 	}, metav1.CreateOptions{})
 	c.CheckError(err)
+}
+
+// RecordingDynamicClient is a dynamic client for the component of a component
+// test, with a list of the writes that are sent through it to objects in the
+// test's namespace. It is how such a test says which writes the component
+// made, and that it made none: the resourceVersion of an object does not tell,
+// because the API server stores nothing for an update that changes nothing.
+func (c *Common) RecordingDynamicClient() (dynamic.Interface, *RecordedWrites) {
+	c.t.Helper()
+	sh, err := getShared()
+	c.CheckError(err)
+	config := rest.CopyConfig(sh.restConfig)
+	calls := newAPICalls(config.Host)
+	calls.watch(c.namespace)
+	config.Wrap(calls.wrap)
+	client, err := dynamic.NewForConfig(config)
+	c.CheckError(err)
+	return client, &RecordedWrites{calls: calls, namespace: c.namespace}
+}
+
+// RecordedWrites is the list of the writes that went through a client of
+// RecordingDynamicClient.
+type RecordedWrites struct {
+	calls     *apiCalls
+	namespace string
+	taken     int
+}
+
+// Take returns the writes sent since the last call of Take, oldest first, and
+// forgets them. Each is "verb resource/name", with "/subresource" where there
+// is one, and with " -> status" where the API server did not answer with
+// success: "update virtualservices/vsvc", "update destinationrules/rule -> 403".
+func (w *RecordedWrites) Take() []string {
+	all := w.calls.writesIn(w.namespace)
+	out := []string{}
+	for _, call := range all[w.taken:] {
+		text := call.Verb + " " + call.Resource
+		if call.Name != "" {
+			text += "/" + call.Name
+		}
+		if call.Subresource != "" {
+			text += "/" + call.Subresource
+		}
+		if call.Status < 200 || call.Status > 299 {
+			text += fmt.Sprintf(" -> %d", call.Status)
+		}
+		out = append(out, text)
+	}
+	w.taken = len(all)
+	return out
+}
+
+// ReportPanic is for `defer s.ReportPanic()` at the top of a component test.
+// Such a test calls the product on its own goroutine, where a panic ends the
+// whole test binary and cuts off every other test with it. With this, the
+// panic fails the test it happened in, with its stack, and the others go on.
+func (c *Common) ReportPanic() {
+	if r := recover(); r != nil {
+		c.t.Errorf("the component panicked: %v\n%s", r, debug.Stack())
+	}
 }
 
 // RecordedEvents is the event recorder of a component test. It keeps what the

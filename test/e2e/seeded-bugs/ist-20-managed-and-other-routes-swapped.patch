@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..b1446db7 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1570,7 +1570,7 @@ func splitManagedRoutesAndNonManagedRoutes(managedRoutes []v1alpha1.MangedRoutes
+ 				break
+ 			}
+ 		}
+-		if !found {
++		if found {
+ 			httpRoutesNotWithinManagedRoutes = append(httpRoutesNotWithinManagedRoutes, route)
+ 		}
+ 	}

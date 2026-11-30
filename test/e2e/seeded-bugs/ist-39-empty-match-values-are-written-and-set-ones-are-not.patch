@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..0162e732 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -997,7 +997,7 @@ func createHeaderRouteMatch(hrm v1alpha1.HeaderRoutingMatch) any {
+ }
+ 
+ func setMapValueIfNotEmpty(m map[string]any, key string, value string) {
+-	if value != "" {
++	if value == "" {
+ 		m[key] = value
+ 	}
+ }

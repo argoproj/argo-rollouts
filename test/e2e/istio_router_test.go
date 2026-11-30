@@ -65,14 +65,11 @@ func istioRouterRollout(s *fixtures.Test, name string, routing *rov1.IstioTraffi
 	return ro
 }
 
-// newIstioRouter builds the router for a Rollout as the Rollout controller
-// does, with the dynamic client of the test and a recorder that keeps the
-// events. It has no listers, so every read is a GET.
-func newIstioRouter(s *fixtures.Test, ro *rov1.Rollout) (*istio.Reconciler, *fixtures.RecordedEvents) {
-	return newIstioRouterWith(s.DynamicClient(), ro)
-}
-
-// newIstioRouterWith is newIstioRouter with another client than the test's.
+// newIstioRouterWith builds the router for a Rollout as the Rollout controller
+// does, with this client and a recorder that keeps the events. It has no
+// listers, so every read is a GET. The tests give it a client that records
+// the writes sent through it, or one that acts as a user the API server
+// refuses.
 func newIstioRouterWith(client dynamic.Interface, ro *rov1.Rollout) (*istio.Reconciler, *fixtures.RecordedEvents) {
 	events := &fixtures.RecordedEvents{}
 	return istio.NewReconciler(ro, client, events, nil, nil, nil), events
@@ -204,7 +201,8 @@ func istioHTTPRoutes(s *fixtures.Test, name string) []string {
 }
 
 // istioVersions is the resourceVersion of each of these VirtualServices: what
-// tells whether one was written.
+// tells whether one was changed. It does not tell whether an update was sent:
+// the API server stores nothing for an update that changes nothing.
 func istioVersions(s *fixtures.Test, names ...string) []string {
 	s.T().Helper()
 	var versions []string
@@ -221,58 +219,105 @@ func istioVersions(s *fixtures.Test, names ...string) []string {
 // recorded. A VirtualService that is not there is an error and a Warning.
 func TestIstioRouterSetsWeightsInItsVirtualServices(t *testing.T) {
 	s := newIstioRouterTest(t)
-	s.ApplyManifests(istioVirtualService("vsvc-a", istioRouteStableCanary) + istioVirtualService("vsvc-b", istioRouteStableCanary))
+	defer s.ReportPanic()
+	namedRoutes := func(name string) string {
+		return fmt.Sprintf(`
+  - name: %s
+    route:
+    - destination:
+        host: stable
+      weight: 100
+    - destination:
+        host: canary
+      weight: 0
+  - name: another
+    route:
+    - destination:
+        host: stable
+      weight: 100
+    - destination:
+        host: canary
+      weight: 0`, name)
+	}
+	s.ApplyManifests(istioVirtualService("vsvc-a", istioRouteStableCanary) + istioVirtualService("vsvc-b", istioRouteStableCanary) +
+		istioVirtualService("vsvc-c", namedRoutes("route-c")) + istioVirtualService("vsvc-d", namedRoutes("route-d")))
+	client, writes := s.RecordingDynamicClient()
 
 	both := istioRouterRollout(s, "weights", &rov1.IstioTrafficRouting{VirtualServices: []rov1.IstioVirtualService{{Name: "vsvc-a"}, {Name: "vsvc-b"}}})
-	router, events := newIstioRouter(s, both)
+	router, events := newIstioRouterWith(client, both)
 
 	require.NoError(t, router.SetWeight(10))
 	assert.Equal(t, []string{"(no name): stable 90, canary 10"}, istioHTTPRoutes(s, "vsvc-a"))
 	assert.Equal(t, []string{"(no name): stable 90, canary 10"}, istioHTTPRoutes(s, "vsvc-b"))
+	assert.Equal(t, []string{"update virtualservices/vsvc-a", "update virtualservices/vsvc-b"}, writes.Take())
 	assert.Equal(t, []string{
 		"Normal Updated VirtualService: VirtualService `vsvc-a` set to desiredWeight '10'",
 		"Normal Updated VirtualService: VirtualService `vsvc-b` set to desiredWeight '10'",
 	}, events.Take())
 
-	// The same weight again: neither object is written.
-	written := istioVersions(s, "vsvc-a", "vsvc-b")
+	// The same weight again: nothing is sent.
 	require.NoError(t, router.SetWeight(10))
-	assert.Equal(t, written, istioVersions(s, "vsvc-a", "vsvc-b"), "a VirtualService that had the weight was written")
+	assert.Empty(t, writes.Take(), "a VirtualService that had the weight was written")
+	assert.Empty(t, events.Take())
+
+	// Each VirtualService gets the weight in the routes that the Rollout names for it, and in no other.
+	ownRoutes := istioRouterRollout(s, "weights", &rov1.IstioTrafficRouting{VirtualServices: []rov1.IstioVirtualService{
+		{Name: "vsvc-c", Routes: []string{"route-c"}},
+		{Name: "vsvc-d", Routes: []string{"route-d"}},
+	}})
+	router, events = newIstioRouterWith(client, ownRoutes)
+	require.NoError(t, router.SetWeight(10))
+	assert.Equal(t, []string{"route-c: stable 90, canary 10", "another: stable 100, canary 0"}, istioHTTPRoutes(s, "vsvc-c"))
+	assert.Equal(t, []string{"route-d: stable 90, canary 10", "another: stable 100, canary 0"}, istioHTTPRoutes(s, "vsvc-d"))
+	assert.Equal(t, []string{"update virtualservices/vsvc-c", "update virtualservices/vsvc-d"}, writes.Take())
+	assert.Equal(t, []string{
+		"Normal Updated VirtualService: VirtualService `vsvc-c` set to desiredWeight '10'",
+		"Normal Updated VirtualService: VirtualService `vsvc-d` set to desiredWeight '10'",
+	}, events.Take())
+
+	// A route the VirtualService does not have: the error of the weights comes back from SetWeight as
+	// it is, and nothing is sent.
+	noSuchRoute := istioRouterRollout(s, "weights", &rov1.IstioTrafficRouting{VirtualService: &rov1.IstioVirtualService{Name: "vsvc-c", Routes: []string{"route-not-found"}}})
+	router, events = newIstioRouterWith(client, noSuchRoute)
+	assert.EqualError(t, router.SetWeight(20), "HTTP Route 'route-not-found' is not found in the defined Virtual Service.")
+	assert.Equal(t, []string{"route-c: stable 90, canary 10", "another: stable 100, canary 0"}, istioHTTPRoutes(s, "vsvc-c"))
+	assert.Empty(t, writes.Take())
 	assert.Empty(t, events.Take())
 
 	// The second VirtualService of the Rollout is not there. What the code does: the first one has
 	// the new weight by the time the second is found to be missing.
 	oneMissing := istioRouterRollout(s, "weights", &rov1.IstioTrafficRouting{VirtualServices: []rov1.IstioVirtualService{{Name: "vsvc-a"}, {Name: "vsvc-missing"}}})
-	router, events = newIstioRouter(s, oneMissing)
+	router, events = newIstioRouterWith(client, oneMissing)
 	err := router.SetWeight(20)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
 	assert.Equal(t, []string{"(no name): stable 80, canary 20"}, istioHTTPRoutes(s, "vsvc-a"))
+	assert.Equal(t, []string{"update virtualservices/vsvc-a"}, writes.Take())
 	assert.Equal(t, []string{
 		"Normal Updated VirtualService: VirtualService `vsvc-a` set to desiredWeight '20'",
 		"Warning VirtualServiceNotFound: VirtualService `vsvc-missing` not found",
 	}, events.Take())
 
 	// The only VirtualService of the Rollout is not there: an error for a weight, none for the removal
-	// of managed routes, and neither creates it.
+	// of managed routes, and neither sends anything.
 	onlyMissing := istioRouterRollout(s, "weights", &rov1.IstioTrafficRouting{VirtualService: &rov1.IstioVirtualService{Name: "vsvc-missing"}}, "by-header")
-	router, events = newIstioRouter(s, onlyMissing)
+	router, events = newIstioRouterWith(client, onlyMissing)
 	err = router.SetWeight(30)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
 	require.NoError(t, router.RemoveManagedRoutes())
+	assert.Empty(t, writes.Take())
 	assert.Equal(t, []string{
 		"Warning VirtualServiceNotFound: VirtualService `vsvc-missing` not found",
 		"Warning VirtualServiceNotFound: VirtualService `vsvc-missing` not found",
 	}, events.Take())
-	_, err = istioObject(s, istioutil.GetIstioVirtualServiceGVR(), "vsvc-missing")
-	assert.True(t, k8serrors.IsNotFound(err), "the VirtualService that was missing: %v", err)
 }
 
 // The managed routes are taken out of every VirtualService of the Rollout
 // that is there; one that is not there does not stop it.
 func TestIstioRouterRemovesManagedRoutesFromItsVirtualServices(t *testing.T) {
 	s := newIstioRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(istioVirtualService("vsvc-1", istioRouteByHeader+istioRoutePrimary+istioRouteOfTheUser) +
 		istioVirtualService("vsvc-3", istioRouteOfTheUser+istioRouteByHeader+istioRoutePrimary))
 
@@ -281,7 +326,8 @@ func TestIstioRouterRemovesManagedRoutesFromItsVirtualServices(t *testing.T) {
 		{Name: "vsvc-2", Routes: []string{"primary"}},
 		{Name: "vsvc-3", Routes: []string{"primary"}},
 	}}, "by-header")
-	router, events := newIstioRouter(s, ro)
+	client, writes := s.RecordingDynamicClient()
+	router, events := newIstioRouterWith(client, ro)
 
 	require.NoError(t, router.RemoveManagedRoutes())
 
@@ -293,16 +339,16 @@ func TestIstioRouterRemovesManagedRoutesFromItsVirtualServices(t *testing.T) {
 		`of-the-user: stable 100 match [{"uri":{"prefix":"/api"}}]`,
 		"primary: stable 100, canary 0",
 	}, istioHTTPRoutes(s, "vsvc-3"))
+	assert.Equal(t, []string{"update virtualservices/vsvc-1", "update virtualservices/vsvc-3"}, writes.Take())
 	assert.Equal(t, []string{
 		"Normal Updated VirtualService: VirtualService `vsvc-1` removed all managed routes.",
 		"Warning VirtualServiceNotFound: VirtualService `vsvc-2` not found",
 		"Normal Updated VirtualService: VirtualService `vsvc-3` removed all managed routes.",
 	}, events.Take())
 
-	// Again, with nothing left to remove: nothing is written.
-	written := istioVersions(s, "vsvc-1", "vsvc-3")
+	// Again, with nothing left to remove: nothing is sent.
 	require.NoError(t, router.RemoveManagedRoutes())
-	assert.Equal(t, written, istioVersions(s, "vsvc-1", "vsvc-3"), "a VirtualService without managed routes was written")
+	assert.Empty(t, writes.Take(), "a VirtualService without managed routes was written")
 	assert.Equal(t, []string{"Warning VirtualServiceNotFound: VirtualService `vsvc-2` not found"}, events.Take())
 }
 
@@ -312,6 +358,7 @@ func TestIstioRouterRemovesManagedRoutesFromItsVirtualServices(t *testing.T) {
 // weights, and with the other fields of the other routes left as they were.
 func TestIstioRouterWritesHeaderAndMirrorRoutes(t *testing.T) {
 	s := newIstioRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(`
 ---
 apiVersion: networking.istio.io/v1alpha3
@@ -387,13 +434,12 @@ spec:
 	mirrorStep := &rov1.SetMirrorRoute{Name: "mirror-1", Match: []rov1.RouteMatch{{Method: &rov1.StringMatch{Exact: "GET"}}}}
 
 	// By subset.
-	rule, err := istioObject(s, istioutil.GetIstioDestinationRuleGVR(), "rule")
-	require.NoError(t, err)
+	client, writes := s.RecordingDynamicClient()
 	bySubset := istioRouterRollout(s, "routes", &rov1.IstioTrafficRouting{
 		VirtualService:  &rov1.IstioVirtualService{Name: "vsvc-by-subset"},
 		DestinationRule: &rov1.IstioDestinationRule{Name: "rule", CanarySubsetName: "canary-subset", StableSubsetName: "stable-subset"},
 	}, "by-header", "mirror-1")
-	router, events := newIstioRouter(s, bySubset)
+	router, events := newIstioRouterWith(client, bySubset)
 
 	require.NoError(t, router.SetHeaderRoute(headerStep))
 	assert.Equal(t, []string{
@@ -407,20 +453,19 @@ spec:
 		"mirror-1: the-host/stable-subset 100, the-host/canary-subset no weight" + getRequests + " mirror the-host/canary-subset 100%",
 		"(no name): the-host/stable-subset 100, the-host/canary-subset 0",
 	}, istioHTTPRoutes(s, "vsvc-by-subset"))
+	// One write for each call, to the VirtualService: the DestinationRule is read for its host and
+	// not written.
+	assert.Equal(t, []string{"update virtualservices/vsvc-by-subset", "update virtualservices/vsvc-by-subset"}, writes.Take())
 	assert.Equal(t, []string{
 		"Normal Updated VirtualService: VirtualService `vsvc-by-subset` set headerRoute 'by-header'",
 		"Normal Updated VirtualService: VirtualService `vsvc-by-subset` set mirrorRoute 'mirror-1'",
 	}, events.Take())
 
-	ruleNow, err := istioObject(s, istioutil.GetIstioDestinationRuleGVR(), "rule")
-	require.NoError(t, err)
-	assert.Equal(t, rule.GetResourceVersion(), ruleNow.GetResourceVersion(), "the DestinationRule was written")
-
 	// With ports and with fields the router knows nothing of.
 	withMore := istioRouterRollout(s, "routes", &rov1.IstioTrafficRouting{
 		VirtualService: &rov1.IstioVirtualService{Name: "vsvc-with-more", Routes: []string{"primary"}},
 	}, "by-header", "mirror-1")
-	router, events = newIstioRouter(s, withMore)
+	router, events = newIstioRouterWith(client, withMore)
 	const (
 		primary   = "primary: stable:8443 100, canary:8443 0 also retries"
 		secondary = "secondary: stable:8443 100, canary:8443 0 also corsPolicy, retries"
@@ -456,6 +501,10 @@ spec:
 		secondary,
 	}, istioHTTPRoutes(s, "vsvc-with-more"))
 	assert.Equal(t, secondaryBefore, istioHTTPRouteNamed(s, "vsvc-with-more", "secondary"), "a route the router has nothing to do with is not as it was")
+	assert.Equal(t, []string{
+		"update virtualservices/vsvc-with-more", "update virtualservices/vsvc-with-more",
+		"update virtualservices/vsvc-with-more", "update virtualservices/vsvc-with-more",
+	}, writes.Take())
 	assert.Equal(t, []string{
 		"Normal Updated VirtualService: VirtualService `vsvc-with-more` set headerRoute 'by-header'",
 		"Normal Updated VirtualService: VirtualService `vsvc-with-more` set mirrorRoute 'mirror-1'",
@@ -523,6 +572,7 @@ func istioRule(s *fixtures.Test, name string) string {
 // and a Warning.
 func TestIstioRouterWritesTheHashesIntoItsDestinationRule(t *testing.T) {
 	s := newIstioRouterTest(t)
+	defer s.ReportPanic()
 	// The controller looks up the Rollout that a DestinationRule says it is managed by, and takes the
 	// hashes out again when there is none. So there is one for each rule, of an instance no controller
 	// serves.
@@ -612,7 +662,8 @@ spec:
 	}
 
 	// A rule with fields the router knows nothing of.
-	router, events := newIstioRouter(s, bySubset("by-subset", "rule"))
+	client, writes := s.RecordingDynamicClient()
+	router, events := newIstioRouterWith(client, bySubset("by-subset", "rule"))
 	before, err := istioObject(s, istioutil.GetIstioDestinationRuleGVR(), "rule")
 	require.NoError(t, err)
 	assert.Equal(t, "managed by nobody: stable{version=v3} also trafficPolicy canary{} also trafficPolicy", istioRule(s, "rule"))
@@ -621,6 +672,7 @@ spec:
 
 	const written = "managed by by-subset: stable{rollouts-pod-template-hash=def456,version=v3} also trafficPolicy canary{rollouts-pod-template-hash=abc123} also trafficPolicy"
 	assert.Equal(t, written, istioRule(s, "rule"))
+	assert.Equal(t, []string{"update destinationrules/rule"}, writes.Take())
 	assert.Equal(t, []string{"Normal UpdatedDestinationRule: DestinationRule rule subset updated (canary: abc123, stable: def456)"}, events.Take())
 	after, err := istioObject(s, istioutil.GetIstioDestinationRuleGVR(), "rule")
 	require.NoError(t, err)
@@ -640,26 +692,28 @@ spec:
 	// The same hashes again: the object stays as it is. That is the API server's doing: the router
 	// sends a rule whose subsets have fields of their own again on every call, and records the event
 	// again (the table of the DestinationRule a Rollout wants, in rollout/trafficrouting/istio, pins
-	// that). So the events are not looked at here.
+	// that). So what is sent and recorded is not looked at here.
 	unchanged := version("rule")
 	require.NoError(t, router.UpdateHash("abc123", "def456"))
 	assert.Equal(t, unchanged, version("rule"), "a DestinationRule that had the hashes was changed")
+	writes.Take()
 
 	// A rule whose subsets have a name and labels and nothing else: the second call sends nothing.
-	router, events = newIstioRouter(s, bySubset("by-subset-plain", "rule-plain"))
+	router, events = newIstioRouterWith(client, bySubset("by-subset-plain", "rule-plain"))
 	require.NoError(t, router.UpdateHash("abc123", "def456"))
 	assert.Equal(t, "managed by by-subset-plain: stable{rollouts-pod-template-hash=def456,version=v3} canary{rollouts-pod-template-hash=abc123}", istioRule(s, "rule-plain"))
+	assert.Equal(t, []string{"update destinationrules/rule-plain"}, writes.Take())
 	assert.Equal(t, []string{"Normal UpdatedDestinationRule: DestinationRule rule-plain subset updated (canary: abc123, stable: def456)"}, events.Take())
-	unchanged = version("rule-plain")
 	require.NoError(t, router.UpdateHash("abc123", "def456"))
-	assert.Equal(t, unchanged, version("rule-plain"), "a DestinationRule that had the hashes was written")
+	assert.Empty(t, writes.Take(), "a DestinationRule that had the hashes was written")
 	assert.Empty(t, events.Take(), "an event for a call that wrote nothing")
 
 	// A DestinationRule that is not there.
-	router, events = newIstioRouter(s, bySubset("by-subset", "rule-missing"))
+	router, events = newIstioRouterWith(client, bySubset("by-subset", "rule-missing"))
 	err = router.UpdateHash("abc123", "def456")
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
+	assert.Empty(t, writes.Take())
 	assert.Equal(t, []string{"Warning DestinationRuleNotFound: DestinationRule `rule-missing` not found"}, events.Take())
 }
 
@@ -670,6 +724,7 @@ spec:
 // read, and then as one that may do nothing.
 func TestIstioRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	s := newIstioRouterTest(t)
+	defer s.ReportPanic()
 	s.ApplyManifests(istioVirtualService("vsvc", istioRouteByHeader+istioRoutePrimary) + `
 ---
 apiVersion: networking.istio.io/v1alpha3
@@ -749,7 +804,7 @@ spec:
 	refused("the hashes, the read", router.UpdateHash("abc123", "def456"), "")
 	assert.Empty(t, events.Take())
 
-	assert.Equal(t, written, istioVersions(s, "vsvc"), "the VirtualService was written")
+	assert.Equal(t, written, istioVersions(s, "vsvc"), "the VirtualService was changed")
 	assert.Equal(t, routesBefore, istioHTTPRoutes(s, "vsvc"))
 	assert.Equal(t, ruleBefore, istioRule(s, "rule"))
 }

@@ -1479,8 +1479,14 @@ rollout/trafficrouting/istio:
   # rollout/trafficrouting/istio/controller_test.go
   TestGetReferencedVirtualServices:
     scenario: test/e2e:TestRolloutInvalidSpec
+    note: >-
+      The old test had the VirtualService read with a GET, as the controller
+      reads it before its informer has synced; on the cluster it is read from
+      the informer's cache. The message is the same.
   TestGetReferencedMultipleVirtualServices:
     scenario: test/e2e:TestRolloutInvalidSpec
+    note: >-
+      As TestGetReferencedVirtualServices: the read is from the cache here.
   TestSyncDestinationRule:
     scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule, test/e2e:TestIstioPutsBackWhatIsChangedByHand
     covered: test/e2e:TestIstioSubsetSplit, test/e2e:TestIstioDestinationRuleCleanupConflict
@@ -1490,12 +1496,17 @@ rollout/trafficrouting/istio:
       rule whose Rollout names it is left as it is and makes the Rollout
       reconcile: the first new test shows it left, the second shows the
       reconcile by what it puts back. What the old test asserted was a count of
-      calls and a flag.
+      calls and a flag. That the Rollout is not enqueued after a rule was
+      cleaned is asserted by nothing: it has no outcome of its own.
   TestRun:
     dropped: >-
-      It asserts nothing: it starts Run and cancels its context. Every run of
-      the tests on a cluster with the Istio CRDs runs this code, and fails as a
-      whole when the controller does not start or does not stop.
+      It asserts nothing: it starts Run and cancels its context, and fails only
+      if Run never returns. Every run of the tests on a cluster with the Istio
+      CRDs starts this controller, and TestIstioSubsetSplit,
+      TestIstioDestinationRuleCleanupConflict and
+      TestIstioPutsBackWhatIsChangedByHand need its workers. That Run returns
+      once its context is cancelled is asserted by nothing afterwards: the e2e
+      harness waits for the Rollout controller to stop, not for this one.
   # rollout/trafficrouting/istio/istio_test.go
   TestHttpReconcileWeightsBaseCase:
     unit: rollout/trafficrouting/istio:TestHttpReconcileWeightsBaseCase
@@ -1534,9 +1545,10 @@ rollout/trafficrouting/istio:
     note: >-
       The old test counted one update call and did not read the object. The
       table says that there is something to write and what; the component test
-      has one event per VirtualService and the object as written.
+      has the update that was sent, its event and the object as it was stored.
   TestTlsReconcileUpdateVirtualService:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    covered: test/e2e:TestIstioHostSplitOnlyTls
   TestTcpReconcileUpdateVirtualService:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
   TestReconcileNoChanges:
@@ -1544,10 +1556,11 @@ rollout/trafficrouting/istio:
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
     note: >-
       No update call, in the old test. The table says there is nothing to write;
-      in the component test the resourceVersion of the object is the same after
-      the call.
+      in the component test the router's client records the writes it sends, and
+      there is none.
   TestReconcileVirtualServiceExperimentStep:
     unit: rollout/trafficrouting/istio:TestWeightsOfAnExperimentInAVirtualService
+    covered: test/e2e:TestIstioHostSplitExperimentStep
   TestHostSplitExperimentStep:
     unit: rollout/trafficrouting/istio:TestWeightsOfAnExperimentInAVirtualService
   TestHostSplitExperimentStepMultipleServicesRemoved:
@@ -1564,24 +1577,35 @@ rollout/trafficrouting/istio:
     unit: rollout/trafficrouting/istio:TestTcpReconcileInvalidVsvc
   TestReconcileInvalidValidation:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
-    scenario: test/e2e:TestRolloutInvalidSpec
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices, test/e2e:TestRolloutInvalidSpec
   TestTlsReconcileInvalidValidation:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestTcpReconcileInvalidValidation:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestReconcileVirtualServiceNotFound:
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestReconcileAmbiguousRoutes:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
+    note: >-
+      The table has each error of the weights, from the function SetWeight calls
+      for them. That SetWeight hands such an error back as it is, and sends
+      nothing, is one step of the component test, with the error of a route that
+      is not there.
   TestTlsReconcileAmbiguousRoutes:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestTcpReconcileAmbiguousRoutes:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestHttpReconcileInferredSingleRoute:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestTlsReconcileInferredSingleRoute:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    covered: test/e2e:TestIstioHostSplitOnlyTls
   TestTcpReconcileInferredSingleRoute:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
   TestReconcileInferredSingleRoute:
@@ -1615,6 +1639,7 @@ rollout/trafficrouting/istio:
     scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
   TestUpdateHashWithAdditionalDestinations:
     unit: rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+    covered: test/e2e:TestIstioSubsetSplitExperimentStep
   TestMultipleVirtualServiceConfigured:
     unit: rollout/trafficrouting/istio:TestMultipleVirtualServiceConfigured
   TestMultipleVirtualServiceReconcileWeightsBaseCase:
@@ -1626,10 +1651,12 @@ rollout/trafficrouting/istio:
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestMultipleVirtualServiceReconcileInvalidValidation:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestMultipleVirtualServiceReconcileVirtualServiceNotFound:
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestMultipleVirtualServiceReconcileAmbiguousRoutes:
     unit: rollout/trafficrouting/istio:TestWeightsOfAVirtualService
+    scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestMultipleVirtualServiceReconcileInferredSingleRoute:
     scenario: test/e2e:TestIstioRouterSetsWeightsInItsVirtualServices
   TestHttpReconcileMirrorRoute:
@@ -1661,7 +1688,8 @@ rollout/trafficrouting/istio:
   TestUpdateHashNoReadyReplicaSets:
     unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
   TestUpdateHashReadyReplicaSets:
-    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets
+    unit: rollout/trafficrouting/istio:TestDestinationRuleSwitchWaitsForItsReplicaSets, rollout/trafficrouting/istio:TestDestinationRuleARolloutWants
+    scenario: test/e2e:TestIstioRouterWritesTheHashesIntoItsDestinationRule
   TestGetHttpRouteIndexesToPatch:
     unit: rollout/trafficrouting/istio:TestGetHttpRouteIndexesToPatch
   TestUpdateHashAbortScenarios:
@@ -1689,8 +1717,15 @@ rollout/trafficrouting/istio:
     unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
   TestRemoveManagedRoutesWithInvalidHTTPRoutes:
     unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+    note: >-
+      The error is asserted of the function that finds it. That
+      RemoveManagedRoutes passes it on is one line that no test executes any
+      more: an API server with the Istio CRDs refuses a VirtualService whose
+      http is no list of routes, so a cluster cannot get there.
   TestRemoveManagedRoutesWithInvalidManagedRouteEntries:
     unit: rollout/trafficrouting/istio:TestManagedRoutesTakenOutOfAVirtualService
+    note: >-
+      As TestRemoveManagedRoutesWithInvalidHTTPRoutes.
   TestRemoveManagedRoutesReturnsGetError:
     scenario: test/e2e:TestIstioRouterReturnsWhatTheAPIServerRefuses
     note: >-

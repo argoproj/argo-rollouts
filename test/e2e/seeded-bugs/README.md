@@ -417,3 +417,59 @@ the `killmatrix` baseline.
 | `ro-44-waiting-for-scaledown-inverted` | `rollout/sync.go` | A Rollout counts as waiting for a scale-down when an old ReplicaSet has no deadline. |
 | `ro-45-progressing-message-inverted` | `rollout/sync.go` | The Progressing condition names the Rollout where it should name the new ReplicaSet. |
 | `ro-46-duration-metric-counted-before-the-status-write` | `rollout/sync.go` | The duration of an update that has ended is counted in the metric before the status that records the end is written, so an end whose write fails is counted again in every pass that finds it. |
+
+## The patches for the Istio traffic router (`ist-*`)
+
+These were written when the unit tests of `rollout/trafficrouting/istio` that
+ran the router and its controller on a fake dynamic client were replaced. As
+for the rollout controller, they were not chosen: 40 blocks of code were drawn
+at random from the 551 blocks of the package that the 66 unit tests which go
+execute, and one mistake was written into each. One block gave none, the
+return at the end of a constructor, so there are 39.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/trafficrouting/istio-seeded-bugs.md`. They have no
+result in the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `ist-01-rule-of-a-deleted-rollout-is-an-error` | `rollout/trafficrouting/istio/controller.go` | A DestinationRule whose Rollout is gone is not cleaned: the sync ends in an error. |
+| `ist-02-destinations-deleted-in-ascending-order` | `rollout/trafficrouting/istio/istio.go` | Destinations that are no longer wanted are deleted lowest index first, so the second deletion hits the wrong one. |
+| `ist-03-route-found-by-another-name` | `rollout/trafficrouting/istio/istio.go` | The route a name stands for is the first one with another name. |
+| `ist-04-one-named-tls-route-is-taken-as-none` | `rollout/trafficrouting/istio/istio.go` | With one TLS route named in the Rollout, the first TLS route of the VirtualService gets the weights whatever it matches. |
+| `ist-05-one-matching-tls-route-is-not-enough` | `rollout/trafficrouting/istio/istio.go` | A TLS route of the Rollout that matches exactly one route of the VirtualService is reported as not found. |
+| `ist-06-only-the-first-matching-tls-route` | `rollout/trafficrouting/istio/istio.go` | Of several TLS routes that match, only the first gets the weights. |
+| `ist-07-single-tcp-route-not-inferred` | `rollout/trafficrouting/istio/istio.go` | A VirtualService with one TCP route and none named in the Rollout gets no weights in it. |
+| `ist-08-one-matching-tcp-route-is-not-enough` | `rollout/trafficrouting/istio/istio.go` | A TCP route of the Rollout that matches exactly one route of the VirtualService is reported as not found. |
+| `ist-09-only-the-first-tcp-route-is-searched` | `rollout/trafficrouting/istio/istio.go` | A TCP route is looked for in the first TCP route of the VirtualService only. |
+| `ist-10-two-tls-routes-are-not-ambiguous` | `rollout/trafficrouting/istio/istio.go` | Two TLS routes and none named in the Rollout is accepted; the first gets the weights. |
+| `ist-11-first-tcp-route-not-validated` | `rollout/trafficrouting/istio/istio.go` | The destinations of the first TCP route that gets the weights are not checked for the stable and the canary Service. |
+| `ist-12-new-destination-index-off-by-one` | `rollout/trafficrouting/istio/istio.go` | A destination that is to be appended is looked up where there is none. |
+| `ist-13-mirror-ignores-the-destinationrule-host` | `rollout/trafficrouting/istio/istio.go` | The mirror of a mirror route is the canary Service and not the host of the DestinationRule. |
+| `ist-14-no-http-routes-are-returned` | `rollout/trafficrouting/istio/istio.go` | The HTTP routes of a VirtualService are read as none, where the port and the weights for a header or mirror route are looked up. |
+| `ist-15-tls-patch-lands-in-the-first-route` | `rollout/trafficrouting/istio/istio.go` | A TLS route that got new weights is stored in place of the first TLS route. |
+| `ist-16-tcp-patch-stored-among-the-tls-routes` | `rollout/trafficrouting/istio/istio.go` | A TCP route that got new weights is stored into the list of TLS routes. |
+| `ist-17-mirror-copies-the-route-without-its-name` | `rollout/trafficrouting/istio/istio.go` | The route whose destinations and port a header or mirror route takes over is looked for without the names the Rollout gives. |
+| `ist-18-tcp-patch-lands-in-the-first-route` | `rollout/trafficrouting/istio/istio.go` | A TCP route that got new weights is stored in place of the first TCP route. |
+| `ist-19-removeroute-writes-back-all-routes` | `rollout/trafficrouting/istio/istio.go` | Taking a route out of a VirtualService leaves it in. |
+| `ist-20-managed-and-other-routes-swapped` | `rollout/trafficrouting/istio/istio.go` | The routes named in managedRoutes are taken for the routes of the user. |
+| `ist-21-removal-passes-over-a-failed-read` | `rollout/trafficrouting/istio/istio.go` | A VirtualService that could not be read is passed over like one that is not there when the managed routes are removed. |
+| `ist-22-no-event-for-removed-managed-routes` | `rollout/trafficrouting/istio/istio.go` | No event says that the managed routes were removed. |
+| `ist-23-weights-go-to-managed-routes-that-are-no-mirror` | `rollout/trafficrouting/istio/istio.go` | A weight is set in the managed routes that are no mirror routes, and not in the mirror routes. |
+| `ist-24-a-single-step-route-is-not-removed` | `rollout/trafficrouting/istio/istio.go` | The step routes of a Rollout with one step are not removed. |
+| `ist-25-removed-mirror-step-route-counts-as-failed` | `rollout/trafficrouting/istio/istio.go` | A mirror step route that was taken out counts as a failure, and nothing is written for it. |
+| `ist-26-every-http-route-weighted-by-the-first` | `rollout/trafficrouting/istio/istio.go` | The new weights of every HTTP route are worked out from the destinations of the first one. |
+| `ist-27-experiment-weight-added-to-stable` | `rollout/trafficrouting/istio/istio.go` | The weight of an experiment is added to the stable weight instead of taken from it. |
+| `ist-28-additional-subsets-not-taken-from-stable` | `rollout/trafficrouting/istio/istio.go` | The weights of the additional subsets are not taken from the stable weight. |
+| `ist-29-existing-experiment-destination-added-again` | `rollout/trafficrouting/istio/istio.go` | An experiment destination that is in the route already is appended a second time. |
+| `ist-30-new-destination-overwrites-the-last-one` | `rollout/trafficrouting/istio/istio.go` | A new experiment destination takes the place of the last destination of the route. |
+| `ist-31-host-cut-at-a-dash` | `rollout/trafficrouting/istio/istio.go` | A destination host is cut at its first dash, not at its first dot, before it is compared with the Services. |
+| `ist-32-invalid-http-routes-are-no-error` | `rollout/trafficrouting/istio/istio.go` | HTTP routes that do not fit the Rollout are no error: nothing is written and nothing is said. |
+| `ist-33-tls-routes-validated-without-the-rollouts` | `rollout/trafficrouting/istio/istio.go` | The TLS routes are validated as if the Rollout named none. |
+| `ist-34-tcp-routes-validated-without-the-rollouts` | `rollout/trafficrouting/istio/istio.go` | The TCP routes are validated as if the Rollout named none. |
+| `ist-35-event-for-a-destinationrule-that-was-not-written` | `rollout/trafficrouting/istio/istio.go` | UpdatedDestinationRule is recorded when the rule was not written, and not when it was. |
+| `ist-36-subsets-of-no-experiment-are-kept-without-a-hash` | `rollout/trafficrouting/istio/istio.go` | A subset that belongs to no experiment is kept with an empty hash, and the subset of an experiment is removed. |
+| `ist-37-tls-routes-that-are-there-are-not-found` | `rollout/trafficrouting/istio/istio.go` | The TLS routes of a VirtualService that has some are reported as not there. |
+| `ist-38-header-route-not-put-in-order` | `rollout/trafficrouting/istio/istio.go` | A header route stays where it was appended, after the routes it should come before. |
+| `ist-39-empty-match-values-are-written-and-set-ones-are-not` | `rollout/trafficrouting/istio/istio.go` | The exact, regex and prefix of a header match are written when they are empty and left out when they are set. |

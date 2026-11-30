@@ -129,6 +129,23 @@ spec:
         host: canary
       weight: 0`
 
+	// twoRoutesForOnePort is a VirtualService with two routes of that kind, "tls" or "tcp", that both
+	// match port 3000.
+	twoRoutesForOnePort := func(kind string) string {
+		const route = `
+  - match:
+    - port: 3000
+    route:
+    - destination:
+        host: stable
+      weight: 100
+    - destination:
+        host: canary
+      weight: 0`
+		return "apiVersion: networking.istio.io/v1alpha3\nkind: VirtualService\nmetadata:\n  name: vsvc\n  namespace: default\nspec:\n  hosts:\n  - istio-rollout.dev.argoproj.io\n  " +
+			kind + ":" + route + route
+	}
+
 	tests := []struct {
 		name    string
 		vsvc    string
@@ -155,6 +172,26 @@ spec:
 			name: "the TCP route for the port that is named",
 			vsvc: regularTcpVsvc, rollout: rolloutWithTcpRoutes("stable", "canary", "vsvc", tcpPort(3000)), weight: 10,
 			want: map[string]string{"tcp #0": "stable 90, canary 10"},
+		},
+		{
+			name: "the TLS route for the port that is named, when it is not the first",
+			vsvc: regularTlsVsvc, rollout: rolloutWithTlsRoutes("stable", "canary", "vsvc", port(3001)), weight: 10,
+			want: map[string]string{"tls #1": "stable 90, canary 10"},
+		},
+		{
+			name: "the TCP route for the port that is named, when it is not the first",
+			vsvc: regularTcpVsvc, rollout: rolloutWithTcpRoutes("stable", "canary", "vsvc", tcpPort(3001)), weight: 10,
+			want: map[string]string{"tcp #1": "stable 90, canary 10"},
+		},
+		{
+			name: "every TLS route that matches the port that is named",
+			vsvc: twoRoutesForOnePort("tls"), rollout: rolloutWithTlsRoutes("stable", "canary", "vsvc", port(3000)), weight: 10,
+			want: map[string]string{"tls #0": "stable 90, canary 10", "tls #1": "stable 90, canary 10"},
+		},
+		{
+			name: "every TCP route that matches the port that is named",
+			vsvc: twoRoutesForOnePort("tcp"), rollout: rolloutWithTcpRoutes("stable", "canary", "vsvc", tcpPort(3000)), weight: 10,
+			want: map[string]string{"tcp #0": "stable 90, canary 10", "tcp #1": "stable 90, canary 10"},
 		},
 
 		// A VirtualService that has the weights already is not written.
@@ -257,6 +294,16 @@ spec:
 			wantErr: NoTcpRouteFoundError,
 		},
 		{
+			name: "the TLS route for the port that is named does not go to the canary Service",
+			vsvc: regularTlsVsvc, rollout: rolloutWithTlsRoutes("stable", "another-canary", "vsvc", port(3000)),
+			wantErr: "Canary Service 'another-canary' not found in route",
+		},
+		{
+			name: "the TCP route for the port that is named does not go to the stable Service",
+			vsvc: regularTcpVsvc, rollout: rolloutWithTcpRoutes("another-stable", "canary", "vsvc", tcpPort(3000)),
+			wantErr: "Stable Service 'another-stable' not found in route",
+		},
+		{
 			name: "two HTTP routes and none named",
 			vsvc: regularVsvc, rollout: rolloutWithHttpRoutes("stable", "canary", "vsvc", nil),
 			wantErr: ambiguousHTTPRoutes,
@@ -284,14 +331,21 @@ spec:
 			r := &Reconciler{rollout: tt.rollout}
 			entry := virtualServiceOf(tt.rollout, tt.entry)
 
-			after, modified, err := r.reconcileVirtualService(before, entry.Routes, entry.TLSRoutes, entry.TCPRoutes, tt.weight, tt.extra...)
+			// applyWeight is what SetWeight calls between reading the VirtualService and writing it.
+			after, modified, err := r.applyWeight(entry, before, tt.weight, tt.extra...)
 
 			assert.Equal(t, untouched, before, "the object that was passed in is changed")
 			if tt.wantErr != "" {
 				assert.EqualError(t, err, tt.wantErr)
+				assert.Nil(t, after, "an object although it failed")
+				assert.False(t, modified, "something to write although it failed")
 				return
 			}
 			require.NoError(t, err)
+			if !modified {
+				require.Nil(t, after, "an object although there is nothing to write")
+				after = before
+			}
 			want := routesOf(t, before)
 			for route, destinations := range tt.want {
 				require.Contains(t, want, route, "the test names a route the VirtualService does not have")
@@ -335,8 +389,12 @@ func TestWeightsOfAnExperimentInAVirtualService(t *testing.T) {
 	}
 	vsvc := unstructuredutil.StrToUnstructuredUnsafe(regularVsvc)
 	for _, step := range steps {
-		after, modified, err := r.reconcileVirtualService(vsvc, []string{"primary"}, nil, nil, 10, step.extra...)
+		after, modified, err := r.applyWeight(virtualServiceOf(ro, 0), vsvc, 10, step.extra...)
 		require.NoError(t, err, step.name)
+		if !modified {
+			require.Nil(t, after, "%s: an object although there is nothing to write", step.name)
+			after = vsvc
+		}
 		routes := routesOf(t, after)
 		assert.Equal(t, step.wantPrimary, routes["http primary"], step.name)
 		assert.Equal(t, "stable 100, canary 0", routes["http secondary"], "%s: the route that is not named", step.name)

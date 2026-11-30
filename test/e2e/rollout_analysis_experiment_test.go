@@ -760,7 +760,11 @@ status:
 	w.ApplyManifests(run("refused-once", ""))
 	w.WaitForAnalysisRunGone("refused-once")
 	assert.Equal(t, 1, refused.Hits(), "the fault was never hit: the test has shown nothing")
-	assert.GreaterOrEqual(t, controllerCalls(s, "delete", "analysisruns", "refused-once", http.StatusOK), 1)
+	// A call is recorded when its answer has come back to the controller. The run can be seen to be
+	// gone a moment before that.
+	w.WaitFor("the delete that went through to be recorded", func(*fixtures.When) bool {
+		return controllerCalls(s, "delete", "analysisruns", "refused-once", http.StatusOK) >= 1
+	})
 }
 
 // TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed: the controller

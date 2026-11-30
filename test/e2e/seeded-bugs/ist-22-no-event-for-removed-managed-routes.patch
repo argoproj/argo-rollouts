@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..976cc2fb 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1672,7 +1672,6 @@ func (r *Reconciler) RemoveManagedRoutes() error {
+ 			_, err = client.Update(ctx, istioVirtualService, metav1.UpdateOptions{})
+ 			if err == nil {
+ 				r.log.Debugf("Updated VirtualService: %s", istioVirtualService)
+-				r.recorder.Eventf(r.rollout, record.EventOptions{EventReason: "Updated VirtualService"}, "VirtualService `%s` removed all managed routes.", vsvcName)
+ 			} else {
+ 				return fmt.Errorf("[RemoveManagedRoutes] failed to update kubernetes virtual service: %w", err)
+ 			}

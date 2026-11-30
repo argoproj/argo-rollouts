@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..eaafe411 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1127,7 +1127,7 @@ func getTcpRouteIndexesToPatch(tcpRoutes []v1alpha1.TCPRoute, istioTcpRoutes []V
+ 	var routeIndexesToPatch []int
+ 	for _, tcpRoute := range tcpRoutes {
+ 		routeIndices := searchTcpRoute(tcpRoute, istioTcpRoutes)
+-		if len(routeIndices) > 0 {
++		if len(routeIndices) > 1 {
+ 			for _, routeIndex := range routeIndices {
+ 				routeIndexesToPatch = append(routeIndexesToPatch, routeIndex)
+ 			}

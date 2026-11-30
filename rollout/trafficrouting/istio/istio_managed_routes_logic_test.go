@@ -474,6 +474,26 @@ func TestHeaderAndMirrorRoutesOfAVirtualService(t *testing.T) {
 			},
 		},
 		{
+			// What the code does, as in the chain of the route without a name: the mirror routes are the
+			// only routes SetWeight looks for by name.
+			name:    "one route with a name and none named in the Rollout: once there is a mirror route, a weight is set in the mirror route and not in the route itself",
+			rollout: withManagedRoutes(rolloutWithHttpRoutes("stable", "canary", "vsvc", nil), "mirror-1"),
+			vsvc:    oneNamedRouteVsvc,
+			changes: []change{
+				{weight: weight(10), want: []string{
+					"the-only-one: stable 90, canary 10",
+				}},
+				{mirror: mirror("mirror-1", "GET", 0), want: []string{
+					"mirror-1: stable 90, canary 10" + getRequests + " mirror canary 100%",
+					"the-only-one: stable 90, canary 10",
+				}},
+				{weight: weight(40), want: []string{
+					"mirror-1: stable 60, canary 40" + getRequests + " mirror canary 100%",
+					"the-only-one: stable 90, canary 10",
+				}},
+			},
+		},
+		{
 			name:    "a VirtualService without http routes takes neither a header route nor a mirror route",
 			rollout: withManagedRoutes(rolloutWithTlsRoutes("stable", "canary", "vsvc", []v1alpha1.TLSRoute{{Port: 3000}}), "by-header", "mirror-1"),
 			vsvc:    singleRouteTlsVsvc,

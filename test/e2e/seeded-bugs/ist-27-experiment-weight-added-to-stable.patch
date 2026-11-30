@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..e7dfa4bc 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -227,7 +227,7 @@ func processRoutes(routeType string, routeIdx int, destinations []VirtualService
+ 	// handle additional destinations weight distribution
+ 	for _, dest := range additionalDestinations {
+ 		svcToDest[dest.ServiceName] = dest
+-		stableWeight -= int64(dest.Weight)
++		stableWeight += int64(dest.Weight)
+ 	}
+ 
+ 	// update stable weights when taking into account additional subset DestinationRule weights

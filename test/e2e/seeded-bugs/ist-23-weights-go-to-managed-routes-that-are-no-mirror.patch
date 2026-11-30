@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..8c8718d1 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -168,7 +168,7 @@ func (r *Reconciler) generateVirtualServicePatches(rolloutVsvcRouteNames []strin
+ 	// managedRoutes field on the rollout object so that we can update the Istio mirror upon set weight calls
+ 	if r.rollout.Spec.Strategy.Canary.TrafficRouting != nil && r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes != nil {
+ 		for _, httpRoute := range httpRoutes {
+-			if httpRoute.Mirror != nil {
++			if httpRoute.Mirror == nil {
+ 				for _, managedRoute := range r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
+ 					//Make sure we only add mirror routes from the managedRoutes field to the list of routes to update for setWeight
+ 					if managedRoute.Name == httpRoute.Name {

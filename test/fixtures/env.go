@@ -481,7 +481,9 @@ func (e *Test) FailControllerCalls(fault Fault) *InjectedFault {
 }
 
 // ControllerWrites returns the writes the controller has made, or tried to
-// make, to the API server in this test's namespace since the test began.
+// make, to the API server in this test's namespace since the test began. A
+// write is in the list once its answer has come back to the controller; what
+// it did to the object can be seen on the cluster a moment before that.
 func (e *Test) ControllerWrites() []APICall {
 	e.t.Helper()
 	RequireInProcessController(e.t)

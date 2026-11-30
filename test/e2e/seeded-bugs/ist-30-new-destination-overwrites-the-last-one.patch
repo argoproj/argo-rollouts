@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..bfb0b1a5 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -268,7 +268,7 @@ func processRoutes(routeType string, routeIdx int, destinations []VirtualService
+ 	// Add new destinations for experiment services which don't exist yet.
+ 	// Iterate the services in a deterministic (sorted) order so the resulting
+ 	// destination ordering does not depend on Go's randomized map iteration.
+-	idx := len(destinations)
++	idx := len(destinations) - 1
+ 	newHosts := make([]string, 0, len(svcToDest))
+ 	for host := range svcToDest {
+ 		newHosts = append(newHosts, host)

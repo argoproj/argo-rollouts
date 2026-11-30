@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..053f4779 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1504,7 +1504,7 @@ func removeRoute(istioVirtualService *unstructured.Unstructured, routeName strin
+ 			newVsRoutes = append(newVsRoutes, route)
+ 		}
+ 	}
+-	if err := unstructured.SetNestedSlice(istioVirtualService.Object, newVsRoutes, "spec", Http); err != nil {
++	if err := unstructured.SetNestedSlice(istioVirtualService.Object, vsRoutes, "spec", Http); err != nil {
+ 		return fmt.Errorf("[removeRoute] failed to set http routes on virtual service: %w", err)
+ 	}
+ 	return nil
