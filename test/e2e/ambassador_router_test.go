@@ -116,7 +116,7 @@ func ambassadorMapping(s *fixtures.Test, name string) string {
 	return text
 }
 
-func weightEvent(weight int) string {
+func ambassadorWeightEvent(weight int) string {
 	return fmt.Sprintf("Normal CanaryMappingWeightUpdate: Set canary mapping weight to %d", weight)
 }
 
@@ -135,17 +135,17 @@ func TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping(t *testing.T) 
 	// update. What the code does: every call records that the weight was set, whatever it did.
 	require.NoError(t, router.SetWeight(0))
 	assert.Equal(t, "not there", ambassadorMapping(s, "base-canary"))
-	assert.Equal(t, []string{weightEvent(0)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
 
 	// What the code does: the canary mapping has neither the labels of the base mapping (the harness
 	// gives every object it applies some) nor an owner.
 	require.NoError(t, router.SetWeight(13))
 	assert.Equal(t, "/base/ to canary:8080 at 13", ambassadorMapping(s, "base-canary"))
-	assert.Equal(t, []string{weightEvent(13)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 
 	require.NoError(t, router.SetWeight(30))
 	assert.Equal(t, "/base/ to canary:8080 at 30", ambassadorMapping(s, "base-canary"))
-	assert.Equal(t, []string{weightEvent(30)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(30)}, events.Take())
 
 	// What the code does: with a canary mapping there, weight 0 holds the caller for five seconds
 	// between the update to 0 and the deletion. The caller is the reconcile of the Rollout.
@@ -153,7 +153,7 @@ func TestAmbassadorRouterCreatesUpdatesAndDeletesItsCanaryMapping(t *testing.T) 
 	require.NoError(t, router.SetWeight(0))
 	assert.GreaterOrEqual(t, time.Since(started), 5*time.Second, "SetWeight(0) came back before its wait was over")
 	assert.Equal(t, "not there", ambassadorMapping(s, "base-canary"))
-	assert.Equal(t, []string{weightEvent(0)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
 
 	assert.Equal(t, "/base/ to stable:8080 at no weight with labels", ambassadorMapping(s, "base"))
 	after, err := s.DynamicClient().Resource(ambassador.GetMappingGVR()).Namespace(s.Namespace()).Get(context.Background(), "base", metav1.GetOptions{})
@@ -182,21 +182,21 @@ spec:
 
 	router, events := newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "weighted"))
 	assert.EqualError(t, router.SetWeight(20), hasAWeight)
-	assert.Equal(t, []string{weightEvent(20), "Warning AmbassadorMappingConfigError: " + hasAWeight}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(20), "Warning AmbassadorMappingConfigError: " + hasAWeight}, events.Take())
 	assert.Equal(t, "not there", ambassadorMapping(s, "weighted-canary"))
 
 	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "absent"))
 	err := router.SetWeight(20)
 	require.Error(t, err)
 	assert.True(t, k8serrors.IsNotFound(err), "not a NotFound error: %v", err)
-	assert.Equal(t, []string{weightEvent(20), `Warning AmbassadorMappingNotFound: Ambassador mapping "absent" not found`}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(20), `Warning AmbassadorMappingNotFound: Ambassador mapping "absent" not found`}, events.Take())
 	assert.Equal(t, "not there", ambassadorMapping(s, "absent-canary"))
 
 	// What the code does: at weight 0 the base mappings are not read, so neither of the two is an
 	// error then.
 	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "weighted", "absent"))
 	require.NoError(t, router.SetWeight(0))
-	assert.Equal(t, []string{weightEvent(0)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(0)}, events.Take())
 
 	// Three mappings: three canary mappings.
 	router, events = newAmbassadorRouter(s, s.DynamicClient(), ambassadorRouterRollout(s, "one", "two", "three"))
@@ -204,7 +204,7 @@ spec:
 	for _, name := range []string{"one", "two", "three"} {
 		assert.Equal(t, "/"+name+"/ to canary:8080 at 13", ambassadorMapping(s, name+"-canary"))
 	}
-	assert.Equal(t, []string{weightEvent(13)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 
 	// One that can be handled and two that cannot. The mappings are handled at the same time, so the
 	// order of the two errors, in the text and among the events, is not fixed.
@@ -217,7 +217,7 @@ spec:
 	assert.Equal(t, "/one/ to canary:8080 at 40", ambassadorMapping(s, "one-canary"))
 	recorded := events.Take()
 	require.NotEmpty(t, recorded)
-	assert.Equal(t, weightEvent(40), recorded[0])
+	assert.Equal(t, ambassadorWeightEvent(40), recorded[0])
 	warnings := recorded[1:]
 	slices.Sort(warnings)
 	assert.Equal(t, []string{"Warning AmbassadorMappingConfigError: " + hasAWeight, `Warning AmbassadorMappingNotFound: Ambassador mapping "absent" not found`}, warnings)
@@ -261,7 +261,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	router, events := newAmbassadorRouter(s, clients[reader], ambassadorRouterRollout(s, "has-none"))
 	err := router.SetWeight(13)
 	refused("the create", err, "create")
-	assert.Equal(t, []string{weightEvent(13), "Warning CanaryMappingCreationError: Error creating canary mapping: " + err.Error()}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(13), "Warning CanaryMappingCreationError: Error creating canary mapping: " + err.Error()}, events.Take())
 	assert.Equal(t, "not there", ambassadorMapping(s, "has-none-canary"))
 
 	// The update is refused: for another weight, and for the weight the canary mapping has. What the
@@ -270,7 +270,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	for _, weight := range []int{40, 13} {
 		err = router.SetWeight(int32(weight))
 		refused(fmt.Sprintf("the update to %d", weight), err, "update")
-		assert.Equal(t, []string{weightEvent(weight), `Warning CanaryMappingUpdateError: Error updating canary mapping "has-a-canary-canary": ` + err.Error()}, events.Take())
+		assert.Equal(t, []string{ambassadorWeightEvent(weight), `Warning CanaryMappingUpdateError: Error updating canary mapping "has-a-canary-canary": ` + err.Error()}, events.Take())
 	}
 	assert.Equal(t, "/has-a-canary/ to canary:8080 at 13", ambassadorMapping(s, "has-a-canary-canary"))
 
@@ -278,7 +278,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	// mapping and for three, whose errors come back together.
 	router, events = newAmbassadorRouter(s, clients[nobody], ambassadorRouterRollout(s, "has-none"))
 	refused("the read", router.SetWeight(13), "get")
-	assert.Equal(t, []string{weightEvent(13)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 	router, events = newAmbassadorRouter(s, clients[nobody], ambassadorRouterRollout(s, "has-a-canary", "has-none", "another"))
 	err = router.SetWeight(13)
 	require.Error(t, err)
@@ -286,7 +286,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	for _, name := range []string{"has-a-canary-canary", "has-none-canary", "another-canary"} {
 		assert.Contains(t, err.Error(), fmt.Sprintf(`[mappings.getambassador.io %q is forbidden: `, name))
 	}
-	assert.Equal(t, []string{weightEvent(13)}, events.Take())
+	assert.Equal(t, []string{ambassadorWeightEvent(13)}, events.Take())
 	assert.Equal(t, "not there", ambassadorMapping(s, "has-none-canary"))
 	assert.Equal(t, "not there", ambassadorMapping(s, "another-canary"))
 
@@ -297,7 +297,7 @@ func TestAmbassadorRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	assert.Equal(t, "/has-a-canary/ to canary:8080 at 0", ambassadorMapping(s, "has-a-canary-canary"))
 	recorded := events.Take()
 	require.Len(t, recorded, 2, "%v", recorded)
-	assert.Equal(t, weightEvent(0), recorded[0])
+	assert.Equal(t, ambassadorWeightEvent(0), recorded[0])
 	assert.True(t, strings.HasPrefix(recorded[1], `Warning CanaryMappingCleanupError: Error deleting canary mapping "has-a-canary-canary": mappings.getambassador.io "has-a-canary-canary" is forbidden: `), recorded[1])
 	assert.Contains(t, recorded[1], `cannot delete resource "mappings"`)
 }

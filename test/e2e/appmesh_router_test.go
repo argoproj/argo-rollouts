@@ -148,7 +148,7 @@ spec:
     dns:
       hostname: stable.local
 `
-	hashLabel = "rollouts-pod-template-hash"
+	appMeshHashLabel = "rollouts-pod-template-hash"
 )
 
 func appMeshObject(s *fixtures.Test, gvr schema.GroupVersionResource, name string) *unstructured.Unstructured {
@@ -307,8 +307,8 @@ spec:
 	router, events := newAppMeshRouter(s.DynamicClient(), appMeshRouterRollout(s, "service", nil, "canary", "stable"))
 	require.NoError(t, router.UpdateHash("abc123", "def456"))
 	// What the code does: the node does not say which Rollout manages it.
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=abc123", appMeshNode(s, "canary"))
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=def456", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=abc123", appMeshNode(s, "canary"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=def456", appMeshNode(s, "stable"))
 	assert.Empty(t, events.Take())
 	// Nothing but the selector differs from what was applied.
 	canary := appMeshObject(s, nodeGVR, "canary")
@@ -317,15 +317,15 @@ spec:
 
 	// No hashes, as for a Rollout that has no ReplicaSets yet: the defaults.
 	require.NoError(t, router.UpdateHash("", ""))
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=canary-hash", appMeshNode(s, "canary"))
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=stable-hash", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=canary-hash", appMeshNode(s, "canary"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=stable-hash", appMeshNode(s, "stable"))
 
 	// A canary node whose selector has no labels gets them; its annotations stay.
 	router, _ = newAppMeshRouter(s.DynamicClient(), appMeshRouterRollout(s, "service", nil, "without-labels", "stable"))
 	require.NoError(t, router.UpdateHash("abc123", "def456"))
-	assert.Equal(t, "managed by nobody: "+hashLabel+"=abc123", appMeshNode(s, "without-labels"))
+	assert.Equal(t, "managed by nobody: "+appMeshHashLabel+"=abc123", appMeshNode(s, "without-labels"))
 	assert.Equal(t, "someone-else", appMeshObject(s, nodeGVR, "without-labels").GetAnnotations()["of"])
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=def456", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=def456", appMeshNode(s, "stable"))
 
 	// The stable node is not there: the canary node, which would get a new hash, is not written.
 	written := appMeshVersions(s, nodeGVR, "canary")
@@ -338,7 +338,7 @@ spec:
 	router, events = newAppMeshRouter(s.DynamicClient(), appMeshRouterRollout(s, "service", nil, "node-that-is-not-there", "stable"))
 	assert.EqualError(t, router.UpdateHash("new-canary", "new-stable"), "Virtual-node is missing")
 	assert.Equal(t, []string{"Warning VirtualNodeNotFound: VirtualNode `node-that-is-not-there` not found in namespace `" + s.Namespace() + "`"}, events.Take())
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=new-stable", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=new-stable", appMeshNode(s, "stable"))
 	_, err := s.DynamicClient().Resource(nodeGVR).Namespace(s.Namespace()).Get(context.Background(), "node-that-is-not-there", metav1.GetOptions{})
 	assert.True(t, k8serrors.IsNotFound(err), "the virtual node that was missing: %v", err)
 }
@@ -401,8 +401,8 @@ func TestAppMeshRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 	// The update of the stable node goes through and the one of the canary node is refused.
 	router, events = newAppMeshRouter(clients[stableWriter], ro)
 	refused("the hashes, the update of the canary node", router.UpdateHash("new-canary", "new-stable"), "update", "virtualnodes", "canary")
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=new-stable", appMeshNode(s, "stable"))
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=abc123", appMeshNode(s, "canary"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=new-stable", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=abc123", appMeshNode(s, "canary"))
 	assert.Empty(t, events.Take())
 
 	// The read of the router is refused, which is not "the router is missing".
@@ -418,6 +418,6 @@ func TestAppMeshRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 
 	assert.Equal(t, routesBefore, appMeshRoutes(s, "router"))
 	assert.Equal(t, routerWritten, appMeshVersions(s, routerGVR, "router"), "the virtual router was changed")
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=new-stable", appMeshNode(s, "stable"))
-	assert.Equal(t, "managed by nobody: app=component,"+hashLabel+"=abc123", appMeshNode(s, "canary"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=new-stable", appMeshNode(s, "stable"))
+	assert.Equal(t, "managed by nobody: app=component,"+appMeshHashLabel+"=abc123", appMeshNode(s, "canary"))
 }

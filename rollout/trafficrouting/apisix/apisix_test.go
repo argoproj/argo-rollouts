@@ -132,7 +132,6 @@ func TestUpdateHash(t *testing.T) {
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, apisixRouteName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -863,7 +862,6 @@ func TestVerifyWeight(t *testing.T) {
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, apisixRouteName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -877,12 +875,10 @@ func TestVerifyWeight(t *testing.T) {
 }
 
 func TestType(t *testing.T) {
-	mocks.ApisixRouteObj = toUnstructured(t, apisixRoute)
 	t.Run("Type", func(t *testing.T) {
 		// Given
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, apisixRouteName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 

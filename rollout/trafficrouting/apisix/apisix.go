@@ -304,15 +304,7 @@ func (r *Reconciler) makeSetHeaderRoute(ctx context.Context, headerRouting *v1al
 	if err != nil {
 		// create new ApisixRoute CR
 		if k8serrors.IsNotFound(err) {
-			setHeaderApisixRoute = apisixRoute.DeepCopy()
-			setHeaderApisixRoute.SetName(headerRouting.Name)
-			setHeaderApisixRoute.SetResourceVersion("")
-			setHeaderApisixRoute.SetGeneration(0)
-			setHeaderApisixRoute.SetUID("")
-			setHeaderApisixRoute.SetCreationTimestamp(metav1.NewTime(time.Time{}))
-			setHeaderApisixRoute.SetOwnerReferences([]metav1.OwnerReference{
-				*metav1.NewControllerRef(r.Rollout, controllerKind),
-			})
+			setHeaderApisixRoute = newHeaderRoute(apisixRoute, headerRouting.Name, r.Rollout)
 			isNew = true
 		} else {
 			return nil, false, err
@@ -323,6 +315,23 @@ func (r *Reconciler) makeSetHeaderRoute(ctx context.Context, headerRouting *v1al
 		}
 	}
 	return setHeaderApisixRoute, isNew, nil
+}
+
+// newHeaderRoute is the ApisixRoute a header route is made from when there is
+// none of its name yet: a copy of the Rollout's route under the name of the
+// header route, owned by the Rollout, without what the API server gave the
+// route it is copied from. The route passed in is not changed.
+func newHeaderRoute(apisixRoute *unstructured.Unstructured, name string, rollout *v1alpha1.Rollout) *unstructured.Unstructured {
+	setHeaderApisixRoute := apisixRoute.DeepCopy()
+	setHeaderApisixRoute.SetName(name)
+	setHeaderApisixRoute.SetResourceVersion("")
+	setHeaderApisixRoute.SetGeneration(0)
+	setHeaderApisixRoute.SetUID("")
+	setHeaderApisixRoute.SetCreationTimestamp(metav1.NewTime(time.Time{}))
+	setHeaderApisixRoute.SetOwnerReferences([]metav1.OwnerReference{
+		*metav1.NewControllerRef(rollout, controllerKind),
+	})
+	return setHeaderApisixRoute
 }
 
 func removeBackend(route any, backendName string, backends []any) error {
