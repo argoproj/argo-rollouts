@@ -422,10 +422,26 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 	if err != nil {
 		return err
 	}
+	setDestinationRuleHashes(dRuleNew, dRuleSpec, r.rollout.Name, canaryHash, stableHash, additionalDestinations...)
+	modified, err := updateDestinationRule(ctx, client, origBytes, dRule, dRuleNew)
+	if err != nil {
+		return err
+	}
+	if modified {
+		r.recorder.Eventf(r.rollout, record.EventOptions{EventReason: "UpdatedDestinationRule"},
+			"DestinationRule %s subset updated (%s: %s, %s: %s)", dRuleSpec.Name, dRuleSpec.CanarySubsetName, canaryHash, dRuleSpec.StableSubsetName, stableHash)
+	}
+	return nil
+}
+
+// setDestinationRuleHashes makes dRule the DestinationRule the Rollout wants: its annotation says which
+// Rollout manages it, the canary and the stable subset select the pods of their hash, and there is a
+// subset for each additional destination of an experiment step. It reads and writes nothing but dRule.
+func setDestinationRuleHashes(dRuleNew *DestinationRule, dRuleSpec *v1alpha1.IstioDestinationRule, rolloutName, canaryHash, stableHash string, additionalDestinations ...v1alpha1.WeightDestination) {
 	if dRuleNew.Annotations == nil {
 		dRuleNew.Annotations = make(map[string]string)
 	}
-	dRuleNew.Annotations[v1alpha1.ManagedByRolloutsKey] = r.rollout.Name
+	dRuleNew.Annotations[v1alpha1.ManagedByRolloutsKey] = rolloutName
 	// Maps service to WeightDestination object
 	svcToDest := map[string]v1alpha1.WeightDestination{}
 	for _, dest := range additionalDestinations {
@@ -471,15 +487,6 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 			Labels: map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: dest.PodTemplateHash},
 		})
 	}
-	modified, err := updateDestinationRule(ctx, client, origBytes, dRule, dRuleNew)
-	if err != nil {
-		return err
-	}
-	if modified {
-		r.recorder.Eventf(r.rollout, record.EventOptions{EventReason: "UpdatedDestinationRule"},
-			"DestinationRule %s subset updated (%s: %s, %s: %s)", dRuleSpec.Name, dRuleSpec.CanarySubsetName, canaryHash, dRuleSpec.StableSubsetName, stableHash)
-	}
-	return nil
 }
 
 // destinationRuleReplaceExtraMarshal relace the key of "Extra" with the actual content
@@ -519,35 +526,46 @@ func destinationRuleReplaceExtraMarshal(dRule *DestinationRule) []byte {
 }
 
 func updateDestinationRule(ctx context.Context, client dynamic.ResourceInterface, orig []byte, dRule, dRuleNew *DestinationRule) (bool, error) {
-	dRuleBytes, err := json.Marshal(dRule)
+	newDRuleUn, patch, err := destinationRuleToSend(orig, dRule, dRuleNew)
+	if err != nil || newDRuleUn == nil {
+		return false, err
+	}
+	_, err = client.Update(ctx, newDRuleUn, metav1.UpdateOptions{})
 	if err != nil {
 		return false, err
+	}
+	log.Infof("updating destinationrule: %s", string(patch))
+	return true, nil
+}
+
+// destinationRuleToSend works out the object to send so that a DestinationRule becomes dRuleNew: orig, the
+// object as it was read, with the difference between dRule and dRuleNew merged in, so that what the two
+// do not hold is kept. It returns no object when there is no difference, and the difference as a patch.
+func destinationRuleToSend(orig []byte, dRule, dRuleNew *DestinationRule) (*unstructured.Unstructured, []byte, error) {
+	dRuleBytes, err := json.Marshal(dRule)
+	if err != nil {
+		return nil, nil, err
 	}
 	dRuleNewBytes := destinationRuleReplaceExtraMarshal(dRuleNew)
 	log.Debugf("dRuleNewBytes: %s", string(dRuleNewBytes))
 
 	patch, err := jsonpatch.CreateMergePatch(dRuleBytes, dRuleNewBytes)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	if string(patch) == "{}" {
-		return false, nil
+		return nil, nil, nil
 	}
 	dRuleNewBytes, err = jsonpatch.MergePatch(orig, patch)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
 	var newDRuleUn unstructured.Unstructured
 	err = json.Unmarshal(dRuleNewBytes, &newDRuleUn.Object)
 	if err != nil {
-		return false, err
+		return nil, nil, err
 	}
-	_, err = client.Update(ctx, &newDRuleUn, metav1.UpdateOptions{})
-	if err != nil {
-		return false, err
-	}
-	log.Infof("updating destinationrule: %s", string(patch))
-	return true, nil
+	return &newDRuleUn, patch, nil
 }
 
 // unstructuredToDestinationRules is a helper which returns two instances of DestinationRule
@@ -761,16 +779,12 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 		if err != nil {
 			return err
 		}
-		modifiedVirtualService, modified, err := r.reconcileVirtualService(vsvc, virtualService.Routes, virtualService.TLSRoutes, virtualService.TCPRoutes, desiredWeight, additionalDestinations...)
+		modifiedVirtualService, modified, err := r.applyWeight(virtualService, vsvc, desiredWeight, additionalDestinations...)
 		if err != nil {
 			return err
 		}
 		if !modified {
 			continue
-		}
-
-		if err := r.orderRoutes(modifiedVirtualService); err != nil && err.Error() != SpecHttpNotFound {
-			return fmt.Errorf("[SetWeight] failed to order routes: %w", err)
 		}
 		_, err = client.Update(ctx, modifiedVirtualService, metav1.UpdateOptions{})
 		if err == nil {
@@ -781,6 +795,24 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 		}
 	}
 	return nil
+}
+
+// applyWeight works out the VirtualService that SetWeight writes: a copy of vsvc with the weights set and
+// the routes in the order of the Rollout's managedRoutes. modified says whether the weights differ from
+// those of vsvc; when they do not, there is nothing to write and no object is returned.
+func (r *Reconciler) applyWeight(virtualService v1alpha1.IstioVirtualService, vsvc *unstructured.Unstructured, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) (*unstructured.Unstructured, bool, error) {
+	modifiedVirtualService, modified, err := r.reconcileVirtualService(vsvc, virtualService.Routes, virtualService.TLSRoutes, virtualService.TCPRoutes, desiredWeight, additionalDestinations...)
+	if err != nil {
+		return nil, false, err
+	}
+	if !modified {
+		return nil, false, nil
+	}
+
+	if err := r.orderRoutes(modifiedVirtualService); err != nil && err.Error() != SpecHttpNotFound {
+		return nil, false, fmt.Errorf("[SetWeight] failed to order routes: %w", err)
+	}
+	return modifiedVirtualService, true, nil
 }
 
 func (r *Reconciler) getVirtualServices() []v1alpha1.IstioVirtualService {
@@ -808,12 +840,10 @@ func (r *Reconciler) getVirtualService(namespace string, vsvcName string, client
 	return vsvc, err
 }
 
-func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1.IstioVirtualService, obj *unstructured.Unstructured, headerRouting *v1alpha1.SetHeaderRoute) error {
-	destRuleHost, err := r.getDestinationRuleHost()
-	if err != nil {
-		return err
-	}
-
+// reconcileVirtualServiceHeaderRoutes puts the header route of a setHeaderRoute step into a VirtualService, or
+// takes it out when the step has no match. destRuleHost is the host of the Rollout's DestinationRule, empty
+// when the Rollout has none. It reads the Rollout and changes obj, and nothing else.
+func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1.IstioVirtualService, obj *unstructured.Unstructured, headerRouting *v1alpha1.SetHeaderRoute, destRuleHost string) error {
 	_, canarySvc := trafficrouting.GetStableAndCanaryServices(r.rollout, false)
 	if destRuleHost != "" {
 		canarySvc = destRuleHost
@@ -833,7 +863,7 @@ func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1
 	}
 
 	//Remove route first to avoid duplicates
-	err = removeRoute(obj, headerRouting.Name)
+	err := removeRoute(obj, headerRouting.Name)
 	if err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceHeaderRoutes] failed to remove http route from virtual service: %w", err)
 	}
@@ -869,13 +899,12 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
 			return fmt.Errorf("[SetHeaderRoute] failed to get istio virtual service: %w", err)
 		}
 
-		err = r.reconcileVirtualServiceHeaderRoutes(virtualService, vsvc, headerRouting)
+		destRuleHost, err := r.getDestinationRuleHost()
 		if err != nil {
 			return fmt.Errorf("[SetHeaderRoute] failed to reconcile header routes: %w", err)
 		}
-
-		if err := r.orderRoutes(vsvc); err != nil && err.Error() != SpecHttpNotFound {
-			return fmt.Errorf("[SetHeaderRoute] failed to order routes: %w", err)
+		if err := r.applyHeaderRoute(virtualService, vsvc, headerRouting, destRuleHost); err != nil {
+			return err
 		}
 		_, err = client.Update(ctx, vsvc, metav1.UpdateOptions{})
 		if err == nil {
@@ -884,6 +913,20 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
 		} else {
 			return fmt.Errorf("[SetHeaderRoute] failed to update routes: %w", err)
 		}
+	}
+	return nil
+}
+
+// applyHeaderRoute makes vsvc the VirtualService that SetHeaderRoute writes: the header route put in or taken
+// out, and the routes in the order of the Rollout's managedRoutes.
+func (r *Reconciler) applyHeaderRoute(virtualService v1alpha1.IstioVirtualService, vsvc *unstructured.Unstructured, headerRouting *v1alpha1.SetHeaderRoute, destRuleHost string) error {
+	err := r.reconcileVirtualServiceHeaderRoutes(virtualService, vsvc, headerRouting, destRuleHost)
+	if err != nil {
+		return fmt.Errorf("[SetHeaderRoute] failed to reconcile header routes: %w", err)
+	}
+
+	if err := r.orderRoutes(vsvc); err != nil && err.Error() != SpecHttpNotFound {
+		return fmt.Errorf("[SetHeaderRoute] failed to order routes: %w", err)
 	}
 	return nil
 }
@@ -1265,13 +1308,12 @@ func (r *Reconciler) SetMirrorRoute(setMirrorRoute *v1alpha1.SetMirrorRoute) err
 			return fmt.Errorf("[SetMirrorRoute] failed to get virtual service: %w", err)
 		}
 
-		err = r.reconcileVirtualServiceMirrorRoutes(virtualService, istioVirtualSvc, setMirrorRoute)
+		destRuleHost, err := r.getDestinationRuleHost()
 		if err != nil {
-			return fmt.Errorf("[SetMirrorRoute] failed reconcile virtual service for mirror routes: %w", err)
+			return fmt.Errorf("[SetMirrorRoute] failed reconcile virtual service for mirror routes: [reconcileVirtualServiceMirrorRoutes] failed to get destination rule host: %w", err)
 		}
-
-		if err := r.orderRoutes(istioVirtualSvc); err != nil && err.Error() != SpecHttpNotFound {
-			return fmt.Errorf("[SetMirrorRoute] failed to order routes based on managedRoute order: %w", err)
+		if err := r.applyMirrorRoute(virtualService, istioVirtualSvc, setMirrorRoute, destRuleHost); err != nil {
+			return err
 		}
 		_, err = client.Update(ctx, istioVirtualSvc, metav1.UpdateOptions{})
 		if err == nil {
@@ -1285,11 +1327,24 @@ func (r *Reconciler) SetMirrorRoute(setMirrorRoute *v1alpha1.SetMirrorRoute) err
 	return nil
 }
 
-func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1.IstioVirtualService, istioVirtualService *unstructured.Unstructured, mirrorRoute *v1alpha1.SetMirrorRoute) error {
-	destRuleHost, err := r.getDestinationRuleHost()
+// applyMirrorRoute makes istioVirtualSvc the VirtualService that SetMirrorRoute writes: the mirror route put in
+// or taken out, and the routes in the order of the Rollout's managedRoutes.
+func (r *Reconciler) applyMirrorRoute(virtualService v1alpha1.IstioVirtualService, istioVirtualSvc *unstructured.Unstructured, setMirrorRoute *v1alpha1.SetMirrorRoute, destRuleHost string) error {
+	err := r.reconcileVirtualServiceMirrorRoutes(virtualService, istioVirtualSvc, setMirrorRoute, destRuleHost)
 	if err != nil {
-		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to get destination rule host: %w", err)
+		return fmt.Errorf("[SetMirrorRoute] failed reconcile virtual service for mirror routes: %w", err)
 	}
+
+	if err := r.orderRoutes(istioVirtualSvc); err != nil && err.Error() != SpecHttpNotFound {
+		return fmt.Errorf("[SetMirrorRoute] failed to order routes based on managedRoute order: %w", err)
+	}
+	return nil
+}
+
+// reconcileVirtualServiceMirrorRoutes puts the mirror route of a setMirrorRoute step into a VirtualService, or
+// takes it out when the step has no match. destRuleHost is the host of the Rollout's DestinationRule, empty
+// when the Rollout has none. It reads the Rollout and changes istioVirtualService, and nothing else.
+func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1.IstioVirtualService, istioVirtualService *unstructured.Unstructured, mirrorRoute *v1alpha1.SetMirrorRoute, destRuleHost string) error {
 	_, canarySvc := trafficrouting.GetStableAndCanaryServices(r.rollout, false)
 	if destRuleHost != "" {
 		canarySvc = destRuleHost
@@ -1311,7 +1366,7 @@ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1
 	}
 
 	//Remove route first to avoid duplicates
-	err = removeRoute(istioVirtualService, mirrorRoute.Name)
+	err := removeRoute(istioVirtualService, mirrorRoute.Name)
 	if err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to remove http route from virtual service: %w", err)
 	}
@@ -1605,67 +1660,12 @@ func (r *Reconciler) RemoveManagedRoutes() error {
 			return fmt.Errorf("[RemoveManagedRoutes] failed to get virtual service: %w", err)
 		}
 
-		_, found, err := unstructured.NestedSlice(istioVirtualService.Object, "spec", Http)
+		modified, stop, err := r.removeManagedRoutesFrom(istioVirtualService)
 		if err != nil {
-			return fmt.Errorf("[RemoveManagedRoutes] failed to get http routes from virtual service: %w", err)
+			return err
 		}
-		if !found {
-			// This could happen when only TLS routes are defined. We don't need to do anything else and hence we return early
-			// because tls routes do not support header and mirroring which are features that require the use of managed routes.
-			log.Debugf("[RemoveManagedRoutes] %s: not removing any routes", SpecHttpNotFound)
+		if stop {
 			return nil
-		}
-
-		// First, remove any header/mirror routes created by SetHeaderRoute/SetMirrorRoute steps
-		modified := false
-		if r.rollout.Spec.Strategy.Canary != nil && len(r.rollout.Spec.Strategy.Canary.Steps) > 0 {
-			for _, step := range r.rollout.Spec.Strategy.Canary.Steps {
-				if step.SetHeaderRoute != nil {
-					err := removeRoute(istioVirtualService, step.SetHeaderRoute.Name)
-					if err != nil {
-						log.Warnf("[RemoveManagedRoutes] failed to remove header route '%s': %v", step.SetHeaderRoute.Name, err)
-					} else {
-						modified = true
-						r.log.Infof("Removed header route '%s' from VirtualService", step.SetHeaderRoute.Name)
-					}
-				}
-				if step.SetMirrorRoute != nil {
-					err := removeRoute(istioVirtualService, step.SetMirrorRoute.Name)
-					if err != nil {
-						log.Warnf("[RemoveManagedRoutes] failed to remove mirror route '%s': %v", step.SetMirrorRoute.Name, err)
-					} else {
-						modified = true
-						r.log.Infof("Removed mirror route '%s' from VirtualService", step.SetMirrorRoute.Name)
-					}
-				}
-			}
-		}
-
-		// Then remove managed routes
-		managedRoutes := r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes
-		if len(managedRoutes) == 0 && !modified {
-			return nil
-		}
-
-		if len(managedRoutes) > 0 {
-			// Refresh httpRouteI after potential header route removals. At this point spec.http has already
-			// been validated and only local route mutations are applied, so the refreshed value remains a slice.
-			httpRouteI, _, _ := unstructured.NestedSlice(istioVirtualService.Object, "spec", Http)
-
-			httpRoutesWithinManagedRoutes, httpRoutesNotWithinManagedRoutes, err := splitManagedRoutesAndNonManagedRoutes(managedRoutes, httpRouteI)
-			if err != nil {
-				return fmt.Errorf("[RemoveManagedRoutes] failed to split managed and non-managed routes: %w", err)
-			}
-
-			if len(httpRoutesWithinManagedRoutes) > 0 {
-				nonManagedRoutesI := make([]any, 0, len(httpRoutesNotWithinManagedRoutes))
-				for _, route := range httpRoutesNotWithinManagedRoutes {
-					nonManagedRoutesI = append(nonManagedRoutesI, route)
-				}
-
-				istioVirtualService.Object["spec"].(map[string]any)[Http] = nonManagedRoutesI
-				modified = true
-			}
 		}
 
 		if modified {
@@ -1679,4 +1679,77 @@ func (r *Reconciler) RemoveManagedRoutes() error {
 		}
 	}
 	return nil
+}
+
+// removeManagedRoutesFrom takes out of a VirtualService the routes the Rollout put there: those named by its
+// setHeaderRoute and setMirrorRoute steps, and those named in its managedRoutes. It reads the Rollout and
+// changes istioVirtualService, and nothing else. modified says that the object has to be written. stop says
+// that RemoveManagedRoutes ends here without a write and without looking at the Rollout's other
+// VirtualServices: that is so for a VirtualService without http routes, and for a Rollout without
+// managedRoutes of which no step route could be taken out.
+func (r *Reconciler) removeManagedRoutesFrom(istioVirtualService *unstructured.Unstructured) (modified bool, stop bool, err error) {
+	_, found, err := unstructured.NestedSlice(istioVirtualService.Object, "spec", Http)
+	if err != nil {
+		return false, false, fmt.Errorf("[RemoveManagedRoutes] failed to get http routes from virtual service: %w", err)
+	}
+	if !found {
+		// This could happen when only TLS routes are defined. We don't need to do anything else and hence we return early
+		// because tls routes do not support header and mirroring which are features that require the use of managed routes.
+		log.Debugf("[RemoveManagedRoutes] %s: not removing any routes", SpecHttpNotFound)
+		return false, true, nil
+	}
+
+	// First, remove any header/mirror routes created by SetHeaderRoute/SetMirrorRoute steps
+	modified = false
+	if r.rollout.Spec.Strategy.Canary != nil && len(r.rollout.Spec.Strategy.Canary.Steps) > 0 {
+		for _, step := range r.rollout.Spec.Strategy.Canary.Steps {
+			if step.SetHeaderRoute != nil {
+				err := removeRoute(istioVirtualService, step.SetHeaderRoute.Name)
+				if err != nil {
+					log.Warnf("[RemoveManagedRoutes] failed to remove header route '%s': %v", step.SetHeaderRoute.Name, err)
+				} else {
+					modified = true
+					r.log.Infof("Removed header route '%s' from VirtualService", step.SetHeaderRoute.Name)
+				}
+			}
+			if step.SetMirrorRoute != nil {
+				err := removeRoute(istioVirtualService, step.SetMirrorRoute.Name)
+				if err != nil {
+					log.Warnf("[RemoveManagedRoutes] failed to remove mirror route '%s': %v", step.SetMirrorRoute.Name, err)
+				} else {
+					modified = true
+					r.log.Infof("Removed mirror route '%s' from VirtualService", step.SetMirrorRoute.Name)
+				}
+			}
+		}
+	}
+
+	// Then remove managed routes
+	managedRoutes := r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes
+	if len(managedRoutes) == 0 && !modified {
+		return false, true, nil
+	}
+
+	if len(managedRoutes) > 0 {
+		// Refresh httpRouteI after potential header route removals. At this point spec.http has already
+		// been validated and only local route mutations are applied, so the refreshed value remains a slice.
+		httpRouteI, _, _ := unstructured.NestedSlice(istioVirtualService.Object, "spec", Http)
+
+		httpRoutesWithinManagedRoutes, httpRoutesNotWithinManagedRoutes, err := splitManagedRoutesAndNonManagedRoutes(managedRoutes, httpRouteI)
+		if err != nil {
+			return false, false, fmt.Errorf("[RemoveManagedRoutes] failed to split managed and non-managed routes: %w", err)
+		}
+
+		if len(httpRoutesWithinManagedRoutes) > 0 {
+			nonManagedRoutesI := make([]any, 0, len(httpRoutesNotWithinManagedRoutes))
+			for _, route := range httpRoutesNotWithinManagedRoutes {
+				nonManagedRoutesI = append(nonManagedRoutesI, route)
+			}
+
+			istioVirtualService.Object["spec"].(map[string]any)[Http] = nonManagedRoutesI
+			modified = true
+		}
+	}
+
+	return modified, false, nil
 }
