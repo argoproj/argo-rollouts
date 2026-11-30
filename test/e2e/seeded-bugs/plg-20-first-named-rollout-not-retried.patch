@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/retry/retry.go b/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
+index aa110da3..c806ef21 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
++++ b/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
+@@ -68,7 +68,7 @@ func NewCmdRetryRollout(o *options.ArgoRolloutsOptions) *cobra.Command {
+ 			}
+ 			ns := o.Namespace()
+ 			rolloutIf := o.RolloutsClientset().ArgoprojV1alpha1().Rollouts(ns)
+-			for _, name := range args {
++			for _, name := range args[1:] {
+ 				ro, err := RetryRollout(rolloutIf, name)
+ 				if err != nil {
+ 					return err

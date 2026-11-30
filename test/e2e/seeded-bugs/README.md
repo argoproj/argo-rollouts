@@ -629,3 +629,59 @@ have no result in the `killmatrix` baseline.
 | `trf-01-reconciler-built-without-a-recorder` | `rollout/trafficrouting/traefik/traefik.go` | A router made by NewReconciler has no event recorder: when the TraefikService cannot be updated, sending the warning event panics where the error was returned. |
 | `trf-02-error-of-setting-the-weights-dropped` | `rollout/trafficrouting/traefik/traefik.go` | An error of setting the weights is dropped: a TraefikService without the entry of the canary or the stable Service is written back as it is, and the step succeeds. |
 | `trf-03-stable-entry-check-looks-at-the-canary-entry` | `rollout/trafficrouting/traefik/traefik.go` | A TraefikService without an entry for the stable Service is not reported: the check looks at the canary entry a second time, and writing the stable weight panics. |
+
+## The patches for the kubectl plugin (`plg-*`)
+
+These were written when the unit tests of `pkg/kubectl-argo-rollouts` that
+ran a command on fake clientsets were replaced. They were drawn as the ones
+for the routers were: 40 blocks of code at random from the 819 blocks of the
+plugin that the 97 unit tests which then were to go execute (seed 20261130),
+with one mistake written into each by an agent that was given the blocks and
+not the tests. Six blocks got none, because nothing in them can be got wrong
+in a way a programmer would, or because what they set is read by nothing:
+that leaves 34 patches. The number in a name is the place of its block in the
+draw, so there is no `plg-15`, `plg-24`, `plg-25`, `plg-30`, `plg-34` or
+`plg-39`.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/kubectl-plugin/seeded-bugs.md`. They have no result
+in the `killmatrix` baseline. Four of them make a command panic, and
+`plg-40` makes `status` of a Rollout that is not there wait for ever.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `plg-01-abort-of-several-rollouts-refused` | `pkg/kubectl-argo-rollouts/cmd/abort/abort.go` | abort with several rollout names prints the usage and aborts none of them: only a single name is taken. |
+| `plg-02-namespace-of-the-manifest-ignored` | `pkg/kubectl-argo-rollouts/cmd/create/create.go` | create -f puts the resource into the namespace of the kube context although its manifest names another. |
+| `plg-03-bad-argument-flag-not-reported` | `pkg/kubectl-argo-rollouts/cmd/create/create.go` | create analysisrun with an --argument that is not NAME=VALUE does not say so: it goes on and sends a create request for a run it never built. |
+| `plg-04-run-that-cannot-be-built-not-reported` | `pkg/kubectl-argo-rollouts/cmd/create/create.go` | create analysisrun does not say that the run cannot be built from the template, as when an argument is left without a value: it goes on and sends a create request for a run it never built. |
+| `plg-05-instance-id-label-only-without-the-flag` | `pkg/kubectl-argo-rollouts/cmd/create/create.go` | create analysisrun --instance-id leaves the run without the instance-id label, and without the flag the run gets that label with an empty value. |
+| `plg-06-argument-flags-dropped` | `pkg/kubectl-argo-rollouts/cmd/create/create.go` | The values given with --argument never reach the AnalysisRun: it is created with the template's own values, or refused when the template has an argument without one. |
+| `plg-07-line-drawn-on-below-the-last-entry` | `pkg/kubectl-argo-rollouts/cmd/get/get.go` | In the tree of get, what hangs under the last entry of a list is drawn with a vertical line beside it, as if more entries followed. |
+| `plg-08-single-tag-of-an-image-not-shown` | `pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go` | get prints an image that has one tag without it: (stable) or (canary) is shown only beside an image with two tags or more. |
+| `plg-09-ping-replicaset-labelled-pong` | `pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go` | get rollout labels the ReplicaSet that is the ping of a ping-pong rollout as pong in the INFO column. |
+| `plg-10-last-job-drawn-as-if-more-followed` | `pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go` | The last job of an AnalysisRun is drawn in the tree with ├── like the jobs before it, not with └──. |
+| `plg-11-namespace-and-name-in-one-column` | `pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go` | list experiments --all-namespaces prints the namespace and the name of each row in one column, so every value stands one column to the left of its header. |
+| `plg-12-empty-line-after-the-header` | `pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go` | list experiments prints an empty line between the header and the rows, and the columns of the header are no longer lined up with those of the rows. |
+| `plg-13-remaining-shows-the-whole-duration` | `pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go` | list experiments shows in REMAINING the whole duration of a running experiment, not what is left of it. |
+| `plg-14-watch-crashes-when-it-breaks` | `pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go` | list rollouts --watch crashes when the watch ends or delivers something that is no Rollout, where it should open a new watch. |
+| `plg-16-inconclusive-read-from-the-background-run` | `pkg/kubectl-argo-rollouts/cmd/promote/promote.go` | promote takes a rollout as inconclusive by its background analysis run and not by the run of its step: a rollout paused on an inconclusive step only gets its pause conditions cleared, and stays at the step with the controller pause set. |
+| `plg-17-promote-leaves-spec-paused` | `pkg/kubectl-argo-rollouts/cmd/promote/promote.go` | promote does not unpause a rollout that was paused by hand: the patch that sets spec.paused to false is not sent to the spec. |
+| `plg-18-restart-crashes-unless-in-is-invalid` | `pkg/kubectl-argo-rollouts/cmd/restart/restart.go` | restart crashes whenever --in is valid or absent, and with an --in that is no duration it goes through, with the zero time as the time to restart at. |
+| `plg-19-in-flag-handled-the-wrong-way-round` | `pkg/kubectl-argo-rollouts/cmd/restart/restart.go` | restart --in 10s restarts at once and says "in 0s", and restart without --in crashes on an empty duration. |
+| `plg-20-first-named-rollout-not-retried` | `pkg/kubectl-argo-rollouts/cmd/retry/retry.go` | retry rollout skips the first name it is given: with one name nothing is retried and nothing is printed. |
+| `plg-21-retry-fallback-goes-to-status-again` | `pkg/kubectl-argo-rollouts/cmd/retry/retry.go` | Where the Rollout has no status subresource, retry rollout fails with not found: its second attempt goes to the status subresource again. |
+| `plg-22-workload-read-as-a-rollout` | `pkg/kubectl-argo-rollouts/cmd/set/set_image.go` | set image on a rollout with a workloadRef reads, instead of the Deployment, a Rollout that has the Deployment's name: it fails with not found when there is none. |
+| `plg-23-status-takes-more-than-one-name` | `pkg/kubectl-argo-rollouts/cmd/status/status.go` | status with two names does not print the usage: it reports on the first and ignores the second. |
+| `plg-26-pod-with-a-sidecar-shown-as-initializing` | `pkg/kubectl-argo-rollouts/info/pod_info.go` | A pod with a sidecar (an init container that restarts always) is shown as still initializing (Init:0/1) with no container ready, although it runs. |
+| `plg-27-restarts-of-the-first-container-only` | `pkg/kubectl-argo-rollouts/info/pod_info.go` | The restarts shown for a pod are those of its first container, not the sum over its containers. |
+| `plg-28-replicasets-ordered-by-name` | `pkg/kubectl-argo-rollouts/info/replicaset_info.go` | The ReplicaSets of a rollout come ordered by name and not by revision with the newest first, which is the order the dashboard lists them in. |
+| `plg-29-ready-taken-for-available` | `pkg/kubectl-argo-rollouts/info/replicaset_info.go` | A ReplicaSet whose pods are ready but not yet available is shown as Healthy, not Progressing. |
+| `plg-31-actual-weight-full-during-the-steps` | `pkg/kubectl-argo-rollouts/info/rollout_info.go` | get rollout shows the full weight as ActualWeight while the rollout is at a step, and works the weight out from the canary only when the steps are done. |
+| `plg-32-bluegreen-strategy-misspelt` | `pkg/kubectl-argo-rollouts/info/rollout_info.go` | The strategy of a blue-green rollout is given as blueGreen, not BlueGreen. |
+| `plg-33-restart-looked-up-in-the-spec` | `pkg/kubectl-argo-rollouts/info/rollout_info.go` | Whether a rollout was restarted is decided by spec.restartAt and not by status.restartedAt: get rollout crashes for a rollout whose restart is asked for and not yet done. |
+| `plg-35-stable-image-tagged-canary` | `pkg/kubectl-argo-rollouts/info/rollout_info.go` | get rollout tags the image of the stable ReplicaSet as canary under Images. |
+| `plg-36-usage-goes-to-standard-output` | `pkg/kubectl-argo-rollouts/options/options.go` | The usage text of a command that is called wrongly goes to standard output, not to standard error. |
+| `plg-37-namespace-lookup-crashes-on-success` | `pkg/kubectl-argo-rollouts/options/options.go` | Every command that needs the namespace crashes when the namespace can be read, and goes on with an empty one when it cannot. |
+| `plg-38-experiment-completion-offers-rollouts` | `pkg/kubectl-argo-rollouts/util/completion/completion.go` | Shell completion of an experiment name offers the names of the Rollouts. |
+| `plg-40-missing-rollout-is-no-error` | `pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go` | get rollout and status for a rollout that does not exist do not say that it is not found: without a watch they crash, and with one they wait for ever and show nothing. |

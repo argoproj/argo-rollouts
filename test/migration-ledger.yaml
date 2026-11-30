@@ -2768,6 +2768,7 @@ pkg/kubectl-argo-rollouts/cmd/completion:
 pkg/kubectl-argo-rollouts/cmd/create:
   # pkg/kubectl-argo-rollouts/cmd/create/create_test.go
   TestCreateRollout:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestFilesThatCreateReads
     scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
     note: >-
       The file is one the test writes, not examples/rollout-canary.yaml: the
@@ -2776,45 +2777,57 @@ pkg/kubectl-argo-rollouts/cmd/create:
       instance ID, so a controller without one would reconcile it. The old
       test asserted the line. The new one asserts the line, the create call,
       and the Rollout in the namespace with the spec and the labels of the
-      file.
+      file. That the example itself has no field a Rollout lacks, which the
+      old test showed in passing, is a row of TestFilesThatCreateReads: the
+      file is read strictly, as the command reads it.
   TestCreateExperiment:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestFilesThatCreateReads
     scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
     note: >-
-      As TestCreateRollout: a file of the test's own.
+      As TestCreateRollout: a file of the test's own. The example itself is
+      read strictly in TestFilesThatCreateReads, as for TestCreateRollout.
   TestCreateAnalysisTemplate:
     scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
   TestCreateAnalysisRun:
+    unit: pkg/kubectl-argo-rollouts/cmd/create:TestFilesThatCreateReads
     scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
     note: >-
       The old test expected `analysisrun.argoproj.io/ created`, with an empty
-      name: the fake client makes no name from a generateName. The old test
-      asserts "analysisrun.argoproj.io/ created", with no name: the fake
-      generates none. On a cluster the line has the name the API server gave,
-      and the test reads the AnalysisRun of that name.
+      name: the fake client makes no name from a generateName. On a cluster
+      the line has the name the API server gave, and the test reads the
+      AnalysisRun of that name. The file is one the test writes; that the file
+      of the old test, test/e2e/functional/analysis-run-job.yaml, is read
+      strictly without an error is a row of TestFilesThatCreateReads.
   TestCreateAnalysisRunUsage:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
-      Row 'neither --from nor --from-file'. The old test also read `Error:
-      <text>` on stderr; that line is cobra's, for whatever error a command
-      returns.
+      Row 'neither --from nor --from-file'. That the command hands the error
+      on, prints it after "Error:" and prints nothing else is in the component
+      test, which runs the command with these flags.
   TestCreateAnalysisRunMultipleFromSources:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
-      Row 'both --from and --from-file'. The old test also read `Error:
-      <text>` on stderr; that line is cobra's, for whatever error a command
-      returns.
+      Row 'both --from and --from-file'. That the command hands the error on,
+      prints it after "Error:" and prints nothing else is in the component
+      test, which runs the command with these flags.
   TestCreateAnalysisRunUnresolvedArg:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
-      Row 'the template has an argument and none is given'. The old test also
-      read `Error: <text>` on stderr; that line is cobra's, for whatever error
-      a command returns.
+      Row 'the template has an argument and none is given'. That the command
+      hands the error on, prints it after "Error:" and prints nothing else is
+      in the component test, which runs the command with these flags.
   TestCreateAnalysisRunBadArg:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile, pkg/kubectl-argo-rollouts/cmd/create:TestArgumentFlags
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
       Row 'an argument without an equals sign' of the first, 'no equals sign'
       of the second. The old test also read `Error: <text>` on stderr; that
-      line is cobra's, for whatever error a command returns.
+      line is cobra's, for whatever error a command returns. That the command
+      hands the error on, prints it after "Error:" and prints nothing else is
+      in the component test, which runs the command with these flags.
   TestCreateAnalysisRunDefaultGenerateName:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
     scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
@@ -2831,18 +2844,20 @@ pkg/kubectl-argo-rollouts/cmd/create:
       printed after the create call and is in the component test.
   TestCreateAnalysisRunNameNotSpecified:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
-      Row 'a template without a name and no name given'. The old test also
-      read `Error: <text>` on stderr; that line is cobra's, for whatever error
-      a command returns.
+      Row 'a template without a name and no name given'. That the command
+      hands the error on, prints it after "Error:" and prints nothing else is
+      in the component test, which runs the command with these flags.
   TestCreateAnalysisRunWithInstanceID:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
     scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
-      Row '--instance-id': the label is on the run the function returns. That
-      one object is created, and the printed line, are in the component test.
-      On a cluster: one create call, and the label as the only label of the
-      run.
+      Row '--instance-id': the label is on the run the function returns. On a
+      cluster: one create call, and the label is the only label of the run,
+      also for a template that has another label. What the code does: with the
+      flag the labels of the template are replaced, without it they are kept;
+      the old test asserted only that the label is there.
   TestCreateJSON:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestFilesThatCreateReads, pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
     scenario: test/e2e:TestPluginCreatePutsTheObjectsOfFilesIntoTheNamespace
@@ -2868,16 +2883,22 @@ pkg/kubectl-argo-rollouts/cmd/create:
       name of an AnalysisTemplate that is there, and the other way round.
   TestCreateAnalysisRunFromClusterTemplateBadArg:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile, pkg/kubectl-argo-rollouts/cmd/create:TestArgumentFlags
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
       The same path as TestCreateAnalysisRunBadArg: the arguments are read
       before --global is looked at. The table has it as a row of its own, 'an
-      argument without an equals sign, with --global'.
+      argument without an equals sign, with --global'. That the command hands
+      the error on, prints it after "Error:" and prints nothing else is in the
+      component test, which runs the command with these flags.
   TestCreateAnalysisFromClusterTemplateRunUnresolvedArg:
     unit: pkg/kubectl-argo-rollouts/cmd/create:TestAnalysisRunThatIsCreatedFromATemplateFile
+    scenario: test/e2e:TestPluginCreateAnalysisRunFromATemplate
     note: >-
       Row 'the cluster template has an argument and none is given'. The old
       test also read `Error: <text>` on stderr; that line is cobra's, for
-      whatever error a command returns.
+      whatever error a command returns. That the command hands the error on,
+      prints it after "Error:" and prints nothing else is in the component
+      test, which runs the command with these flags.
 
 pkg/kubectl-argo-rollouts/cmd/get:
   # pkg/kubectl-argo-rollouts/cmd/get/get_test.go
@@ -2909,9 +2930,11 @@ pkg/kubectl-argo-rollouts/cmd/get:
   TestWatchRolloutNotFound:
     scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryShowsARollout
     note: >-
-      The same path as TestRolloutNotFound: the command returns the error
-      before it looks at --watch. The survey suggested dropping it; what it
-      asserts is asserted where that test's is, by the same two tests.
+      The command returns the error before it looks at --watch. The binary of
+      the plugin is run for a name that is not there with --watch and without:
+      nothing on stdout, the error after "Error:", exit code 1, and the
+      process ends. The error is also asserted where it is made, by the view
+      controller (TestPluginViewOfARolloutFollowsIt).
   TestWatchBlueGreenRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWatchCallsBackWithTheLatestUpdateAndEndsWhenStopped, pkg/kubectl-argo-rollouts/cmd/get:TestWatchRolloutClearsTheScreenAndPrintsTheRollout, pkg/kubectl-argo-rollouts/cmd/get:TestWatchExperimentClearsTheScreenAndPrintsTheExperiment
     scenario: test/e2e:TestPluginViewOfARolloutFollowsIt, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
@@ -2951,32 +2974,70 @@ pkg/kubectl-argo-rollouts/cmd/get:
       differs for it is the text, which is the row.
   TestGetBlueGreenRolloutScaleDownDelay:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout
     note: >-
       The clock is set, so the deadline is one second under four hours ahead
       where the old test set four hours on a running clock; the text is the
-      same, delay:3h59m.
+      same, delay:3h59m. The command around the text, from the flags to the
+      exit code, is the test of the plugin's binary for a Rollout the
+      controller has brought up.
   TestGetBlueGreenRolloutScaleDownDelayPassed:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The command around the text, from the flags to the exit code, is the
+      test of the plugin's binary for a Rollout the controller has brought up.
   TestGetCanaryRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The command around the text, from the flags to the exit code, is the
+      test of the plugin's binary for a Rollout the controller has brought up.
   TestGetCanaryPingPongRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The command around the text, from the flags to the exit code, is the
+      test of the plugin's binary for a Rollout the controller has brought up.
   TestExperimentRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsWhatIsUnderARolloutAndAnExperiment
+    note: >-
+      The row has the text. That `get rollout` reads the Experiments and the
+      AnalysisRuns of the namespace and shows the ones the Rollout owns under
+      their revision, an Experiment with its ReplicaSet and its pod, is the
+      test of the plugin's binary, on objects that no controller reconciles.
+      The jobs of an AnalysisRun are in the text of the row and in no object
+      on a cluster.
   TestGetExperiment:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
-    scenario: test/e2e:TestPluginViewOfAnExperiment
+    scenario: test/e2e:TestPluginViewOfAnExperiment, test/e2e:TestPluginBinaryShowsWhatIsUnderARolloutAndAnExperiment
     note: >-
-      The text of the old test, from PrintExperiment. The path of the `get
-      experiment` command is in the component test. On a cluster: the path of
-      the command without its flags: view controller, info, PrintExperiment,
-      on an Experiment in a cluster.
+      The row has the text of the old test, from PrintExperiment.
+      TestPluginViewOfAnExperiment has the layer below the command on an
+      Experiment in a cluster: view controller, info, PrintExperiment. The
+      command itself, `get experiment NAME --no-color`, is run from the
+      plugin's binary: the Experiment, its ReplicaSet and the pod the cluster
+      runs for it, and for a name that is not there the error and exit code 1.
   TestGetRolloutWithExperimentJob:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsWhatIsUnderARolloutAndAnExperiment
+    note: >-
+      As TestExperimentRollout. The job under the AnalysisRun of the
+      Experiment is in the text of the row and in no object on a cluster.
   TestGetInvalidRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsARollout
+    note: >-
+      The command around the text, from the flags to the exit code, is the
+      test of the plugin's binary for a Rollout the controller has brought up.
   TestGetAbortedRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/get:TestWhatGetPrints
+    scenario: test/e2e:TestPluginBinaryShowsWhatIsUnderARolloutAndAnExperiment
+    note: >-
+      The row has the text, with the failed AnalysisRun under revision 2. That
+      an AnalysisRun the Rollout owns is shown under its revision by the
+      command is the test of the plugin's binary, with a run that succeeded.
 
 pkg/kubectl-argo-rollouts/cmd/lint:
   # pkg/kubectl-argo-rollouts/cmd/lint/lint_test.go
@@ -3025,32 +3086,39 @@ pkg/kubectl-argo-rollouts/cmd/list:
       the component group for it optional (CP-K6).
   TestListBlueGreenResource:
     unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    note: >-
+      The row has the table. The command that lists and prints it is in the
+      component test, for canary Rollouts: what differs for a blue-green
+      Rollout is the text.
   TestListNamespaceAndTimestamp:
     unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable
     scenario: test/e2e:TestPluginListRolloutsAndExperiments
     note: >-
       The row compares the whole output with the clock set, timestamp
       included, where the old test looked for the header and for the rest of
-      the line. That --all-namespaces makes the list call cover every
-      namespace is in the component test. On a cluster: that --all-namespaces
-      lists the Rollouts of other namespaces: the test has a second namespace.
-      --timestamps is not run on a cluster.
+      the line. On a cluster: --all-namespaces lists the Rollouts of other
+      namespaces (the test has a second namespace; the old test passed with
+      the list call limited to one), and --timestamps puts a time before each
+      line.
   TestListWithWatch:
     unit: pkg/kubectl-argo-rollouts/cmd/list:TestRolloutTable, pkg/kubectl-argo-rollouts/cmd/list:TestLinesAWatchOfRolloutsPrints, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsPrintsALineForAChange, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsAsksForTheNameOfTheList, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsIsOpenedAgainWhenItEnds, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsThatCannotBeOpened, pkg/kubectl-argo-rollouts/cmd/list:TestWatchOfRolloutsGivesUpWhenItCannotBeOpenedAgain
-    scenario: test/e2e:TestPluginListRolloutsAndExperiments
+    scenario: test/e2e:TestPluginListRolloutsAndExperiments, test/e2e:TestPluginBinaryListWatchPrintsARolloutThatChanges
     note: >-
       The old test had three parts. The table before the watch:
       TestRolloutTable, row 'two Rollouts'. One line for four events:
       TestLinesAWatchOfRolloutsPrints, and through the loop
-      TestWatchOfRolloutsPrintsALineForAChange. The error after six failed
-      attempts to open the watch again:
+      TestWatchOfRolloutsPrintsALineForAChange. The error when the watch
+      cannot be opened again, which is the error of the seventh attempt:
       TestWatchOfRolloutsGivesUpWhenItCannotBeOpenedAgain, which like the old
       test takes six seconds. The loop tests give the loop a function that
       hands out channels wrapped in apimachinery's ProxyWatcher; the old test
-      fed a FakeWatcher through a fake clientset. A watch on a real API server
-      is in the component test. On a cluster: a real watch: a line for a
-      changed column, none for another change. The six attempts to open a
-      watch again have no cluster form.
+      fed a FakeWatcher through a fake clientset. On a cluster: the component
+      test runs the watch function on a real watch (a line for a changed
+      column, none for another change), and the test of the plugin's binary
+      runs the command, `list rollouts --watch`, as a process: the table, a
+      line when a column of a Rollout changes, and that it goes on watching.
+      The attempts to open a watch again have no cluster form.
   TestListExperimentsNoResources:
     unit: pkg/kubectl-argo-rollouts/cmd/list:TestExperimentTable
     scenario: test/e2e:TestPluginListRolloutsAndExperiments
@@ -3095,16 +3163,21 @@ pkg/kubectl-argo-rollouts/cmd/promote:
       options/optionstest and have no client.
   TestPromoteSkipFlagOnBlueGreenError:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
     note: >-
-      Row 'skip all steps of a blue-green: refused', with the exact text. The
-      old test also read `Error: <text>` on stderr; that line is cobra's, for
-      whatever error a command returns.
+      Row 'skip all steps of a blue-green: refused', with the exact text. That
+      the command hands a refusal on, prints it after "Error:" and sends
+      nothing is in the component test, with both skip flags by their
+      shorthands -a and -c, for a canary without steps: no blue-green Rollout
+      is promoted with a skip flag on a cluster.
   TestPromoteSkipFlagOnNoStepCanaryError:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
     note: >-
-      Row 'skip the current step of a canary without steps: refused'. The old
-      test also read `Error: <text>` on stderr; that line is cobra's, for
-      whatever error a command returns.
+      Row 'skip the current step of a canary without steps: refused'. On a
+      cluster the command is run with -c for a canary without steps: the
+      error, the notice that the flag is deprecated and the "Error:" line on
+      stderr, nothing on stdout, nothing sent.
   TestPromoteNoStepCanary:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
     scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
@@ -3119,13 +3192,18 @@ pkg/kubectl-argo-rollouts/cmd/promote:
     note: >-
       Row 'skip all steps of a canary with 2 steps'. The second test pins what
       the same flag does to a Rollout without a strategy: a panic. On a
-      cluster: --skip-all-steps for a canary with two steps is one patch of
-      the status, the step index is 2 afterwards, and the command prints
-      `rollout 'NAME' promoted`.
+      cluster: -a for a canary with two steps is one patch of the status, the
+      step index is 2 afterwards, and the command prints `rollout 'NAME'
+      promoted`.
   TestPromoteCmdSuccesFirstStepWithSkipFirstStep:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
     note: >-
-      Row 'skip the current step, no step index recorded'.
+      Row 'skip the current step, no step index recorded'. The old test passed
+      when the flag was not handed on, because a promotion without a flag
+      gives the same step. On a cluster: -c for a canary with two steps is one
+      patch of the status, the step index is 1 afterwards, and the line is
+      printed.
   TestPromoteCmdSuccesFirstStep:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
     scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
@@ -3181,13 +3259,16 @@ pkg/kubectl-argo-rollouts/cmd/promote:
       call is sent, by the list of the writes of the command's client.
   TestPromoteCmdFullWithSpecPaused:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
+    scenario: test/e2e:TestPluginPromotePatchesStatusAndSpec
     note: >-
       The old test asserted the promote-full patch and, of the unpause, only
       what its own reactor wrote; it passed with the unpause removed (the
-      survey's C4). The row compares both patches.
+      survey's C4). The row compares both patches. The line `fully promoted`
+      and the sending of the patches are in the component test, for a full
+      promotion of a Rollout that is not paused.
   TestPromoteInconclusiveStep:
     unit: pkg/kubectl-argo-rollouts/cmd/promote:TestWhatAPromotionSends
-    scenario: test/e2e:TestRolloutPromotedPastAnInconclusiveAnalysisStep
+    scenario: test/e2e:TestRolloutPromotedPastAnInconclusiveAnalysisStep, test/e2e:TestPluginPromotePatchesStatusAndSpec
     note: >-
       The old test passed with the inconclusive branch removed (the survey's
       C5): its reactor overwrote what it asserted. The table has the exact
@@ -3198,7 +3279,8 @@ pkg/kubectl-argo-rollouts/cmd/promote:
       What the patch is for: with the controller, the Rollout goes from the
       inconclusive run to the pause that follows, and stays there. The old
       test passes when the patch is the plain one and when it leaves
-      controllerPause (both tried); this test fails for either.
+      controllerPause (both tried); this test fails for either. The line the
+      command prints is in TestPluginPromotePatchesStatusAndSpec.
 
 pkg/kubectl-argo-rollouts/cmd/restart:
   # pkg/kubectl-argo-rollouts/cmd/restart/restart_test.go
@@ -3327,11 +3409,14 @@ pkg/kubectl-argo-rollouts/cmd/set:
       old test did not assert.
   TestSetImageConflict:
     unit: pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
+    scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
     note: >-
       Row 'a conflict, then written'. The old test counted at least one update
       and did not look at what was written after the conflict; the table
       counts the updates. It also pins what five conflicts do: a nil pointer
-      panic.
+      panic. That the command is wired to that loop is in the component test,
+      which runs it against a Rollout and a Deployment; no conflict is
+      provoked there.
   TestSetImageWorkloadRef:
     unit: pkg/kubectl-argo-rollouts/cmd/set:TestContainersThatGetTheImage, pkg/kubectl-argo-rollouts/cmd/set:TestSetImageIsTriedAgainAfterAConflict
     scenario: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
@@ -3387,39 +3472,58 @@ pkg/kubectl-argo-rollouts/cmd/status:
       which is the row.
   TestStatusInvalidRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+    scenario: test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
+    note: >-
+      Row 'a Rollout with an invalid spec': the line `Degraded` and the error.
+      The command around it is run from the plugin's binary: for a Rollout
+      that is Degraded because it was aborted, without a watch, the line
+      `Degraded`, the error with the message after "Error:", exit code 1. A
+      Rollout with an invalid spec is not among them: what differs for it is
+      the message, which is the row.
   TestStatusAbortedRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
+    scenario: test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
+    note: >-
+      Row 'an aborted Rollout'. From the plugin's binary: `status
+      --watch=false` of an aborted Rollout prints `Degraded` and ends with the
+      error that has the abort message, exit code 1.
   TestWatchAbortedRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusWatch, pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
-    scenario: test/e2e:TestPluginStatusWatchOfARollout
+    scenario: test/e2e:TestPluginStatusWatchOfARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
     note: >-
       The line of the watch and the status it ends with: TestStatusWatch. The
       error the command returns: row 'an aborted Rollout' of the other table.
+      On a cluster: TestPluginStatusWatchOfARollout runs the watch function on
+      a view with real informers, and the plugin's binary runs `status` with
+      its watch on an aborted Rollout: one line `Degraded - <message>`, the
+      error, exit code 1.
   TestWatchTimeoutRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/status:TestStatusWatch, pkg/kubectl-argo-rollouts/cmd/status:TestWhatStatusPrintsAndReturns
-    scenario: test/e2e:TestPluginStatusWatchOfARollout
+    scenario: test/e2e:TestPluginStatusWatchOfARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
     note: >-
       The watch at its timeout: TestStatusWatch, with a timeout of a twentieth
       of a second where the old test waited one. The error: row 'a blue-green
-      paused before promotion', watched.
+      paused before promotion', watched. On a cluster: the plugin's binary
+      runs `status --timeout 3s` on a canary at a pause step: one line, then
+      "Rollout status watch exceeded timeout" and exit code 1, not before the
+      three seconds are over.
   TestWatchStatusUpdateAfterDone:
+    unit: pkg/kubectl-argo-rollouts/cmd/status:TestWatchUntilDone
     scenario: test/e2e:TestPluginStatusWatchOfARollout, test/e2e:TestPluginBinaryShowsARollout, test/e2e:TestPluginBinaryWatchesARolloutUntilItsTimeout
     note: >-
-      The regression test of a send on a closed channel between the view
-      controller's callback and the end of the command. It needs updates that
-      are delivered while and after the watch ends, which is for a test on a
-      cluster. The old test is the regression test of commit 66e41834: the
-      command closed the channel of its callback while the view controller
-      could still send into it. The new test has an aborted Rollout that
-      changes three times after the watch has returned, and asserts that the
-      view controller saw the changes and that nothing more was printed. It
-      runs WatchStatus and the view controller, not the command: `status`
-      installs a signal handler on every run. The callback and the channel of
-      the command itself (status.go:73-86) run in the two tests of the
-      plugin's binary, for a Rollout that does not change while it is watched.
-      A return of that defect in the command needs an update in the instant
-      between the end of the watch and the end of the process, which no test
-      provokes: this part of the old test is not carried over.
+      The old test is the regression test of commit 66e41834: the command
+      closed the channel of its callback while the view controller could still
+      send into it, and ended in a panic when the Rollout changed in that
+      moment. What is between the view and the watch in the command is a
+      function of its own now (watchUntilDone), and TestWatchUntilDone gives
+      it a view that reports a change after the watch has ended: the callback
+      must not panic, and nothing more is printed. With the channel closed
+      after the watch, as it once was, the test fails. On a cluster,
+      TestPluginStatusWatchOfARollout has an aborted Rollout that changes
+      three times after the watch has returned, on a view with real informers
+      and a callback of the test's own, and the two tests of the plugin's
+      binary run the command with its watch for Rollouts that do not change
+      meanwhile.
 
 pkg/kubectl-argo-rollouts/cmd/terminate:
   # pkg/kubectl-argo-rollouts/cmd/terminate/terminate_test.go
@@ -3488,10 +3592,14 @@ pkg/kubectl-argo-rollouts/cmd/undo:
       it with the controller, among three revisions.
   TestUndoCmdToRevision:
     unit: pkg/kubectl-argo-rollouts/cmd/undo:TestRevisionAnUndoGoesTo, pkg/kubectl-argo-rollouts/cmd/undo:TestWhatAnUndoWritesForTheCanaryOfTestdata
-    covered: test/e2e:TestBlueGreenScaleDownDelayAndRollbackInsideIt, test/e2e:TestCanaryDynamicStableScaleRollbackToStable
+    scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
+    covered: test/e2e:TestCanaryDynamicStableScaleRollbackToStable
     note: >-
-      Rows 'revision 29' and 'to revision 29'. The tests that were there call
-      undo.RunUndoRollout with a revision and assert what the controller does.
+      Rows 'revision 29' and 'to revision 29'. The line the command prints and
+      --to-revision through the command are in the component test.
+      TestCanaryDynamicStableScaleRollbackToStable, which was there before,
+      calls undo.RunUndoRollout with a revision and asserts what the
+      controller does.
   TestUndoCmdToRevisionOfWorkloadRef:
     scenario: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
     note: >-

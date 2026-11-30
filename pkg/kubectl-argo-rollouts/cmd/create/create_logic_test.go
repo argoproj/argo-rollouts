@@ -440,6 +440,24 @@ spec:
 		assert.Equal(t, v1alpha1.DurationString("5s"), template.Spec.Metrics[0].Interval)
 	})
 
+	// The old tests of `create -f` created from three files of the project, and so were also a
+	// check that those files have no field their kind lacks: the command reads a file strictly, once
+	// as an object of any kind and once as its kind.
+	t.Run("the files of the project that the old tests created from are read as their kinds", func(t *testing.T) {
+		for path, kind := range map[string]any{
+			"../../../../examples/rollout-canary.yaml":              &v1alpha1.Rollout{},
+			"../../../../examples/experiment-with-analysis.yaml":    &v1alpha1.Experiment{},
+			"../../../../test/e2e/functional/analysis-run-job.yaml": &v1alpha1.AnalysisRun{},
+		} {
+			fileBytes, err := os.ReadFile(path)
+			require.NoError(t, err)
+			un := &unstructured.Unstructured{}
+			require.NoError(t, unmarshal(fileBytes, un), path)
+			assert.NotEmpty(t, un.GetKind(), path)
+			require.NoError(t, unmarshal(fileBytes, kind), path)
+		}
+	})
+
 	for _, row := range []struct {
 		name   string
 		text   string

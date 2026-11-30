@@ -6,6 +6,9 @@ package status
 // informer, no client and no cluster.
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info/testdata"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/viewcontroller"
 )
 
 // infoOf is the info of the first Rollout of a directory of info/testdata, as
@@ -262,4 +266,81 @@ func TestStatusWatch(t *testing.T) {
 			assert.Empty(t, errOut.String())
 		})
 	}
+}
+
+// fedView is a view of a Rollout that a test feeds: Run hands the updates to
+// the callback in their order and then waits for the end of its context.
+type fedView struct {
+	callback viewcontroller.RolloutInfoCallback
+	updates  []*rollout.RolloutInfo
+	final    *rollout.RolloutInfo
+	err      error
+}
+
+func (v *fedView) RegisterCallback(callback viewcontroller.RolloutInfoCallback) {
+	v.callback = callback
+}
+
+func (v *fedView) Run(ctx context.Context) error {
+	for _, update := range v.updates {
+		v.callback(update)
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func (v *fedView) GetRolloutInfo() (*rollout.RolloutInfo, error) { return v.final, v.err }
+
+// TestWatchUntilDone is what the command does between the view of a Rollout
+// and its watch. Every change the view reports reaches the watch. When the
+// watch has ended the command reads the Rollout once more and goes by that.
+// And a change that the view reports after the watch has ended is not sent
+// into a closed channel: the command once closed the channel there, and
+// ended in a panic when the Rollout changed in that moment.
+func TestWatchUntilDone(t *testing.T) {
+	newOptions := func() (*StatusOptions, *bytes.Buffer) {
+		streams, _, out, _ := genericclioptions.NewTestIOStreams()
+		// The timeout ends a watch that is fed nothing, so that a broken test ends.
+		return &StatusOptions{Timeout: 5 * time.Second, ArgoRolloutsOptions: options.ArgoRolloutsOptions{IOStreams: streams}}, out
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	final := withStatus("Healthy", "")
+	view := &fedView{
+		updates: []*rollout.RolloutInfo{withStatus("Progressing", "more replicas need to be updated"), withStatus("Healthy", "")},
+		final:   final,
+	}
+	o, out := newOptions()
+	got, err := o.watchUntilDone(ctx, view)
+	require.NoError(t, err)
+	assert.Equal(t, "Progressing - more replicas need to be updated\nHealthy\n", out.String())
+	assert.Same(t, final, got, "the Rollout as it was read after the watch")
+
+	// A change after the watch has ended. Nobody reads the channel any more, so the callback
+	// waits; what it must not do is panic.
+	panicked := make(chan any, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked <- r
+			}
+		}()
+		view.callback(withStatus("Progressing", "a change after the watch"))
+	}()
+	select {
+	case r := <-panicked:
+		t.Fatalf("a change after the watch had ended: %v", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.Equal(t, "Progressing - more replicas need to be updated\nHealthy\n", out.String(), "something was printed after the watch had ended")
+
+	// The read after the watch decides: here the watch ended for a Rollout that was Degraded, and
+	// the read fails.
+	readFails := &fedView{updates: []*rollout.RolloutInfo{withStatus("Degraded", "ProgressDeadlineExceeded")}, err: errors.New("the Rollout is gone")}
+	o, out = newOptions()
+	got, err = o.watchUntilDone(ctx, readFails)
+	assert.EqualError(t, err, "the Rollout is gone")
+	assert.Nil(t, got)
+	assert.Equal(t, "Degraded - ProgressDeadlineExceeded\n", out.String())
 }

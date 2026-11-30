@@ -39,9 +39,9 @@ import (
 // their process with each other and with the controller. So the tests do what
 // the commands do between their flags and their return: build the view
 // controller with the clients of the test, start it, ask it, print, watch,
-// each with a context that the test ends. What the commands add to that, the
-// flags, the two error messages of `status` and the channel between the view
-// controller and a watch, is not run on a cluster by anything.
+// each with a context that the test ends. What the commands add to that, their
+// flags, their exit codes and the way from one to the other, is run by the
+// tests of the plugin's binary in plugin_binary_test.go.
 //
 // What is printed for a set of objects is tested with values in
 // pkg/kubectl-argo-rollouts. Here the objects are real: the view of a Rollout

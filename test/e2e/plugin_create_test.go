@@ -187,6 +187,21 @@ spec:
 	require.NoError(t, err)
 	assert.Len(t, runs.Items, 1, "one file, one AnalysisRun")
 
+	// A file that names a namespace: the object goes there, whatever the namespace of the command.
+	elsewhere := s.SecondNamespace()
+	templateElsewhere := pluginInNamespace(pluginAnalysisTemplate("AnalysisTemplate", "elsewhere", labels), "elsewhere", elsewhere)
+	require.Contains(t, templateElsewhere, "namespace: "+elsewhere)
+	stdout, stderr, err = plugin.run(create.NewCmdCreate, "-f", files.write("elsewhere.yaml", templateElsewhere))
+	require.NoError(t, err)
+	assert.Equal(t, "analysistemplate.argoproj.io/elsewhere created\n", stdout)
+	assert.Empty(t, stderr)
+	assert.Empty(t, writes.Take(), "something was written to the namespace of the command")
+	templates := s.DynamicClient().Resource(rov1.AnalysisTemplateGVR)
+	_, err = templates.Namespace(elsewhere).Get(s.Context, "elsewhere", metav1.GetOptions{})
+	assert.NoError(t, err, "the AnalysisTemplate in the namespace its file names")
+	_, err = templates.Namespace(s.Namespace()).Get(s.Context, "elsewhere", metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err), "an AnalysisTemplate in the namespace of the command: %v", err)
+
 	// A name that is taken: the refusal of the API server comes back as it is, and nothing is printed.
 	stdout, stderr, err = plugin.run(create.NewCmdCreate, "-f", files.write("rollout.yaml", rollout))
 	require.Error(t, err)
@@ -206,7 +221,12 @@ func TestPluginCreateAnalysisRunFromATemplate(t *testing.T) {
 	clusterTemplate := s.ClusterScopedName("plugin-create")
 	inCluster := pluginAnalysisTemplate("AnalysisTemplate", "in-the-namespace", "") + pluginAnalysisTemplate("ClusterAnalysisTemplate", clusterTemplate, "")
 	s.ApplyManifestsOfAnotherInstance(inCluster)
-	file := newPluginFiles(t).write("template.yaml", pluginAnalysisTemplate("AnalysisTemplate", "of-a-file", pluginOfNoController()))
+	files := newPluginFiles(t)
+	file := files.write("template.yaml", pluginAnalysisTemplate("AnalysisTemplate", "of-a-file", pluginOfNoController()))
+	labelled := files.write("labelled.yaml", pluginAnalysisTemplate("AnalysisTemplate", "labelled", pluginOfNoController()+"\n  team: checkout"))
+	withoutName := strings.Replace(pluginAnalysisTemplate("AnalysisTemplate", "nameless", pluginOfNoController()), "  name: nameless\n", "", 1)
+	require.NotContains(t, withoutName, "nameless")
+	nameless := files.write("nameless.yaml", withoutName)
 	clients, writes := s.RecordingClients()
 	plugin := pluginCommands{s: s, clients: clients}
 	ofNoController := map[string]string{rov1.LabelKeyControllerInstanceID: fixtures.InstanceIDOfNoController()}
@@ -247,8 +267,11 @@ func TestPluginCreateAnalysisRunFromATemplate(t *testing.T) {
 	assert.Equal(t, "my-run", run.GetName())
 	run = created("--from-file", file, "--generate-name", "custom-")
 	generated(run, "custom-")
-	// An instance ID is the only label of the run: the labels of the template go.
-	run = created("--from-file", file, "--name", "of-an-instance", "--instance-id", "some-instance")
+	// What the code does. With --instance-id that label is the only one of the run: the other
+	// labels of the template go, where without the flag the run has them all.
+	run = created("--from-file", labelled, "--name", "labelled-run")
+	assert.Equal(t, map[string]string{rov1.LabelKeyControllerInstanceID: fixtures.InstanceIDOfNoController(), "team": "checkout"}, run.GetLabels())
+	run = created("--from-file", labelled, "--name", "of-an-instance", "--instance-id", "some-instance")
 	assert.Equal(t, map[string]string{rov1.LabelKeyControllerInstanceID: "some-instance"}, run.GetLabels())
 
 	// From an AnalysisTemplate of the namespace.
@@ -287,9 +310,33 @@ func TestPluginCreateAnalysisRunFromATemplate(t *testing.T) {
 		assert.Equal(t, "Error: "+row.notFound+"\n", stderr)
 		assert.Empty(t, writes.Take(), row.notFound)
 	}
+
+	// What is wrong with the flags, or left open by them, is said before anything is sent: the
+	// error is returned, cobra prints it after "Error:", and nothing is on stdout.
+	for _, row := range []struct {
+		args    []string
+		message string
+	}{
+		{nil, "one of --from or --from-file must be specified"},
+		{[]string{"--from-file", file, "--from", "in-the-namespace"}, "one of --from or --from-file must be specified"},
+		{[]string{"--from-file", file, "-a", "bad-syntax"}, "arguments must be in the form NAME=VALUE"},
+		{[]string{"--global", "--from-file", file, "-a", "bad-syntax"}, "arguments must be in the form NAME=VALUE"},
+		// The template has an argument without a value, and none is given.
+		{[]string{"--from-file", file}, "args.foo was not resolved"},
+		{[]string{"--global", "--from-file", file}, "args.foo was not resolved"},
+		// A template without a name, and no name for the run.
+		{[]string{"--from-file", nameless, "-a", "foo=bar"}, "name is invalid"},
+	} {
+		stdout, stderr, err := plugin.run(create.NewCmdCreate, append([]string{"analysisrun"}, row.args...)...)
+		assert.EqualError(t, err, row.message, "%v", row.args)
+		assert.Empty(t, stdout, "%v", row.args)
+		assert.Equal(t, "Error: "+row.message+"\n", stderr, "%v", row.args)
+		assert.Empty(t, writes.Take(), "%v", row.args)
+	}
+
 	list, err := runs.List(s.Context, metav1.ListOptions{})
 	require.NoError(t, err)
-	assert.Len(t, list.Items, 6, "one AnalysisRun for each call that succeeded")
+	assert.Len(t, list.Items, 7, "one AnalysisRun for each call that succeeded")
 }
 
 // `create -f` with the file of a ClusterAnalysisTemplate creates it.

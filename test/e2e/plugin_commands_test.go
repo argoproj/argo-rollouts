@@ -347,7 +347,7 @@ func TestPluginPromotePatchesStatusAndSpec(t *testing.T) {
 	defer s.ReportPanic()
 	withoutSteps := strings.Replace(pluginRollout("no-steps", ""), "    canary:\n      steps:\n      - setWeight: 50\n      - pause: {}\n", "    canary: {}\n", 1)
 	require.NotContains(t, withoutSteps, "steps:")
-	s.ApplyManifestsOfAnotherInstance(pluginRollout("paused", "paused: true") + pluginRollout("at-a-step", "") + pluginRollout("updating", "") + pluginRollout("skipping", "") + withoutSteps)
+	s.ApplyManifestsOfAnotherInstance(pluginRollout("paused", "paused: true") + pluginRollout("at-a-step", "") + pluginRollout("updating", "") + pluginRollout("skipping", "") + pluginRollout("skipping-one", "") + withoutSteps)
 	clients, writes := s.RecordingClients()
 	plugin := pluginCommands{s: s, clients: clients}
 
@@ -385,11 +385,11 @@ func TestPluginPromotePatchesStatusAndSpec(t *testing.T) {
 		atAStep = pluginExpectRollout(s, atAStep, step(index))
 	}
 
-	// --skip-all-steps puts a canary past its last step, with one patch of the status. The flag is
-	// deprecated, which the command says on stderr every time it is used.
+	// --skip-all-steps, here by its shorthand -a, puts a canary past its last step, with one patch
+	// of the status. The flag is deprecated, which the command says on stderr every time it is used.
 	const deprecated = "Flag --skip-all-steps has been deprecated, use --full instead\n"
 	skipping := pluginGetRollout(s, "skipping")
-	stdout, stderr, err = plugin.run(promote.NewCmdPromote, "skipping", "--skip-all-steps")
+	stdout, stderr, err = plugin.run(promote.NewCmdPromote, "skipping", "-a")
 	require.NoError(t, err)
 	assert.Equal(t, "rollout 'skipping' promoted\n", stdout)
 	assert.Equal(t, deprecated, stderr)
@@ -400,6 +400,7 @@ func TestPluginPromotePatchesStatusAndSpec(t *testing.T) {
 	// and the command says "promoted" all the same. A skip flag is refused for it, and nothing is
 	// sent then either.
 	noSteps := pluginGetRollout(s, "no-steps")
+	skippingOne := pluginGetRollout(s, "skipping-one")
 	stdout, stderr, err = plugin.run(promote.NewCmdPromote, "no-steps")
 	require.NoError(t, err)
 	assert.Equal(t, "rollout 'no-steps' promoted\n", stdout)
@@ -410,6 +411,19 @@ func TestPluginPromotePatchesStatusAndSpec(t *testing.T) {
 	assert.Empty(t, stdout)
 	assert.Equal(t, deprecated+"Error: Cannot skip steps of a rollout without steps\n", stderr)
 	assert.Empty(t, writes.Take(), "a skip flag that was refused sent something")
+	// The other skip flag, by its shorthand -c: refused in the same way, with its own notice.
+	stdout, stderr, err = plugin.run(promote.NewCmdPromote, "no-steps", "-c")
+	assert.EqualError(t, err, "Cannot skip steps of a rollout without steps")
+	assert.Empty(t, stdout)
+	assert.Equal(t, "Flag --skip-current-step has been deprecated, use without the flag instead ex: promote ROLLOUT_NAME\nError: Cannot skip steps of a rollout without steps\n", stderr)
+	assert.Empty(t, writes.Take(), "a skip flag that was refused sent something")
+	// And for a canary with steps, -c moves it on by one step as a promotion without a flag does.
+	stdout, stderr, err = plugin.run(promote.NewCmdPromote, "skipping-one", "-c")
+	require.NoError(t, err)
+	assert.Equal(t, "rollout 'skipping-one' promoted\n", stdout)
+	assert.Equal(t, "Flag --skip-current-step has been deprecated, use without the flag instead ex: promote ROLLOUT_NAME\n", stderr)
+	assert.Equal(t, []string{"patch rollouts/skipping-one/status"}, writes.Take())
+	pluginExpectRollout(s, skippingOne, step(1))
 	pluginExpectRollout(s, noSteps, func(ro *rov1.Rollout) {})
 
 	// A full promotion of a Rollout whose stable version is not the current one.

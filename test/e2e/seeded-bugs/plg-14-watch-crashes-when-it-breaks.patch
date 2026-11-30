@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go b/pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go
+index 7399e9c7..eaa967b3 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go
++++ b/pkg/kubectl-argo-rollouts/cmd/list/list_rollouts.go
+@@ -134,7 +134,7 @@ L:
+ 	for {
+ 		select {
+ 		case next := <-watchIf.ResultChan():
+-			ro, _ = next.Object.(*v1alpha1.Rollout)
++			ro = next.Object.(*v1alpha1.Rollout)
+ 		case <-ticker.C:
+ 			_ = w.Flush()
+ 			continue

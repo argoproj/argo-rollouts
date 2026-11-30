@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/rollout_info.go b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+index 9510474a..4408d929 100644
+--- a/pkg/kubectl-argo-rollouts/info/rollout_info.go
++++ b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+@@ -59,7 +59,7 @@ func NewRolloutInfo(
+ 		roInfo.ActualWeight = "0"
+ 		currentStep, _ := replicasetutil.GetCurrentCanaryStep(ro)
+ 
+-		if currentStep == nil {
++		if currentStep != nil {
+ 			roInfo.ActualWeight = fmt.Sprintf("%d", weightutil.MaxTrafficWeight(ro))
+ 		} else if ro.Status.AvailableReplicas > 0 {
+ 			if ro.Spec.Strategy.Canary.TrafficRouting == nil {

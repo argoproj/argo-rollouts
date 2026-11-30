@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go b/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
+index dd56693a..f3aafb91 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
++++ b/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
+@@ -225,7 +225,7 @@ func (o *GetOptions) PrintReplicaSetInfo(w io.Writer, rsInfo rollout.ReplicaSetI
+ 		name = o.colorizeStatus(name, info.InfoTagPreview)
+ 	}
+ 	if rsInfo.Ping {
+-		infoCols = append(infoCols, o.colorize(info.InfoTagPing))
++		infoCols = append(infoCols, o.colorize(info.InfoTagPong))
+ 		name = o.colorizeStatus(name, info.InfoTagPing)
+ 	}
+ 	if rsInfo.Pong {

@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+index 4b4ec6b3..8eff83ab 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
++++ b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+@@ -82,7 +82,7 @@ func (o *ListOptions) PrintExperimentTable(expList *v1alpha1.ExperimentList) err
+ 	fmtStr := expColumnFmtString
+ 	if o.allNamespaces {
+ 		headerStr = "NAMESPACE\t" + headerStr
+-		fmtStr = "%-9s\t" + fmtStr
++		fmtStr = "%-9s" + fmtStr
+ 	}
+ 	fmt.Fprint(w, headerStr)
+ 	for _, exp := range expList.Items {

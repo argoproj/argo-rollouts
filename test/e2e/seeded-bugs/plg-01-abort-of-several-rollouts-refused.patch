@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/abort/abort.go b/pkg/kubectl-argo-rollouts/cmd/abort/abort.go
+index f946faf7..4b6fd0da 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/abort/abort.go
++++ b/pkg/kubectl-argo-rollouts/cmd/abort/abort.go
+@@ -39,7 +39,7 @@ func NewCmdAbort(o *options.ArgoRolloutsOptions) *cobra.Command {
+ 		Example:      o.Example(abortExample),
+ 		SilenceUsage: true,
+ 		RunE: func(c *cobra.Command, args []string) error {
+-			if len(args) == 0 {
++			if len(args) != 1 {
+ 				return o.UsageErr(c)
+ 			}
+ 			ns := o.Namespace()

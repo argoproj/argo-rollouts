@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go b/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
+index dd56693a..8e710656 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
++++ b/pkg/kubectl-argo-rollouts/cmd/get/get_rollout.go
+@@ -127,7 +127,7 @@ func (o *GetOptions) WatchRollout(stopCh <-chan struct{}, rolloutUpdates chan *r
+ // formatImage formats an ImageInfo with colorized imageinfo tags (e.g. canary, stable)
+ func (o *GetOptions) formatImage(image info.ImageInfo) string {
+ 	imageStr := image.Image
+-	if len(image.Tags) > 0 {
++	if len(image.Tags) > 1 {
+ 		var colorizedTags []string
+ 		for _, tag := range image.Tags {
+ 			colorizedTags = append(colorizedTags, o.colorize(tag))

@@ -76,6 +76,21 @@ func TestPluginListRolloutsAndExperiments(t *testing.T) {
 	assert.Equal(t, []string{header, lineB}, pluginPrinted(stdout))
 	assert.Empty(t, stderr)
 
+	// --timestamps: a first column with the time at which the line was made.
+	stdout, stderr, err = plugin.run(list.NewCmdList, "rollouts", "--timestamps")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	if stamped := pluginPrinted(stdout); assert.Len(t, stamped, 3, stdout) {
+		assert.Equal(t, "TIMESTAMP "+header, stamped[0])
+		timeA, restA, _ := strings.Cut(stamped[1], " ")
+		timeB, restB, _ := strings.Cut(stamped[2], " ")
+		assert.Equal(t, []string{lineA, lineB}, []string{restA, restB})
+		for _, stamp := range []string{timeA, timeB} {
+			_, err := time.Parse(time.RFC3339, stamp)
+			assert.NoError(t, err, "the timestamp %q", stamp)
+		}
+	}
+
 	// All namespaces: the list has a column for the namespace and the objects of both namespaces. It
 	// has those of the other tests as well, which ofThisTest leaves out.
 	ofThisTest := func(stdout string) []string {

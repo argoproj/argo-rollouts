@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/rollout_info.go b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+index 9510474a..fbee61cb 100644
+--- a/pkg/kubectl-argo-rollouts/info/rollout_info.go
++++ b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+@@ -154,7 +154,7 @@ func Images(r *rollout.RolloutInfo) []ImageInfo {
+ 					newImage.Tags = append(newImage.Tags, InfoTagCanary)
+ 				}
+ 				if rsInfo.Stable {
+-					newImage.Tags = append(newImage.Tags, InfoTagStable)
++					newImage.Tags = append(newImage.Tags, InfoTagCanary)
+ 				}
+ 				if rsInfo.Active {
+ 					newImage.Tags = append(newImage.Tags, InfoTagActive)

@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/create/create.go b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+index d19f45a1..7ce166e4 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/create/create.go
++++ b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+@@ -325,7 +325,7 @@ func (c *CreateAnalysisRunOptions) analysisRunToCreate(namespace func() string)
+ 
+ 	obj, err = analysisutil.NewAnalysisRunFromUnstructured(obj, templateArgs, name, generateName, ns)
+ 	if err != nil {
+-		return nil, "", err
++		return nil, "", nil
+ 	}
+ 	if c.InstanceID != "" {
+ 		labels := map[string]string{

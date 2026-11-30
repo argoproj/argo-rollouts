@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/promote/promote.go b/pkg/kubectl-argo-rollouts/cmd/promote/promote.go
+index 0cc108ea..ba3c6b3b 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/promote/promote.go
++++ b/pkg/kubectl-argo-rollouts/cmd/promote/promote.go
+@@ -147,7 +147,7 @@ func promotionPatches(ro *v1alpha1.Rollout, skipCurrentStep, skipAllSteps, full
+ }
+ 
+ func isInconclusive(rollout *v1alpha1.Rollout) bool {
+-	return rollout.Spec.Strategy.Canary != nil && rollout.Status.Canary.CurrentStepAnalysisRunStatus != nil && rollout.Status.Canary.CurrentStepAnalysisRunStatus.Status == v1alpha1.AnalysisPhaseInconclusive
++	return rollout.Spec.Strategy.Canary != nil && rollout.Status.Canary.CurrentBackgroundAnalysisRunStatus != nil && rollout.Status.Canary.CurrentBackgroundAnalysisRunStatus.Status == v1alpha1.AnalysisPhaseInconclusive
+ }
+ 
+ func getPatches(rollout *v1alpha1.Rollout, skipCurrentStep, skipAllStep, full bool) ([]byte, []byte, []byte) {

@@ -38,13 +38,16 @@ E2E_CONTROLLER_FLAGS ?=
 # E2E_CONTROLLER=off none at all.
 #
 # E2E_COVERAGE=true makes the e2e test binary record the coverage of the
-# controller's packages in coverage-output-e2e. It is for the controller in
-# the test binary: one started by start-e2e records its own.
+# controller's packages in coverage-output-e2e, and of the packages of the
+# kubectl plugin that the tests call. It is for the controller in the test
+# binary: one started by start-e2e records its own. The tests that run the
+# plugin's binary build it with coverage too then, and it records into the
+# same directory.
 E2E_COVERAGE ?= false
 E2E_BUILD_FLAGS = --tags e2e
 E2E_COVERAGE_RUN_FLAGS =
 ifeq ($(E2E_COVERAGE),true)
-E2E_COVERPKG = $(shell go list -deps ./controller | grep '^github.com/argoproj/argo-rollouts/' | paste -sd, -)
+E2E_COVERPKG = $(shell { go list -deps ./controller; go list -deps -test -tags e2e ./test/e2e | grep '/pkg/kubectl-argo-rollouts/'; } | grep '^github.com/argoproj/argo-rollouts/' | grep -v ' \[' | sort -u | paste -sd, -)
 # An empty -coverpkg would be accepted, and would record next to nothing.
 E2E_BUILD_FLAGS += -cover -coverpkg=$(or $(E2E_COVERPKG),$(error could not list the packages of the controller for -coverpkg))
 # go test passes a flag it does not know on to the test binary, and takes

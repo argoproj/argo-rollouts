@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/util/completion/completion.go b/pkg/kubectl-argo-rollouts/util/completion/completion.go
+index fabc2ee7..bff55b89 100644
+--- a/pkg/kubectl-argo-rollouts/util/completion/completion.go
++++ b/pkg/kubectl-argo-rollouts/util/completion/completion.go
+@@ -36,7 +36,7 @@ func ExperimentNameCompletionFunc(o *options.ArgoRolloutsOptions) func(*cobra.Co
+ 	return firstArgCompletionFunc(func(ctx context.Context) ([]string, error) {
+ 		// list Experiments names
+ 		opts := metav1.ListOptions{}
+-		expIf := o.RolloutsClientset().ArgoprojV1alpha1().Experiments(o.Namespace())
++		expIf := o.RolloutsClientset().ArgoprojV1alpha1().Rollouts(o.Namespace())
+ 		expList, err := expIf.List(ctx, opts)
+ 		if err != nil {
+ 			return nil, err
