@@ -485,11 +485,8 @@ func TestUpdateHash(t *testing.T) {
 func TestSetHeaderRoute(t *testing.T) {
 	t.Run("not implemented check", func(t *testing.T) {
 		t.Parallel()
-		client := testutil.NewFakeDynamicClient()
 		cfg := ReconcilerConfig{
-			Rollout:  fakeRollout(),
-			Client:   client,
-			Recorder: record.NewFakeEventRecorder(),
+			Rollout: fakeRollout(),
 		}
 		r := NewReconciler(cfg)
 
@@ -506,20 +503,14 @@ func TestSetHeaderRoute(t *testing.T) {
 
 		err = r.RemoveManagedRoutes()
 		assert.Nil(t, err)
-
-		actions := client.Actions()
-		assert.Len(t, actions, 0)
 	})
 }
 
 func TestSetMirrorRoute(t *testing.T) {
 	t.Run("not implemented check", func(t *testing.T) {
 		t.Parallel()
-		client := testutil.NewFakeDynamicClient()
 		cfg := ReconcilerConfig{
-			Rollout:  fakeRollout(),
-			Client:   client,
-			Recorder: record.NewFakeEventRecorder(),
+			Rollout: fakeRollout(),
 		}
 		r := NewReconciler(cfg)
 
@@ -533,9 +524,6 @@ func TestSetMirrorRoute(t *testing.T) {
 
 		err = r.RemoveManagedRoutes()
 		assert.Nil(t, err)
-
-		actions := client.Actions()
-		assert.Len(t, actions, 0)
 	})
 }
 

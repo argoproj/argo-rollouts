@@ -70,9 +70,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 
 	r.log.Debugf("UpdateHash: canaryHash (%s), stableHash (%s)", canaryHash, stableHash)
 
-	if stableHash == "" {
-		stableHash = defaultStableHash
-	}
+	canaryHash, stableHash = virtualNodeHashes(canaryHash, stableHash)
 	rStableVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.StableVirtualNodeRef
 	err := r.updateVirtualNodeWithHash(ctx, rStableVnodeRef, stableHash)
 	if err != nil {
@@ -81,12 +79,6 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 
 	r.log.Debugf("UpdateHash: updated stable virtual-node (%s) pod-selector to (%s)", rStableVnodeRef.Name, stableHash)
 
-	// If both hashes are same then virtual-nodes will end up with exact same podSelector. This is not allowed by the
-	// admission hook installed by appmesh controller. For now assuming that both hashes correspond to stable virtual-node
-	// when this happens and resetting canaryHash
-	if canaryHash == stableHash || canaryHash == "" {
-		canaryHash = defaultCanaryHash
-	}
 	rCanaryVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
 	err = r.updateVirtualNodeWithHash(ctx, rCanaryVnodeRef, canaryHash)
 	if err != nil {
@@ -95,6 +87,22 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 	r.log.Debugf("UpdateHash: updated canary virtual-node (%s) pod-selector to (%s)", rCanaryVnodeRef.Name, canaryHash)
 
 	return nil
+}
+
+// virtualNodeHashes is the hash each of the two virtual nodes gets for the
+// hashes of the canary and the stable ReplicaSet, in that order.
+func virtualNodeHashes(canaryHash, stableHash string) (string, string) {
+	if stableHash == "" {
+		stableHash = defaultStableHash
+	}
+
+	// If both hashes are same then virtual-nodes will end up with exact same podSelector. This is not allowed by the
+	// admission hook installed by appmesh controller. For now assuming that both hashes correspond to stable virtual-node
+	// when this happens and resetting canaryHash
+	if canaryHash == stableHash || canaryHash == "" {
+		canaryHash = defaultCanaryHash
+	}
+	return canaryHash, stableHash
 }
 
 // SetWeight sets the canary weight to the desired weight. SetWeight relates to a step in rollout process where
@@ -151,6 +159,26 @@ type routeReconcileContext struct {
 }
 
 func (r *Reconciler) reconcileVirtualRouter(ctx context.Context, rRoutes []string, uVr *unstructured.Unstructured, desiredWeight int32) error {
+	uVrCopy, requiresUpdate, err := r.virtualRouterWithWeight(ctx, rRoutes, uVr, desiredWeight)
+	if err != nil {
+		return err
+	}
+	if requiresUpdate {
+		_, err = r.client.UpdateVirtualRouterCR(ctx, uVrCopy)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// virtualRouterWithWeight is the virtual router with the weight set in its
+// routes, and whether that differs from the router as it is: a copy in which
+// the two targets of the Rollout's virtual nodes have the desired weight and
+// what is left of 100, in every route, or in the routes named when rRoutes
+// names any. The router passed in is not changed, and nothing is read from or
+// written to a cluster.
+func (r *Reconciler) virtualRouterWithWeight(ctx context.Context, rRoutes []string, uVr *unstructured.Unstructured, desiredWeight int32) (*unstructured.Unstructured, bool, error) {
 	uVrCopy := uVr.DeepCopy()
 
 	rCanaryVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
@@ -165,14 +193,14 @@ func (r *Reconciler) reconcileVirtualRouter(ctx context.Context, rRoutes []strin
 	routesFldPath := field.NewPath("spec", "routes")
 	routesI, found, err := unstructured.NestedSlice(uVrCopy.Object, "spec", "routes")
 	if !found || err != nil {
-		return field.Invalid(routesFldPath, uVrCopy.GetName(), fmt.Sprintf("No routes found"))
+		return nil, false, field.Invalid(routesFldPath, uVrCopy.GetName(), fmt.Sprintf("No routes found"))
 	}
 
 	for idx, routeI := range routesI {
 		routeFldPath := routesFldPath.Index(idx)
 		route, ok := routeI.(map[string]any)
 		if !ok {
-			return field.Invalid(routeFldPath, uVrCopy.GetName(), ErrNotWellFormed)
+			return nil, false, field.Invalid(routeFldPath, uVrCopy.GetName(), ErrNotWellFormed)
 		}
 
 		reconCtx := &routeReconcileContext{
@@ -186,7 +214,7 @@ func (r *Reconciler) reconcileVirtualRouter(ctx context.Context, rRoutes []strin
 		}
 		ru, err := r.reconcileRoute(ctx, uVrCopy, reconCtx)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		requiresUpdate = requiresUpdate || ru
 	}
@@ -194,15 +222,9 @@ func (r *Reconciler) reconcileVirtualRouter(ctx context.Context, rRoutes []strin
 	//update virtual-router with updated routes
 	err = unstructured.SetNestedSlice(uVrCopy.Object, routesI, "spec", "routes")
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	if requiresUpdate {
-		_, err = r.client.UpdateVirtualRouterCR(ctx, uVrCopy)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return uVrCopy, requiresUpdate, nil
 }
 
 func (r *Reconciler) reconcileRoute(ctx context.Context, uVr *unstructured.Unstructured, routeCtx *routeReconcileContext) (bool, error) {
@@ -284,23 +306,7 @@ func (r *Reconciler) updateVirtualNodeWithHash(ctx context.Context, vnodeRef *v1
 		return err
 	}
 
-	newVnode := uVnode.DeepCopy()
-	annotations := newVnode.GetAnnotations()
-	if annotations == nil {
-		annotations = make(map[string]string)
-	}
-	annotations[v1alpha1.ManagedByRolloutsKey] = r.rollout.Name
-	ml, err := getPodSelectorMatchLabels(newVnode)
-	if err != nil {
-		return err
-	}
-	if hash != "" {
-		ml[v1alpha1.DefaultRolloutUniqueLabelKey] = hash
-	} else {
-		delete(ml, v1alpha1.DefaultRolloutUniqueLabelKey)
-	}
-
-	err = setPodSelectorMatchLabels(newVnode, ml)
+	newVnode, err := virtualNodeWithHash(uVnode, r.rollout.Name, hash)
 	if err != nil {
 		return err
 	}
@@ -311,6 +317,33 @@ func (r *Reconciler) updateVirtualNodeWithHash(ctx context.Context, vnodeRef *v1
 	}
 
 	return nil
+}
+
+// virtualNodeWithHash is a copy of the virtual node whose pod selector
+// matches the hash: the label of the hash is set to it, or taken out when
+// the hash is empty. The node passed in is not changed.
+func virtualNodeWithHash(uVnode *unstructured.Unstructured, rolloutName string, hash string) (*unstructured.Unstructured, error) {
+	newVnode := uVnode.DeepCopy()
+	annotations := newVnode.GetAnnotations()
+	if annotations == nil {
+		annotations = make(map[string]string)
+	}
+	annotations[v1alpha1.ManagedByRolloutsKey] = rolloutName
+	ml, err := getPodSelectorMatchLabels(newVnode)
+	if err != nil {
+		return nil, err
+	}
+	if hash != "" {
+		ml[v1alpha1.DefaultRolloutUniqueLabelKey] = hash
+	} else {
+		delete(ml, v1alpha1.DefaultRolloutUniqueLabelKey)
+	}
+
+	err = setPodSelectorMatchLabels(newVnode, ml)
+	if err != nil {
+		return nil, err
+	}
+	return newVnode, nil
 }
 
 // VerifyWeight returns true if the canary is at the desired weight and additonalDestinations are at the weights specified

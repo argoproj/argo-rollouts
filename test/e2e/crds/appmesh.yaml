@@ -1,0 +1,95 @@
+# The kinds of the AWS App Mesh controller that the App Mesh traffic router of
+# Argo Rollouts works with, at appmesh.k8s.aws/v1beta2, the version it asks
+# for unless the controller is started with --appmesh-crd-version.
+#
+# These are not the CRDs of the App Mesh controller. They are written by hand
+# and have no schema: the API server stores whatever it is given. Nothing in
+# the e2e cluster acts on these objects; the tests need a place to keep them.
+---
+# VirtualService: read by the router: spec.provider.virtualRouter.virtualRouterRef.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: virtualservices.appmesh.k8s.aws
+spec:
+  group: appmesh.k8s.aws
+  scope: Namespaced
+  names:
+    kind: VirtualService
+    listKind: VirtualServiceList
+    plural: virtualservices
+    singular: virtualservice
+  versions:
+    - name: v1beta2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+---
+# VirtualRouter: read and updated by the router: the weights of spec.routes[].*.action.weightedTargets.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: virtualrouters.appmesh.k8s.aws
+spec:
+  group: appmesh.k8s.aws
+  scope: Namespaced
+  names:
+    kind: VirtualRouter
+    listKind: VirtualRouterList
+    plural: virtualrouters
+    singular: virtualrouter
+  versions:
+    - name: v1beta2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+---
+# VirtualNode: read and updated by the router: spec.podSelector.matchLabels.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: virtualnodes.appmesh.k8s.aws
+spec:
+  group: appmesh.k8s.aws
+  scope: Namespaced
+  names:
+    kind: VirtualNode
+    listKind: VirtualNodeList
+    plural: virtualnodes
+    singular: virtualnode
+  versions:
+    - name: v1beta2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+---
+# Mesh: not used by Argo Rollouts; test/e2e/appmesh/appmesh-canary-rollout.yaml has one.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: meshes.appmesh.k8s.aws
+spec:
+  group: appmesh.k8s.aws
+  scope: Cluster
+  names:
+    kind: Mesh
+    listKind: MeshList
+    plural: meshes
+    singular: mesh
+  versions:
+    - name: v1beta2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
