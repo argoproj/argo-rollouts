@@ -1,0 +1,19 @@
+rollout/controller.go
+  307-311   1 stmt  TestAbortRolloutAfterFailedExperiment, TestAbortRolloutOnErrorPostPromotionAnalysis, TestAbortRolloutOnErrorPrePromotionAnalysis and 129 more
+  526-528   1 stmt  TestGetAmbassadorMappings, TestGetReferencedIngressesALBMultiIngress, TestGetReferencedIngressesNginx and 1 more
+  657-659   1 stmt  TestGetAmbassadorMappings, TestGetReferencedIngressesALBMultiIngress, TestGetReferencedIngressesNginx and 1 more
+rollout/pause.go
+  156       1 stmt  TestCanaryRolloutScaleWhilePaused
+rollout/service.go
+  58-60     1 stmt  TestAdoptReplicaSet, TestBlueGreenCompletedRolloutRestart, TestBlueGreenCreatesReplicaSet and 11 more
+rollout/sync.go
+  212-214   1 stmt  TestGetPreviewAndActiveServices
+  825-828   2 stmt  TestGetAmbassadorMappings, TestGetReferencedIngressesALBMultiIngress, TestGetReferencedIngressesNginx and 1 more
+rollout/templateref.go
+  107-110   3 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+  110-112   1 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+  113-115   3 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+rollout/trafficrouting.go
+  338-339   1 stmt  TestCanaryAWSVerifyTargetGroupsSkip, TestCanaryDontScaleDownOldRsDuringInterruptedUpdate, TestCanaryScaleDownOldRsDuringInterruptedUpdate
+  339-341   1 stmt  TestCanaryAWSVerifyTargetGroupsSkip, TestCanaryDontScaleDownOldRsDuringInterruptedUpdate, TestCanaryScaleDownOldRsDuringInterruptedUpdate
+the old tests execute 1559 blocks (2572 statements); 12 blocks (17 statements) of those are executed by none of the new profiles

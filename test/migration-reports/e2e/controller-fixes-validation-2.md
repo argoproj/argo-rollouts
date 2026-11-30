@@ -165,6 +165,27 @@ reported before its last change, is written down with the test's reason in
 ten minutes the suite is meant to stay under, because the test it ran twice
 takes more than two minutes each time.
 
+One of the thirteen fixes had to be corrected a day later. Full runs and a
+run of the Experiment tests alone showed `TestExperimentTerminate` failing
+now and then (46323719219: 1 of 20 passes; 46323618150: once): an
+Experiment without a required analysis that was told to end went
+`Successful` and then `Inconclusive`. The fix of the stale record lets the
+record follow a run after the Experiment has stopped it, and a pass that
+took the Experiment for still running, because its copy was behind the
+controller's own write, worked the phase out again from the end of that
+run. The correction (`8c24f3bc`) is in
+`../fix-plans/experiment-analysis-status-stale.md`. With it the Experiment
+tests pass 20 of 20 on four versions with reruns off (46326253859),
+`TestExperimentTerminateWhileItsStatusCannotBeWritten`, which makes that
+order of events happen every time, among them; with the correction taken
+back that test fails 5 of 5 (46326256269, seeded bug `exp-41`).
+
+In 46323618150 the rerun of the failed test ended after a minute without
+running it, and the job failed although reruns were on. The sweep of stale
+namespaces before a run had a minute and made four list calls for each
+namespace the run before had left. It now lists each kind once and has
+three minutes (`6fad3fc2`).
+
 ## What the fixes change beside the defect
 
 Each plan says this under its status. Together:
@@ -185,7 +206,8 @@ Each plan says this under its status. Together:
 - **A terminated Experiment with a required analysis ends as that analysis
   ends**: `Inconclusive` for a Job that is cut short. It used to stay
   `Running` for ever. Without a required analysis it ends `Successful`, as
-  before.
+  before; in every order of events only since the correction described
+  above.
 - **An Experiment whose required analysis has succeeded while another runs**
   ends with the worse of its runs' phases, the run it stopped itself
   included. It used to stay `Running` for ever. Whether a run that the
@@ -207,3 +229,6 @@ again as the same mistakes in the new code: `35`, `svc-01`, `svc-02`,
 a deleted Ingress that is not a canary Ingress only. The tables of which
 test catches which patch, in the `seeded-bugs.md` of each package, are from
 before the fixes and were not made again.
+
+`exp-37` was made once more for the correction to the fix of the stale
+record, and `exp-41` is new: it takes the correction back.
