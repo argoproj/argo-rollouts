@@ -13,6 +13,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info/testdata"
 	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
 
@@ -38,8 +39,7 @@ func stripTrailingWhitespace(s string) string {
 }
 
 func TestGetUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdGet(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})
@@ -48,8 +48,7 @@ func TestGetUsage(t *testing.T) {
 }
 
 func TestGetRolloutUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdGetRollout(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})
@@ -61,8 +60,7 @@ func TestGetRolloutUsage(t *testing.T) {
 }
 
 func TestGetExperimentUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdGetExperiment(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})

@@ -19,6 +19,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	cliopts "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
 	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 // getRollout helper to get the rollout using the dynamic interface
@@ -37,8 +38,7 @@ func getRollout(t *testing.T, o *cliopts.ArgoRolloutsOptions, namespace, name st
 }
 
 func TestSetCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdSet(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})
@@ -52,8 +52,7 @@ func TestSetCmdUsage(t *testing.T) {
 }
 
 func TestSetImageCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdSetImage(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	for _, args := range [][]string{
@@ -70,6 +69,8 @@ func TestSetImageCmdUsage(t *testing.T) {
 		assert.Empty(t, stdout)
 		assert.Contains(t, stderr, "Usage:")
 		assert.Contains(t, stderr, "image ROLLOUT")
+		o.Out.(*bytes.Buffer).Reset()
+		o.ErrOut.(*bytes.Buffer).Reset()
 	}
 }
 

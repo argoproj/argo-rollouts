@@ -16,6 +16,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	fakeroclient "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func newCanaryRollout() *v1alpha1.Rollout {
@@ -77,8 +78,7 @@ func newBlueGreenRollout() *v1alpha1.Rollout {
 }
 
 func TestListCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdList(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})
@@ -91,8 +91,7 @@ func TestListCmdUsage(t *testing.T) {
 }
 
 func TestListRolloutsCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdListRollouts(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{"-h"})
@@ -102,8 +101,7 @@ func TestListRolloutsCmdUsage(t *testing.T) {
 }
 
 func TestListExperimentsCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdListExperiments(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})

@@ -14,11 +14,11 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	fakeroclient "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func TestRestartCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdRestart(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{})
@@ -32,13 +32,16 @@ func TestRestartCmdUsage(t *testing.T) {
 }
 
 func TestRestartInvalidIn(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdRestart(o)
 	o.AddKubectlFlags(cmd)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
 	cmd.SetArgs([]string{"guestbook", "--in", "not-valid-time"})
-	assert.Panics(t, func() {
+	// What the code does. A value of --in that is no duration ends the command in a panic, where every
+	// other bad argument of the plugin is answered with an error. The panic is named, because these
+	// options have no client and a command that reaches for one panics too: a bare assert.Panics
+	// would be met by a command that took the value and went on.
+	assert.PanicsWithError(t, `time: invalid duration "not-valid-time"`, func() {
 		cmd.Execute()
 	})
 }

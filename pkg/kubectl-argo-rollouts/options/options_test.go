@@ -10,12 +10,11 @@ import (
 	cmdtesting "k8s.io/kubectl/pkg/cmd/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
-	fakeoptions "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
 )
 
 func TestExample(t *testing.T) {
-	tf, o := fakeoptions.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	iostreams, _, _, _ := genericclioptions.NewTestIOStreams()
+	o := options.NewArgoRolloutsOptions(iostreams)
 	example := `
   # do something
   %[1]s foo
@@ -24,8 +23,8 @@ func TestExample(t *testing.T) {
 }
 
 func TestUsageErr(t *testing.T) {
-	tf, o := fakeoptions.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	iostreams, _, _, _ := genericclioptions.NewTestIOStreams()
+	o := options.NewArgoRolloutsOptions(iostreams)
 
 	var cmd = &cobra.Command{
 		Use:               "foo SOMETHING",
@@ -44,8 +43,8 @@ func TestUsageErr(t *testing.T) {
 }
 
 func TestAddKubectlFlags(t *testing.T) {
-	tf, o := fakeoptions.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	iostreams, _, _, _ := genericclioptions.NewTestIOStreams()
+	o := options.NewArgoRolloutsOptions(iostreams)
 
 	var cmd = &cobra.Command{
 		Use:               "foo SOMETHING",

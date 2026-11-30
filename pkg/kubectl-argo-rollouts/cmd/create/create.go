@@ -245,69 +245,9 @@ func NewCmdCreateAnalysisRun(o *options.ArgoRolloutsOptions) *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
 			createOptions.DynamicClientset()
-			froms := 0
-			if createOptions.From != "" {
-				froms++
-			}
-			if createOptions.FromFile != "" {
-				froms++
-			}
-			if froms != 1 {
-				return fmt.Errorf("one of --from or --from-file must be specified")
-			}
-			templateArgs, err := createOptions.ParseArgFlags()
+			obj, ns, err := createOptions.analysisRunToCreate(o.Namespace)
 			if err != nil {
 				return err
-			}
-			var templateName string
-			var obj *unstructured.Unstructured
-
-			if createOptions.Global {
-				obj, err = createOptions.getClusterAnalysisTemplate()
-				if err != nil {
-					return err
-				}
-			} else {
-				obj, err = createOptions.getAnalysisTemplate()
-				if err != nil {
-					return err
-				}
-			}
-
-			objName, found, err := unstructured.NestedString(obj.Object, "metadata", "name")
-			if err != nil {
-				return err
-			}
-			if found {
-				templateName = objName
-			}
-
-			var name, generateName string
-			if createOptions.Name != "" {
-				name = createOptions.Name
-			} else if createOptions.GenerateName != "" {
-				generateName = createOptions.GenerateName
-			} else {
-				generateName = templateName + "-"
-			}
-			ns := o.Namespace()
-
-			if name == "" && generateName == "-" {
-				return fmt.Errorf("name is invalid")
-			}
-
-			obj, err = analysisutil.NewAnalysisRunFromUnstructured(obj, templateArgs, name, generateName, ns)
-			if err != nil {
-				return err
-			}
-			if createOptions.InstanceID != "" {
-				labels := map[string]string{
-					v1alpha1.LabelKeyControllerInstanceID: createOptions.InstanceID,
-				}
-				err = unstructured.SetNestedStringMap(obj.Object, labels, "metadata", "labels")
-				if err != nil {
-					return err
-				}
 			}
 			obj, err = createOptions.DynamicClient.Resource(v1alpha1.AnalysisRunGVR).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{})
 			if err != nil {
@@ -325,6 +265,78 @@ func NewCmdCreateAnalysisRun(o *options.ArgoRolloutsOptions) *cobra.Command {
 	cmd.Flags().StringVar(&createOptions.FromFile, "from-file", "", "Create an AnalysisRun from an AnalysisTemplate or ClusterAnalysisTemplate in a local file")
 	cmd.Flags().BoolVar(&createOptions.Global, "global", false, "Use a ClusterAnalysisTemplate instead of a AnalysisTemplate")
 	return cmd
+}
+
+// analysisRunToCreate makes, from the flags and the template they name, the AnalysisRun that the
+// command creates, and returns it with the namespace to create it in. It is everything the command
+// does before it creates the run. Only a template that --from names is read from the cluster. The
+// namespace is asked for once, when the template is read and the run's name is settled.
+func (c *CreateAnalysisRunOptions) analysisRunToCreate(namespace func() string) (*unstructured.Unstructured, string, error) {
+	froms := 0
+	if c.From != "" {
+		froms++
+	}
+	if c.FromFile != "" {
+		froms++
+	}
+	if froms != 1 {
+		return nil, "", fmt.Errorf("one of --from or --from-file must be specified")
+	}
+	templateArgs, err := c.ParseArgFlags()
+	if err != nil {
+		return nil, "", err
+	}
+	var templateName string
+	var obj *unstructured.Unstructured
+
+	if c.Global {
+		obj, err = c.getClusterAnalysisTemplate()
+		if err != nil {
+			return nil, "", err
+		}
+	} else {
+		obj, err = c.getAnalysisTemplate()
+		if err != nil {
+			return nil, "", err
+		}
+	}
+
+	objName, found, err := unstructured.NestedString(obj.Object, "metadata", "name")
+	if err != nil {
+		return nil, "", err
+	}
+	if found {
+		templateName = objName
+	}
+
+	var name, generateName string
+	if c.Name != "" {
+		name = c.Name
+	} else if c.GenerateName != "" {
+		generateName = c.GenerateName
+	} else {
+		generateName = templateName + "-"
+	}
+	ns := namespace()
+
+	if name == "" && generateName == "-" {
+		return nil, "", fmt.Errorf("name is invalid")
+	}
+
+	obj, err = analysisutil.NewAnalysisRunFromUnstructured(obj, templateArgs, name, generateName, ns)
+	if err != nil {
+		return nil, "", err
+	}
+	if c.InstanceID != "" {
+		labels := map[string]string{
+			v1alpha1.LabelKeyControllerInstanceID: c.InstanceID,
+		}
+		err = unstructured.SetNestedStringMap(obj.Object, labels, "metadata", "labels")
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return obj, ns, nil
 }
 
 func (c *CreateAnalysisRunOptions) getAnalysisTemplate() (*unstructured.Unstructured, error) {

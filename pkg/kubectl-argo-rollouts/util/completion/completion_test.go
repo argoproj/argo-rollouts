@@ -10,6 +10,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/info/testdata"
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options"
 	fakeoptions "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func TestRolloutNameCompletionFuncNoArgs(t *testing.T) {
@@ -34,8 +35,11 @@ func TestRolloutNameCompletionFuncNoArgs(t *testing.T) {
 }
 
 func TestRolloutNameCompletionFuncOneArg(t *testing.T) {
-	rolloutObjs := testdata.NewCanaryRollout()
-	_, cmd, o := prepareCompletionTest(rolloutObjs)
+	o := optionstest.New()
+	cmd := &cobra.Command{
+		Short:             "Fake cmd for unit-test",
+		PersistentPreRunE: o.PersistentPreRunE,
+	}
 	compFunc := RolloutNameCompletionFunc(o)
 
 	comps, directive := compFunc(cmd, []string{"canary"}, "")
@@ -58,8 +62,11 @@ func TestExperimentNameCompletionFuncNoArgs(t *testing.T) {
 }
 
 func TestExperimentNameCompletionFuncOneArg(t *testing.T) {
-	rolloutObjs := testdata.NewExperimentAnalysisRollout()
-	_, cmd, o := prepareCompletionTest(rolloutObjs)
+	o := optionstest.New()
+	cmd := &cobra.Command{
+		Short:             "Fake cmd for unit-test",
+		PersistentPreRunE: o.PersistentPreRunE,
+	}
 	compFunc := ExperimentNameCompletionFunc(o)
 
 	comps, directive := compFunc(cmd, []string{"canary"}, "")
@@ -82,8 +89,11 @@ func TestAnalysisRunNameCompletionFuncNoArgs(t *testing.T) {
 }
 
 func TestAnalysisRunNameCompletionFuncOneArg(t *testing.T) {
-	rolloutObjs := testdata.NewExperimentAnalysisJobRollout()
-	_, cmd, o := prepareCompletionTest(rolloutObjs)
+	o := optionstest.New()
+	cmd := &cobra.Command{
+		Short:             "Fake cmd for unit-test",
+		PersistentPreRunE: o.PersistentPreRunE,
+	}
 	compFunc := AnalysisRunNameCompletionFunc(o)
 
 	comps, directive := compFunc(cmd, []string{"canary"}, "")

@@ -6,14 +6,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func TestCmdArgoRolloutsCmdUsage(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 	cmd := NewCmdArgoRollouts(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
+	cmd.SetArgs([]string{})
 	err := cmd.Execute()
 	assert.Error(t, err)
 	stdout := o.Out.(*bytes.Buffer).String()

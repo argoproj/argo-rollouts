@@ -77,26 +77,17 @@ func RunUndoRollout(rolloutIf dynamic.ResourceInterface, c kubernetes.Interface,
 	if err != nil {
 		return "", err
 	}
-	rsForRevision, err := rolloutRevision(ro, c, toRevision)
+	rsForRevision, err := rolloutRevision(ro, rsListFromClient(c.AppsV1()), toRevision)
 	if err != nil {
 		return "", err
 	}
 
-	equal, err := equalIgnoreHash(ro, rsForRevision)
+	skipped, patchType, patch, err := undoPatch(ro, rsForRevision, toRevision)
 	if err != nil {
 		return "", err
 	}
-	if equal {
-		return fmt.Sprintf("skipped rollback (current template already matches revision %d)", toRevision), nil
-	}
-
-	// remove hash label before patching back into the rollout
-	delete(rsForRevision.Spec.Template.Labels, v1alpha1.DefaultRolloutUniqueLabelKey)
-
-	// make patch to restore
-	patchType, patch, err := getRolloutPatch(&rsForRevision.Spec.Template, nil)
-	if err != nil {
-		return "", fmt.Errorf("failed restoring revision %d: %v", toRevision, err)
+	if skipped != "" {
+		return skipped, nil
 	}
 
 	// Restore revision depending on whether workload ref is nil
@@ -113,6 +104,31 @@ func RunUndoRollout(rolloutIf dynamic.ResourceInterface, c kubernetes.Interface,
 		return "", fmt.Errorf("failed restoring revision %d: %v", toRevision, err)
 	}
 	return fmt.Sprintf("rollout '%s' undo\n", ro.GetName()), nil
+}
+
+// undoPatch says what an undo writes to take the rollout to the revision of the ReplicaSet: the
+// patch that puts the ReplicaSet's template, without its hash label, in the place of the template
+// that is there. When the rollout's template already is that template there is no patch, and
+// skipped is what the command says instead. The hash label is taken out of the ReplicaSet that is
+// given.
+func undoPatch(ro *unstructured.Unstructured, rsForRevision *appsv1.ReplicaSet, toRevision int64) (skipped string, patchType types.PatchType, patch []byte, err error) {
+	equal, err := equalIgnoreHash(ro, rsForRevision)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if equal {
+		return fmt.Sprintf("skipped rollback (current template already matches revision %d)", toRevision), "", nil, nil
+	}
+
+	// remove hash label before patching back into the rollout
+	delete(rsForRevision.Spec.Template.Labels, v1alpha1.DefaultRolloutUniqueLabelKey)
+
+	// make patch to restore
+	patchType, patch, err = getRolloutPatch(&rsForRevision.Spec.Template, nil)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("failed restoring revision %d: %v", toRevision, err)
+	}
+	return "", patchType, patch, nil
 }
 
 func undoWorkloadRef(c kubernetes.Interface, rollout *v1alpha1.Rollout, patchType types.PatchType, patch []byte) error {
@@ -134,8 +150,12 @@ func undoWorkloadRef(c kubernetes.Interface, rollout *v1alpha1.Rollout, patchTyp
 	return err
 }
 
-func rolloutRevision(ro *unstructured.Unstructured, c kubernetes.Interface, toRevision int64) (*appsv1.ReplicaSet, error) {
-	allRSs, err := getAllReplicaSets(ro, c.AppsV1())
+// rolloutRevision returns the ReplicaSet of the revision an undo of the rollout goes to: the one
+// with the revision asked for, or, when none is asked for (0), the one with the second highest
+// revision. The ReplicaSets it chooses among are those that getRSList returns for the rollout's
+// namespace and selector and that the rollout controls.
+func rolloutRevision(ro *unstructured.Unstructured, getRSList rsListFunc, toRevision int64) (*appsv1.ReplicaSet, error) {
+	allRSs, err := listReplicaSets(ro, getRSList)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve replica sets from rollout %s: %v", ro.GetName(), err)
 	}
@@ -185,14 +205,6 @@ func getRolloutPatch(podTemplate *corev1.PodTemplateSpec, annotations map[string
 		},
 	})
 	return types.JSONPatchType, patch, err
-}
-
-func getAllReplicaSets(ro *unstructured.Unstructured, c appsclient.AppsV1Interface) ([]*appsv1.ReplicaSet, error) {
-	rsList, err := listReplicaSets(ro, rsListFromClient(c))
-	if err != nil {
-		return nil, err
-	}
-	return rsList, nil
 }
 
 func rsListFromClient(c appsclient.AppsV1Interface) rsListFunc {

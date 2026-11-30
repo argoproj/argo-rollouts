@@ -6,12 +6,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func TestLintValidRollout(t *testing.T) {
-	tf, o := options.NewFakeArgoRolloutsOptions()
-	defer tf.Cleanup()
+	o := optionstest.New()
 
 	cmd := NewCmdLint(o)
 	cmd.PersistentPreRunE = o.PersistentPreRunE
@@ -92,8 +91,7 @@ func TestLintInvalidRollout(t *testing.T) {
 
 	runCmd = func(filename string, errmsg string) {
 		t.Run(filename, func(t *testing.T) {
-			tf, o := options.NewFakeArgoRolloutsOptions()
-			defer tf.Cleanup()
+			o := optionstest.New()
 
 			cmd := NewCmdLint(o)
 			cmd.PersistentPreRunE = o.PersistentPreRunE

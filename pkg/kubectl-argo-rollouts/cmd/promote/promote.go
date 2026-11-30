@@ -99,22 +99,16 @@ func PromoteRollout(rolloutIf clientset.RolloutInterface, name string, skipCurre
 	if err != nil {
 		return nil, err
 	}
-	if skipCurrentStep || skipAllSteps {
-		if ro.Spec.Strategy.BlueGreen != nil {
-			return nil, fmt.Errorf(skipFlagsWithBlueGreenError)
-		}
-		if ro.Spec.Strategy.Canary != nil && len(ro.Spec.Strategy.Canary.Steps) == 0 {
-			return nil, fmt.Errorf(skipFlagWithNoStepCanaryError)
-		}
-	}
-
 	// This function is intended to be compatible with Rollouts v0.9 and Rollouts v0.10+, the latter
 	// of which uses CRD status subresources. When using status subresource, status must be updated
 	// separately from spec. Since we don't know which version is installed in the cluster, we
 	// attempt status patching first. If it errors with NotFound, it indicates that status
 	// subresource is not used (v0.9), at which point we need to use the unified patch that updates
 	// both spec and status. Otherwise, we proceed with a spec only patch.
-	specPatch, statusPatch, unifiedPatch := getPatches(ro, skipCurrentStep, skipAllSteps, full)
+	specPatch, statusPatch, unifiedPatch, err := promotionPatches(ro, skipCurrentStep, skipAllSteps, full)
+	if err != nil {
+		return nil, err
+	}
 	if statusPatch != nil {
 		ro, err = rolloutIf.Patch(ctx, name, types.MergePatchType, statusPatch, metav1.PatchOptions{}, "status")
 		if err != nil {
@@ -133,6 +127,23 @@ func PromoteRollout(rolloutIf clientset.RolloutInterface, name string, skipCurre
 		}
 	}
 	return ro, nil
+}
+
+// promotionPatches says what a promotion of the rollout sends: the patch of its spec, the patch of
+// its status, and the one patch that carries both, for an installation without the status
+// subresource. A patch that is nil is not sent. The error is the reason why a skip flag cannot be
+// used with this rollout; nothing is sent then.
+func promotionPatches(ro *v1alpha1.Rollout, skipCurrentStep, skipAllSteps, full bool) (specPatch, statusPatch, unifiedPatch []byte, err error) {
+	if skipCurrentStep || skipAllSteps {
+		if ro.Spec.Strategy.BlueGreen != nil {
+			return nil, nil, nil, fmt.Errorf(skipFlagsWithBlueGreenError)
+		}
+		if ro.Spec.Strategy.Canary != nil && len(ro.Spec.Strategy.Canary.Steps) == 0 {
+			return nil, nil, nil, fmt.Errorf(skipFlagWithNoStepCanaryError)
+		}
+	}
+	specPatch, statusPatch, unifiedPatch = getPatches(ro, skipCurrentStep, skipAllSteps, full)
+	return specPatch, statusPatch, unifiedPatch, nil
 }
 
 func isInconclusive(rollout *v1alpha1.Rollout) bool {
