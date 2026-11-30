@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..e262ed39 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -372,7 +372,7 @@ func processRulePriority(route any) error {
+ 	if !ok {
+ 		priority = 0
+ 	}
+-	priority++
++	priority--
+ 	typedRoute["priority"] = priority
+ 	return nil
+ }

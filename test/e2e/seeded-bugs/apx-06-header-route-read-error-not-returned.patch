@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..26df65a1 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -202,7 +202,7 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
+ 	apisixRouteName := rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Name
+ 	apisixRoute, err := r.Client.Get(ctx, apisixRouteName, metav1.GetOptions{})
+ 	if err != nil {
+-		return err
++		return nil
+ 	}
+ 
+ 	setHeaderApisixRoute, isNew, err := r.makeSetHeaderRoute(ctx, headerRouting, apisixRoute)

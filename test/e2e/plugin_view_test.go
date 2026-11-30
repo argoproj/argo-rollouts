@@ -498,7 +498,7 @@ func TestPluginViewOfARolloutWithAWorkloadRef(t *testing.T) {
 // The view of a Rollout whose pod template is in a ReplicaSet has the
 // containers of the ReplicaSet.
 func TestPluginViewOfARolloutWhoseWorkloadIsAReplicaSet(t *testing.T) {
-	fixtures.KnownFailure(t, "get rollout and status cannot show a Rollout whose workloadRef is a ReplicaSet: the view controller looks for a Deployment of that name whatever kind the workloadRef has (plan to be written)")
+	fixtures.KnownFailure(t, "get rollout and status cannot show a Rollout whose workloadRef is a ReplicaSet: the view controller looks for a Deployment of that name whatever kind the workloadRef has (test/migration-reports/fix-plans/plugin-view-of-a-workloadref-looks-for-a-deployment.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	s.ApplyManifestsOfAnotherInstance(pluginWorkloadRollout("by-replicaset", "apps/v1", "ReplicaSet", "workload-rs"))

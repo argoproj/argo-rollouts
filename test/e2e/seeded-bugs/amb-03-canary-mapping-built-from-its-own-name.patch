@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/ambassador/ambassador.go b/rollout/trafficrouting/ambassador/ambassador.go
+index 06466535..a24bbb7d 100644
+--- a/rollout/trafficrouting/ambassador/ambassador.go
++++ b/rollout/trafficrouting/ambassador/ambassador.go
+@@ -143,7 +143,7 @@ func (r *Reconciler) handleCanaryMapping(ctx context.Context, baseMappingName st
+ 				return nil
+ 			}
+ 			r.Log.Infof("creating canary mapping based on %q", baseMappingName)
+-			return r.createCanaryMapping(ctx, baseMappingName, desiredWeight, r.Client)
++			return r.createCanaryMapping(ctx, canaryMappingName, desiredWeight, r.Client)
+ 		}
+ 		return err
+ 	}

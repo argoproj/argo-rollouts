@@ -968,7 +968,7 @@ func TestPluginUndoRestoresTheTemplateOfARevision(t *testing.T) {
 // An undo of a Rollout whose workloadRef names a PodTemplate puts the pod
 // template of the revision into the PodTemplate.
 func TestPluginUndoRestoresAPodTemplate(t *testing.T) {
-	fixtures.KnownFailure(t, "undo patches /spec/template of the workload, and a PodTemplate has its pod template at /template: the API server cannot apply the patch (plan to be written)")
+	fixtures.KnownFailure(t, "undo patches /spec/template of the workload, and a PodTemplate has its pod template at /template: the API server cannot apply the patch (test/migration-reports/fix-plans/plugin-undo-podtemplate-patch-path.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	const imageOne, imageTwo = "nginx:1.19-alpine", "nginx:1.20-alpine"

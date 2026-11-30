@@ -21,6 +21,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/utils/defaults"
 )
 
 // The three versions of the SMI API the router can be told to use.
@@ -77,6 +78,31 @@ func splitOf(t *testing.T, apiVersion string, v VersionedTrafficSplits) (metav1.
 		}
 	}
 	return meta, service, strings.Join(backends, ", ")
+}
+
+// TestVersionOfTheAPIAReconcilerSpeaks: a reconciler is built for the version
+// of the SMI API its configuration names, and asks for its TrafficSplit in
+// that version. When the configuration names none, which is how the
+// controller builds it, the version is the setting of the process, read
+// whenever it is asked.
+func TestVersionOfTheAPIAReconcilerSpeaks(t *testing.T) {
+	ro := smiRollout("", "")
+	for _, version := range smiVersions {
+		r, err := NewReconciler(ReconcilerConfig{Rollout: ro, APIVersion: version})
+		require.NoError(t, err, version)
+		assert.Equal(t, version, r.apiVersion())
+	}
+	_, err := NewReconciler(ReconcilerConfig{Rollout: ro, APIVersion: "v1alpha4"})
+	assert.EqualError(t, err, "Unsupported TrafficSplit API version `v1alpha4`")
+
+	r, err := NewReconciler(ReconcilerConfig{Rollout: ro})
+	require.NoError(t, err)
+	assert.Equal(t, defaults.DefaultSMITrafficSplitVersion, r.apiVersion())
+	defaults.SetSMIAPIVersion("v1alpha3")
+	defer defaults.SetSMIAPIVersion(defaults.DefaultSMITrafficSplitVersion)
+	assert.Equal(t, "v1alpha3", r.apiVersion())
+	_, err = NewReconciler(ReconcilerConfig{Rollout: ro, APIVersion: "v1alpha2"})
+	assert.NoError(t, err, "the version of the configuration, with the process set to another")
 }
 
 // TestTrafficSplitARolloutWants is the table of the TrafficSplit the router

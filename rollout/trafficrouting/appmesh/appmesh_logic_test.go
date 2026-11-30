@@ -627,6 +627,9 @@ spec:
 				assert.EqualError(t, err, tc.wantErr)
 				assert.Nil(t, got)
 				assert.False(t, changed)
+				// The method that sends the router hands the error on and sends nothing: this
+				// router has no client, so an update would end the test.
+				assert.EqualError(t, r.reconcileVirtualRouter(context.Background(), tc.routes, router, tc.weight), tc.wantErr)
 				return
 			}
 			require.NoError(t, err)

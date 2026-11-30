@@ -294,7 +294,7 @@ func TestPluginCreateAnalysisRunFromATemplate(t *testing.T) {
 
 // `create -f` with the file of a ClusterAnalysisTemplate creates it.
 func TestPluginCreateAClusterAnalysisTemplateFromAFile(t *testing.T) {
-	fixtures.KnownFailure(t, "create -f sends a ClusterAnalysisTemplate to the namespace, and the kind is not in one: the API server does not find the resource (plan to be written)")
+	fixtures.KnownFailure(t, "create -f sends a ClusterAnalysisTemplate to the namespace, and the kind is not in one: the API server does not find the resource (test/migration-reports/fix-plans/plugin-create-clusteranalysistemplate-sent-to-a-namespace.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	name := s.ClusterScopedName("plugin-from-a-file")

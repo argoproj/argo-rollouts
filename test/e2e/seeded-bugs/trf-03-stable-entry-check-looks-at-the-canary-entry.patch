@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/traefik/traefik.go b/rollout/trafficrouting/traefik/traefik.go
+index 9265e191..c5a0c885 100644
+--- a/rollout/trafficrouting/traefik/traefik.go
++++ b/rollout/trafficrouting/traefik/traefik.go
+@@ -135,7 +135,7 @@ func setServiceWeights(traefikService *unstructured.Unstructured, rollout *v1alp
+ 	if err != nil {
+ 		return err
+ 	}
+-	if stableService == nil {
++	if canaryService == nil {
+ 		return errors.New("traefik stable service was not found")
+ 	}
+ 	err = unstructured.SetNestedField(stableService, int64(100-desiredWeight), "weight")

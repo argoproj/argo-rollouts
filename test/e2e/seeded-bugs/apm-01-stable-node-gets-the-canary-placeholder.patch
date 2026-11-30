@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..42a1f99a 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -93,7 +93,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
+ // hashes of the canary and the stable ReplicaSet, in that order.
+ func virtualNodeHashes(canaryHash, stableHash string) (string, string) {
+ 	if stableHash == "" {
+-		stableHash = defaultStableHash
++		stableHash = defaultCanaryHash
+ 	}
+ 
+ 	// If both hashes are same then virtual-nodes will end up with exact same podSelector. This is not allowed by the

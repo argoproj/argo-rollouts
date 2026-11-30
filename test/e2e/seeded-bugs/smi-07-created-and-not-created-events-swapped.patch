@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/smi/smi.go b/rollout/trafficrouting/smi/smi.go
+index 7454006f..95ef4a48 100644
+--- a/rollout/trafficrouting/smi/smi.go
++++ b/rollout/trafficrouting/smi/smi.go
+@@ -182,7 +182,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 	if k8serrors.IsNotFound(err) {
+ 		// Create new Traffic Split
+ 		err = r.createTrafficSplit(trafficSplits)
+-		if err == nil {
++		if err != nil {
+ 			r.cfg.Recorder.Eventf(r.cfg.Rollout, record.EventOptions{EventReason: "TrafficSplitCreated"}, "TrafficSplit `%s` created", trafficSplitName)
+ 		} else {
+ 			r.cfg.Recorder.Eventf(r.cfg.Rollout, record.EventOptions{EventReason: "TrafficSplitNotCreated"}, "TrafficSplit `%s` failed creation: %v", trafficSplitName, err)

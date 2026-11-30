@@ -63,7 +63,7 @@ spec:
                         description: Traffic weight value of this backend.
                         type: number
     - name: v1alpha3
-      served: false
+      served: true
       storage: false
       additionalPrinterColumns:
         - name: Service
@@ -112,7 +112,7 @@ spec:
                         description: Traffic weight value of this backend.
                         type: number
     - name: v1alpha2
-      served: false
+      served: true
       storage: false
       additionalPrinterColumns:
         - name: Service

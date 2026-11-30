@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/smi/smi.go b/rollout/trafficrouting/smi/smi.go
+index 7454006f..a416c06e 100644
+--- a/rollout/trafficrouting/smi/smi.go
++++ b/rollout/trafficrouting/smi/smi.go
+@@ -145,7 +145,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
+ 			return err
+ 		}
+ 		r.trafficSplitIsControlledBy = func(ts VersionedTrafficSplits) bool {
+-			return metav1.IsControlledBy(ts.ts3, r.cfg.Rollout)
++			return metav1.IsControlledBy(ts.ts2, r.cfg.Rollout)
+ 		}
+ 	default:
+ 		err := fmt.Errorf("Unsupported TrafficSplit API version `%s`", r.apiVersion())

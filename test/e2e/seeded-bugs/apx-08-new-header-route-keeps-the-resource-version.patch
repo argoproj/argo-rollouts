@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..414a1ea6 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -324,7 +324,6 @@ func (r *Reconciler) makeSetHeaderRoute(ctx context.Context, headerRouting *v1al
+ func newHeaderRoute(apisixRoute *unstructured.Unstructured, name string, rollout *v1alpha1.Rollout) *unstructured.Unstructured {
+ 	setHeaderApisixRoute := apisixRoute.DeepCopy()
+ 	setHeaderApisixRoute.SetName(name)
+-	setHeaderApisixRoute.SetResourceVersion("")
+ 	setHeaderApisixRoute.SetGeneration(0)
+ 	setHeaderApisixRoute.SetUID("")
+ 	setHeaderApisixRoute.SetCreationTimestamp(metav1.NewTime(time.Time{}))

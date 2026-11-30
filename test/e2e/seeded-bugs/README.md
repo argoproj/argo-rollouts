@@ -568,3 +568,64 @@ in the `killmatrix` baseline.
 | `fx-18-status-weights-with-the-hashes-the-wrong-way-round` | `rollout/trafficrouting.go` | The weights in the status name the stable hash for the canary and the canary's for stable. |
 | `fx-19-verified-weight-taken-as-not-verified` | `rollout/trafficrouting.go` | A weight that the router reports as in effect is taken as not verified, and one that is not as verified. |
 | `fx-20-aborted-canary-service-switched-while-it-has-traffic` | `rollout/trafficrouting.go` | With dynamicStableScale, the canary Service of an aborted Rollout is put back on stable while the canary still has traffic, and not once it has none. |
+
+## The patches for the SMI, App Mesh, Ambassador, APISIX and Traefik traffic routers (`smi-*`, `apm-*`, `amb-*`, `apx-*`, `trf-*`)
+
+These were written when the unit tests of the five small router packages that
+ran a router on a fake or a hand-written mock of a client were replaced. They
+were drawn as the ones for the Istio router were, from the blocks of code
+that the unit tests which go execute: 8 of the 72 blocks of
+`rollout/trafficrouting/smi` (6 tests go), 11 of the 106 of `appmesh` (13
+tests), 6 of the 56 of `ambassador` (1 test), 12 of the 120 of `apisix` (4
+tests) and 3 of the 32 of `traefik` (2 tests). One mistake was written into
+each block, by an agent that was given the blocks and not the tests. Three
+blocks got none, because nothing in them can be got wrong in a way a
+programmer would: the opening line of a function value, and the closing
+`return` of two functions. That leaves 37 patches. The number in a name is
+the place of its block in the draw, so there is no `smi-05`, `amb-06` or
+`apx-05`.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/trafficrouting/small-routers-seeded-bugs.md`. They
+have no result in the `killmatrix` baseline.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `smi-01-v1alpha1-patch-existing-and-desired-swapped` | `rollout/trafficrouting/smi/smi.go` | With the v1alpha1 API the patch of a TrafficSplit that is there is worked out from the wanted spec to the one it has: it is sent, and the weights stay as they were. |
+| `smi-02-v1alpha1-patch-sent-as-a-json-patch` | `rollout/trafficrouting/smi/smi.go` | With the v1alpha1 API the patch that sets the weights of a TrafficSplit is sent as a JSON patch, which it is not. |
+| `smi-03-v1alpha2-read-error-dropped` | `rollout/trafficrouting/smi/smi.go` | With the v1alpha2 API a TrafficSplit that is not there is not created: the error of the read is dropped, and the step goes on to the owner check of an object it never got. |
+| `smi-04-v1alpha2-patch-from-desired-to-existing` | `rollout/trafficrouting/smi/smi.go` | With the v1alpha2 API the patch of a TrafficSplit that is there is worked out from the wanted spec to the one it has: it is sent, and the weights stay as they were. |
+| `smi-06-v1alpha3-owner-check-on-the-v1alpha2-object` | `rollout/trafficrouting/smi/smi.go` | With the v1alpha3 API the owner check reads the v1alpha2 object, which is not set: a weight step on a TrafficSplit that is there panics. |
+| `smi-07-created-and-not-created-events-swapped` | `rollout/trafficrouting/smi/smi.go` | A TrafficSplit that was created gets the event that its creation failed, and one that could not be created the event that it was created. |
+| `smi-08-failed-creation-is-no-error` | `rollout/trafficrouting/smi/smi.go` | A TrafficSplit that cannot be created is no error for the weight step: the event says it failed and the call returns nothing. |
+| `apm-01-stable-node-gets-the-canary-placeholder` | `rollout/trafficrouting/appmesh/appmesh.go` | A stable virtual node without a stable hash gets the placeholder of the canary: when there is no canary hash either, both virtual nodes get the same pod selector, which the admission hook of the App Mesh controller does not allow. |
+| `apm-02-virtual-service-looked-up-by-the-rollout-name` | `rollout/trafficrouting/appmesh/appmesh.go` | The virtual service is looked for under the name of the Rollout, not under the name the Rollout gives for it. |
+| `apm-03-virtual-router-read-error-not-returned` | `rollout/trafficrouting/appmesh/appmesh.go` | An error of reading the virtual router other than not-found, such as a virtual service that names no virtual router, is no error: the weight step succeeds and no weight is set. |
+| `apm-04-router-written-without-the-new-weights` | `rollout/trafficrouting/appmesh/appmesh.go` | The virtual router that is written is the one that was read, not the copy with the new weights: the weights of its routes never change. |
+| `apm-05-route-filter-inverted` | `rollout/trafficrouting/appmesh/appmesh.go` | When the Rollout names routes of the virtual router, the weight is set in every route but those. |
+| `apm-06-unsupported-route-type-reported-at-the-wrong-field` | `rollout/trafficrouting/appmesh/appmesh.go` | A route of a type that is not supported is reported under the wrong field: the error points at the weighted targets of a route type without a name, where it pointed at the route. |
+| `apm-07-hash-set-on-the-node-that-was-read` | `rollout/trafficrouting/appmesh/appmesh.go` | The hash is written into the virtual node that was read and not into the copy that is returned: the virtual node that is written keeps the pod selector it had. |
+| `apm-08-grpc-route-not-supported` | `rollout/trafficrouting/appmesh/appmesh.go` | A gRPC route is taken as a route of a type that is not supported: a weight cannot be set on a virtual router that has one. |
+| `apm-09-virtual-service-looked-up-as-a-virtual-router` | `rollout/trafficrouting/appmesh/resource_client.go` | The virtual service is looked for among the virtual routers: it is reported as missing, or a virtual router of its name is taken for it. |
+| `apm-10-virtual-node-read-without-a-namespace` | `rollout/trafficrouting/appmesh/resource_client.go` | A virtual node is asked for without its namespace: it is not found, and the hashes of the ReplicaSets cannot be set. |
+| `apm-11-router-name-and-namespace-swapped` | `rollout/trafficrouting/appmesh/resource_client.go` | The virtual router of a virtual service is looked for with its name and its namespace the wrong way round: it is reported as missing. |
+| `amb-01-mapping-error-logged-and-not-returned` | `rollout/trafficrouting/ambassador/ambassador.go` | An error of a mapping is logged and not returned: SetWeight succeeds although a canary mapping could not be read, created or updated. |
+| `amb-02-collected-errors-dropped-when-all-mappings-are-done` | `rollout/trafficrouting/ambassador/ambassador.go` | The errors of the mappings are collected and dropped: SetWeight returns no error once every mapping has been handled. |
+| `amb-03-canary-mapping-built-from-its-own-name` | `rollout/trafficrouting/ambassador/ambassador.go` | A canary mapping that is not there is built from a mapping of its own name and not from the base mapping: that one is not found, and nothing is created. |
+| `amb-04-canary-mapping-read-error-not-returned` | `rollout/trafficrouting/ambassador/ambassador.go` | An error of reading the canary mapping other than not-found is no error: SetWeight succeeds and the weight is not set. |
+| `amb-05-canary-mapping-sends-to-the-stable-service` | `rollout/trafficrouting/ambassador/ambassador.go` | The canary mapping sends to the stable Service: the names of the two Services are given the wrong way round when it is built. |
+| `apx-01-weights-written-beside-the-spec` | `rollout/trafficrouting/apisix/apisix.go` | The rules with the new weights are written beside the spec of the ApisixRoute and not into it: the weights in spec.http never change. |
+| `apx-02-rules-dropped-when-read-without-an-error` | `rollout/trafficrouting/apisix/apisix.go` | A weight step empties the http rules of the ApisixRoute: rules that are read without an error are handled as a failed read, and the route is written back without them. |
+| `apx-03-weight-set-in-the-rule-named-like-the-route` | `rollout/trafficrouting/apisix/apisix.go` | When the Rollout names rules, the weight is set in the rule that is named like the ApisixRoute and not in the rules it names. |
+| `apx-04-weight-written-into-the-other-backend` | `rollout/trafficrouting/apisix/apisix.go` | A weight is written into the first backend that is not the one it is for: with a canary and a stable backend each gets the weight of the other. |
+| `apx-06-header-route-read-error-not-returned` | `rollout/trafficrouting/apisix/apisix.go` | A header-route step whose ApisixRoute cannot be read is no error: nothing is written and the step succeeds. |
+| `apx-07-new-header-route-is-a-plain-copy` | `rollout/trafficrouting/apisix/apisix.go` | A new header route is created as a plain copy of the Rollout's ApisixRoute: its rules have no header match, and both backends with the weights they had. |
+| `apx-08-new-header-route-keeps-the-resource-version` | `rollout/trafficrouting/apisix/apisix.go` | A new header route keeps the resourceVersion of the route it is copied from, which the API server refuses in an object that is to be created. |
+| `apx-09-stable-backend-stays-in-the-header-route` | `rollout/trafficrouting/apisix/apisix.go` | The stable backend is not taken out of a header route: the list of backends that is written is the whole one. |
+| `apx-10-header-route-priority-one-below` | `rollout/trafficrouting/apisix/apisix.go` | A new header route gets a priority one below that of the Rollout's rule and not one above: APISIX takes the plain rule first, and the header route gets no requests. |
+| `apx-11-prefix-match-not-anchored` | `rollout/trafficrouting/apisix/apisix.go` | A header match by prefix is not anchored at the start of the value: a header that has the prefix anywhere in it matches too. |
+| `apx-12-removal-ends-at-the-first-route-that-is-there` | `rollout/trafficrouting/apisix/apisix.go` | Removing the managed routes ends at the first one that is there, with nothing deleted, and for one that is not there or cannot be read the removal goes on to the owner check of an object it never got. |
+| `trf-01-reconciler-built-without-a-recorder` | `rollout/trafficrouting/traefik/traefik.go` | A router made by NewReconciler has no event recorder: when the TraefikService cannot be updated, sending the warning event panics where the error was returned. |
+| `trf-02-error-of-setting-the-weights-dropped` | `rollout/trafficrouting/traefik/traefik.go` | An error of setting the weights is dropped: a TraefikService without the entry of the canary or the stable Service is written back as it is, and the step succeeds. |
+| `trf-03-stable-entry-check-looks-at-the-canary-entry` | `rollout/trafficrouting/traefik/traefik.go` | A TraefikService without an entry for the stable Service is not reported: the check looks at the canary entry a second time, and writing the stable weight panics. |

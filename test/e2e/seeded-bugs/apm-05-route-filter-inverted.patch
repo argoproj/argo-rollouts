@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..2c3c4939 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -235,7 +235,7 @@ func (r *Reconciler) reconcileRoute(ctx context.Context, uVr *unstructured.Unstr
+ 
+ 	if len(routeCtx.routesFilterMap) > 0 {
+ 		// filter out the routes that are not specified in route filter
+-		if _, ok := routeCtx.routesFilterMap[routeName]; !ok {
++		if _, ok := routeCtx.routesFilterMap[routeName]; ok {
+ 			return false, nil
+ 		}
+ 	}

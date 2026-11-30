@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..4c0ac737 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -406,7 +406,7 @@ func toInt64(obj any) (int64, error) {
+ func GetRouteRule(route map[string]any) (map[string]any, string, error) {
+ 	var routeRule map[string]any
+ 	var routeType string
+-	for _, rType := range supportedRouteTypes {
++	for _, rType := range supportedRouteTypes[:len(supportedRouteTypes)-1] {
+ 		r, found, err := unstructured.NestedMap(route, rType)
+ 		if err != nil {
+ 			return nil, "", err

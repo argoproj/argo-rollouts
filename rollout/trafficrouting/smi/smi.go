@@ -33,6 +33,10 @@ type ReconcilerConfig struct {
 	Client         smiclientset.Interface
 	Recorder       record.EventRecorder
 	ControllerKind schema.GroupVersionKind
+	// APIVersion is the version of the SMI API the reconciler speaks. Empty
+	// means the version the process is set to (defaults.GetSMIAPIVersion),
+	// read at each call as before; the controller leaves it empty.
+	APIVersion string
 }
 
 // Reconciler holds required fields to reconcile SMI resources
@@ -58,7 +62,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 		log: logutil.WithRollout(cfg.Rollout),
 	}
 	ctx := context.TODO()
-	switch defaults.GetSMIAPIVersion() {
+	switch r.apiVersion() {
 	case "v1alpha1":
 		r.getTrafficSplit = func(trafficSplitName string) (VersionedTrafficSplits, error) {
 			ts1, err := r.cfg.Client.SplitV1alpha1().TrafficSplits(r.cfg.Rollout.Namespace).Get(ctx, trafficSplitName, metav1.GetOptions{})
@@ -144,10 +148,19 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 			return metav1.IsControlledBy(ts.ts3, r.cfg.Rollout)
 		}
 	default:
-		err := fmt.Errorf("Unsupported TrafficSplit API version `%s`", defaults.GetSMIAPIVersion())
+		err := fmt.Errorf("Unsupported TrafficSplit API version `%s`", r.apiVersion())
 		return nil, err
 	}
 	return r, nil
+}
+
+// apiVersion is the version of the SMI API this reconciler speaks: the one
+// its configuration names, or the one the process is set to.
+func (r *Reconciler) apiVersion() string {
+	if r.cfg.APIVersion != "" {
+		return r.cfg.APIVersion
+	}
+	return defaults.GetSMIAPIVersion()
 }
 
 func (r *Reconciler) VerifyWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) (*bool, error) {
@@ -161,7 +174,7 @@ func (r *Reconciler) Type() string {
 
 // SetWeight creates and modifies traffic splits based on the desired weight
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
-	trafficSplitName, trafficSplits := desiredTrafficSplits(defaults.GetSMIAPIVersion(), r.cfg.Rollout, r.cfg.ControllerKind, desiredWeight, additionalDestinations...)
+	trafficSplitName, trafficSplits := desiredTrafficSplits(r.apiVersion(), r.cfg.Rollout, r.cfg.ControllerKind, desiredWeight, additionalDestinations...)
 
 	// Check if Traffic Split exists in namespace
 	existingTrafficSplit, err := r.getTrafficSplit(trafficSplitName)

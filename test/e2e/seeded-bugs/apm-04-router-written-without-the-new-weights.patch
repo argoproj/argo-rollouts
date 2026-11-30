@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..787875c2 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -224,7 +224,7 @@ func (r *Reconciler) virtualRouterWithWeight(ctx context.Context, rRoutes []stri
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+-	return uVrCopy, requiresUpdate, nil
++	return uVr, requiresUpdate, nil
+ }
+ 
+ func (r *Reconciler) reconcileRoute(ctx context.Context, uVr *unstructured.Unstructured, routeCtx *routeReconcileContext) (bool, error) {

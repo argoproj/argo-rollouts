@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..30055b8c 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -80,7 +80,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 		return err
+ 	}
+ 
+-	err = unstructured.SetNestedSlice(apisixRoute.Object, httpRoutes, "spec", "http")
++	err = unstructured.SetNestedSlice(apisixRoute.Object, httpRoutes, "http")
+ 	if err != nil {
+ 		return err
+ 	}

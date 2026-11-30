@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 
 	rov1 "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -27,10 +30,11 @@ import (
 // here, with the SMI client of the test, and its methods are called as the
 // Rollout controller calls them. The TrafficSplits it reads and writes are
 // real objects in the test's namespace, at v1alpha1, the version the router
-// asks for unless the controller is started with another. The Rollouts it
-// works for exist too, because a TrafficSplit is owned by its Rollout and an
-// object whose owner is not there is collected; they are of an instance no
-// controller serves, so nothing reconciles them.
+// asks for unless the controller is started with another; one test is about
+// the other two versions. The Rollouts it works for exist too, because a
+// TrafficSplit is owned by its Rollout and an object whose owner is not
+// there is collected; they are of an instance no controller serves, so
+// nothing reconciles them.
 //
 // What the router asks for (name, root service, backends, the patch) is
 // tested with values in rollout/trafficrouting/smi. These tests are about
@@ -99,15 +103,68 @@ spec:
 // does, with the given client and a recorder that keeps the events.
 func newSMIRouter(t *testing.T, client smiclientset.Interface, ro *rov1.Rollout) (*smi.Reconciler, *fixtures.RecordedEvents) {
 	t.Helper()
+	return newSMIRouterAt(t, "", client, ro)
+}
+
+// newSMIRouterAt is newSMIRouter for a version of the SMI API. The controller
+// has one version for all its routers, a setting of the process that a test
+// in this binary must not change: other tests run beside it, and the
+// controller may run in it. So the test names the version to the router; ""
+// is what the controller passes, the setting of the process.
+func newSMIRouterAt(t *testing.T, version string, client smiclientset.Interface, ro *rov1.Rollout) (*smi.Reconciler, *fixtures.RecordedEvents) {
+	t.Helper()
 	events := &fixtures.RecordedEvents{}
 	router, err := smi.NewReconciler(smi.ReconcilerConfig{
 		Rollout:        ro,
 		Client:         client,
 		Recorder:       events,
 		ControllerKind: rov1.SchemeGroupVersion.WithKind("Rollout"),
+		APIVersion:     version,
 	})
 	require.NoError(t, err)
 	return router, events
+}
+
+// smiSplitResource is the TrafficSplit resource in a version of the SMI API.
+func smiSplitResource(version string) schema.GroupVersionResource {
+	return schema.GroupVersionResource{Group: "split.smi-spec.io", Version: version, Resource: "trafficsplits"}
+}
+
+// smiSplitAt is smiSplit for a TrafficSplit read in the given version of the
+// API, and it also returns the API versions of the writes the API server
+// noted for the object (the apiVersion of its managed fields), without
+// repeats.
+func smiSplitAt(s *fixtures.Test, version, name string) (string, []string) {
+	s.T().Helper()
+	split, err := s.DynamicClient().Resource(smiSplitResource(version)).Namespace(s.Namespace()).Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(s.T(), err)
+	root, _, err := unstructured.NestedString(split.Object, "spec", "service")
+	require.NoError(s.T(), err)
+	rawBackends, _, err := unstructured.NestedSlice(split.Object, "spec", "backends")
+	require.NoError(s.T(), err)
+	var backends, owners, writtenAt []string
+	for _, raw := range rawBackends {
+		backend, ok := raw.(map[string]any)
+		require.True(s.T(), ok, "a backend that is no object: %v", raw)
+		backends = append(backends, fmt.Sprintf("%v %v", backend["service"], backend["weight"]))
+	}
+	for _, owner := range split.GetOwnerReferences() {
+		text := owner.Kind + " " + owner.Name
+		if ptr.Deref(owner.Controller, false) {
+			text += " (controller)"
+		}
+		owners = append(owners, text)
+	}
+	for _, entry := range split.GetManagedFields() {
+		if !slices.Contains(writtenAt, entry.APIVersion) {
+			writtenAt = append(writtenAt, entry.APIVersion)
+		}
+	}
+	text := "root " + root + ": " + strings.Join(backends, ", ")
+	if len(owners) == 0 {
+		return text + "; owned by nobody", writtenAt
+	}
+	return text + "; owned by " + strings.Join(owners, ", "), writtenAt
 }
 
 // smiSplit reads a TrafficSplit and describes it: its root service, its
@@ -228,6 +285,82 @@ spec:
 	}
 	assert.Equal(t, "root stable: canary 1, stable 99; owned by nobody", smiSplit(s, "nobodys"))
 	assert.Equal(t, "root stable: canary 20, stable 80; owned by Rollout neighbour (controller)", smiSplit(s, "neighbour"))
+}
+
+// The router speaks one version of the SMI API. At v1alpha2 and v1alpha3,
+// whose weights are numbers where v1alpha1 has quantities, it does what it
+// does at v1alpha1, and through that version of the API: it reads, creates
+// when there is no TrafficSplit, patches when the weights differ, sends
+// nothing when they do not, and leaves a TrafficSplit that is not its
+// Rollout's.
+func TestSMIRouterAtTheOtherVersionsOfTheAPI(t *testing.T) {
+	s := newSMIRouterTest(t)
+	defer s.ReportPanic()
+	versions := []string{"v1alpha2", "v1alpha3"}
+	for _, version := range versions {
+		if !s.ServesResource(smiSplitResource(version)) {
+			t.Skipf("the cluster does not serve TrafficSplits at %s", version)
+		}
+	}
+	experiment := []rov1.WeightDestination{{ServiceName: "experiment-a", Weight: 5}, {ServiceName: "experiment-b", Weight: 5}}
+
+	for _, version := range versions {
+		owner, nobodys := "owner-"+version, "nobodys-"+version
+		wantsOwners, wantsNobodys := "wants-the-owners-"+version, "wants-nobodys-"+version
+		rollouts := smiRouterRollouts(s, map[string]string{wantsOwners: owner, wantsNobodys: nobodys}, owner, wantsOwners, wantsNobodys)
+		s.ApplyManifests(fmt.Sprintf(`
+apiVersion: split.smi-spec.io/%s
+kind: TrafficSplit
+metadata:
+  name: %s
+spec:
+  service: stable
+  backends:
+  - service: canary
+    weight: 1
+  - service: stable
+    weight: 99
+`, version, nobodys))
+		client, writes := s.RecordingSMIClient()
+		router, events := newSMIRouterAt(t, version, client, rollouts[owner])
+		ownedBy := "; owned by Rollout " + owner + " (controller)"
+
+		// There is none: it is created, here with the destinations of an experiment step.
+		require.NoError(t, router.SetWeight(10, experiment...), version)
+		split, writtenAt := smiSplitAt(s, version, owner)
+		assert.Equal(t, "root stable: canary 10, experiment-a 5, experiment-b 5, stable 80"+ownedBy, split, version)
+		assert.Equal(t, []string{"split.smi-spec.io/" + version}, writtenAt, "the version the create came in at")
+		assert.Equal(t, []string{"create trafficsplits"}, writes.Take(), version)
+		assert.Equal(t, []string{"Normal TrafficSplitCreated: TrafficSplit `" + owner + "` created"}, events.Take(), version)
+
+		// Another weight: a patch, no event.
+		require.NoError(t, router.SetWeight(50), version)
+		split, writtenAt = smiSplitAt(s, version, owner)
+		assert.Equal(t, "root stable: canary 50, stable 50"+ownedBy, split, version)
+		assert.Equal(t, []string{"split.smi-spec.io/" + version}, writtenAt, "the version the patch came in at")
+		assert.Equal(t, []string{"patch trafficsplits/" + owner}, writes.Take(), version)
+		assert.Empty(t, events.Take(), version)
+
+		// The same again: nothing is sent.
+		require.NoError(t, router.SetWeight(50), version)
+		assert.Empty(t, writes.Take(), "%s: a TrafficSplit that had the weights was written", version)
+		assert.Empty(t, events.Take(), version)
+
+		// One that nobody owns and one of another Rollout: an error, and nothing is sent. 50 is
+		// what the owner's has: the refusal comes before any comparing.
+		for name, rollout := range map[string]string{nobodys: wantsNobodys, owner: wantsOwners} {
+			router, events := newSMIRouterAt(t, version, client, rollouts[rollout])
+			for _, weight := range []int32{50, 20} {
+				assert.EqualError(t, router.SetWeight(weight), "Rollout does not own TrafficSplit `"+name+"`", version)
+			}
+			assert.Empty(t, writes.Take(), "%s: something was sent for the TrafficSplit %s", version, name)
+			assert.Empty(t, events.Take(), version)
+		}
+		split, _ = smiSplitAt(s, version, nobodys)
+		assert.Equal(t, "root stable: canary 1, stable 99; owned by nobody", split, version)
+		split, _ = smiSplitAt(s, version, owner)
+		assert.Equal(t, "root stable: canary 50, stable 50"+ownedBy, split, version)
+	}
 }
 
 // What the API server refuses, the router returns. A read that is refused is

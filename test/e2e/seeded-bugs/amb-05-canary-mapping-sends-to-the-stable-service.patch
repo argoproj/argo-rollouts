@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/ambassador/ambassador.go b/rollout/trafficrouting/ambassador/ambassador.go
+index 06466535..1af98be1 100644
+--- a/rollout/trafficrouting/ambassador/ambassador.go
++++ b/rollout/trafficrouting/ambassador/ambassador.go
+@@ -218,7 +218,7 @@ func (r *Reconciler) createCanaryMapping(ctx context.Context,
+ 
+ 	canarySvc := r.Rollout.Spec.Strategy.Canary.CanaryService
+ 	stableService := r.Rollout.Spec.Strategy.Canary.StableService
+-	canaryMapping := buildCanaryMapping(baseMapping, canarySvc, stableService, desiredWeight)
++	canaryMapping := buildCanaryMapping(baseMapping, stableService, canarySvc, desiredWeight)
+ 	_, err = client.Create(ctx, canaryMapping, metav1.CreateOptions{})
+ 	if err != nil {
+ 		msg := fmt.Sprintf("Error creating canary mapping: %s", err)

@@ -1,0 +1,16 @@
+diff --git a/rollout/trafficrouting/traefik/traefik.go b/rollout/trafficrouting/traefik/traefik.go
+index 9265e191..1da49702 100644
+--- a/rollout/trafficrouting/traefik/traefik.go
++++ b/rollout/trafficrouting/traefik/traefik.go
+@@ -58,9 +58,8 @@ type ClientInterface interface {
+ 
+ func NewReconciler(cfg *ReconcilerConfig) *Reconciler {
+ 	reconciler := &Reconciler{
+-		Rollout:  cfg.Rollout,
+-		Client:   cfg.Client,
+-		Recorder: cfg.Recorder,
++		Rollout: cfg.Rollout,
++		Client:  cfg.Client,
+ 	}
+ 	return reconciler
+ }

@@ -2343,32 +2343,37 @@ rollout/trafficrouting/smi:
     unit: rollout/trafficrouting/smi:TestUnsupportedTrafficSplitApiVersionError
     note: Stays, without the fake, as TestType.
   TestReconcileCreateNewTrafficSplit:
-    unit: rollout/trafficrouting/smi:TestTrafficSplitARolloutWants
-    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+    unit: rollout/trafficrouting/smi:TestTrafficSplitARolloutWants, rollout/trafficrouting/smi:TestVersionOfTheAPIAReconcilerSpeaks
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterAtTheOtherVersionsOfTheAPI
     note: >-
       The table has the object at v1alpha1, v1alpha2 and v1alpha3, with an
       owner reference the API server takes (the old one had no kind and no
       UID); the old v1alpha2 and v1alpha3 subtests compared the object with
-      the output of the function that built it. The component test has the
-      create at v1alpha1. At v1alpha2 and v1alpha3 the calls themselves
-      (which client is asked) are run by no test now: the version is a
-      setting of the whole process, which a test in the e2e binary must not
-      change.
+      the output of the function that built it. The first component test has
+      the read and the create at v1alpha1, the second at v1alpha2 and
+      v1alpha3, where it also reads from the object at which version of the
+      API the write came in. The version is a setting of the whole process,
+      which a test in the e2e binary must not change, so the configuration of
+      the router can name one (smi.ReconcilerConfig.APIVersion; the
+      controller names none, and the router then asks the process as
+      before): TestVersionOfTheAPIAReconcilerSpeaks.
   TestReconcilePatchExistingTrafficSplit:
     unit: rollout/trafficrouting/smi:TestPatchOfAnExistingTrafficSplit
-    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterAtTheOtherVersionsOfTheAPI
     note: >-
-      The table has the whole patch at the three versions; the component test
-      sends it at v1alpha1. For v1alpha2 and v1alpha3 see
-      TestReconcileCreateNewTrafficSplit.
+      The table has the whole patch at the three versions; the first
+      component test sends it at v1alpha1, the second at v1alpha2 and
+      v1alpha3.
   TestReconcilePatchExistingTrafficSplitNoChange:
     unit: rollout/trafficrouting/smi:TestPatchOfAnExistingTrafficSplit
-    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterReturnsWhatTheAPIServerRefuses
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterReturnsWhatTheAPIServerRefuses, test/e2e:TestSMIRouterAtTheOtherVersionsOfTheAPI
     note: >-
-      The old test asserted a line of the log. The table says there is
-      nothing to send; the first component test shows the object unchanged,
-      the second that a user who may not patch can set the weight the
-      TrafficSplit has.
+      The old test asserted a line of the log and did not look at the calls.
+      The table says there is nothing to send. On a cluster the writes of
+      the router's client are recorded: the first component test shows that
+      none is sent at v1alpha1, the third that none is sent at v1alpha2 and
+      v1alpha3, the second that a user who may not patch can set the weight
+      the TrafficSplit has. The line of the log is asserted nowhere now.
   TestReconcileGetTrafficSplitError:
     scenario: test/e2e:TestSMIRouterReturnsWhatTheAPIServerRefuses
     note: >-
@@ -2376,14 +2381,22 @@ rollout/trafficrouting/smi:
       API server refuses the read of a user without rights (403), and the
       test also shows that nothing is created after it.
   TestReconcileRolloutDoesNotOwnTrafficSplitError:
-    scenario: test/e2e:TestSMIRouterLeavesATrafficSplitThatIsNotItsOwn
+    scenario: test/e2e:TestSMIRouterLeavesATrafficSplitThatIsNotItsOwn, test/e2e:TestSMIRouterAtTheOtherVersionsOfTheAPI
     note: >-
-      At v1alpha1, for a TrafficSplit nobody owns and for one of another
-      Rollout, with the object shown to be unchanged. For v1alpha2 and
-      v1alpha3 see TestReconcileCreateNewTrafficSplit.
+      For a TrafficSplit nobody owns and for one of another Rollout, with
+      nothing sent and the object shown to be unchanged: at v1alpha1 in the
+      first test, at v1alpha2 and v1alpha3 in the second.
   TestCreateTrafficSplitForMultipleBackends:
     unit: rollout/trafficrouting/smi:TestTrafficSplitARolloutWants
-    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit
+    scenario: test/e2e:TestSMIRouterCreatesAndPatchesItsTrafficSplit, test/e2e:TestSMIRouterAtTheOtherVersionsOfTheAPI
+    note: >-
+      The table has the object with the backends of two experiment Services,
+      in their order, at the three versions. On a cluster the TrafficSplit
+      is created with them at v1alpha2 and v1alpha3 (the second component
+      test). At v1alpha1 the first component test creates one with two
+      backends and reaches the four by a patch: a create with four backends
+      at v1alpha1 is the object of the table, sent by the call that test
+      shows with two.
   TestReconcileSetHeaderRoute:
     unit: rollout/trafficrouting/smi:TestReconcileSetHeaderRoute
     note: >-
@@ -2415,7 +2428,11 @@ rollout/trafficrouting/appmesh:
     note: The old test made the fake fail the update. Here the API server refuses it (403).
   TestSetWeightWithInvalidRoutes:
     unit: rollout/trafficrouting/appmesh:TestWeightsOfAVirtualRouter
-    note: The table has the whole error text; the old test read the field path.
+    note: >-
+      The old test read the field path of the error SetWeight returned, and
+      counted no update. The table has the whole error text, of the function
+      that works out the router and of the method that sends it: the router
+      of the table has no client, so an update would end the test.
   TestSetWeightForRolloutWithRouteFilter:
     unit: rollout/trafficrouting/appmesh:TestWeightsOfAVirtualRouter
     scenario: test/e2e:TestAppMeshRouterSetsWeightsInItsVirtualRouter
@@ -2505,9 +2522,10 @@ rollout/trafficrouting/apisix:
     covered: test/e2e:TestAPISIXCanaryStep
     note: >-
       The old test read the weights from the object the mock had handed out,
-      which the code changes in place: it passed with the update taken out of
-      the code. Its error subtests accepted any error. The table has the
-      rules and the error texts; the component tests have the object as
+      which the code changes in place: the subtest that reads the weights
+      passed with the update taken out of the code (the one for an update
+      that fails did not). Its error subtests accepted any error. The table
+      has the rules and the error texts; the component tests have the object as
       stored, a route that is not there, and the read and the update refused
       by the API server with the Warning of the update.
   TestGetHttpRouteError:
@@ -2576,9 +2594,10 @@ rollout/trafficrouting/traefik:
     scenario: test/e2e:TestTraefikRouterSetsWeightsInItsTraefikService, test/e2e:TestTraefikRouterReturnsWhatTheAPIServerRefuses
     note: >-
       The old test read the weights from the object the mock had handed out,
-      which the code changes in place: it passed with the update taken out of
-      the code. Its error subtests accepted any error. The table has the
-      object and the error texts; the component tests have the object as
+      which the code changes in place: the subtest that reads the weights
+      passed with the update taken out of the code (the one for an update
+      that fails did not). Its error subtests accepted any error. The table
+      has the object and the error texts; the component tests have the object as
       stored, one that is not there, and the read and the update refused by
       the API server with the Warning of the update.
   TestSetHeaderRoute:

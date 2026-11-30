@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..3cac2e7f 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -241,7 +241,7 @@ func (r *Reconciler) reconcileRoute(ctx context.Context, uVr *unstructured.Unstr
+ 	}
+ 
+ 	routeRule, routeType, err := GetRouteRule(routeCtx.route)
+-	if err != nil && routeRule == nil {
++	if err != nil && routeRule != nil {
+ 		return false, field.Invalid(routeCtx.routeFldPath, uVr.GetName(), ErrNotWellFormed)
+ 	}
+ 
