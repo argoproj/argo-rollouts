@@ -104,7 +104,9 @@ There are two kinds of test, and a change usually wants both:
   builds one part of the product, such as a traffic router or a command of the kubectl plugin, with
   clients for its own namespace and calls it directly (`test/e2e/istio_router_test.go`,
   `test/e2e/plugin_commands_test.go`); `test/fixtures/component.go` gives it clients that record the
-  writes they send and clients of a user without rights, for calls the API server refuses.
+  writes they send and clients of a user without rights, for calls the API server refuses. A custom
+  resource that nothing in the cluster acts on needs only a CRD without a schema in
+  `test/e2e/crds`, which CI applies (`targetgroupbinding.yaml`, `traefik.yaml`).
 
 Behaviour that looks wrong is not changed in a test-only change: a test row pins what the code does,
 with a comment that begins `What the code does.`, and a fix comes with its own change.

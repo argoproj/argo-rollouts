@@ -26,3 +26,7 @@ ignore:
   - '**/mocks/*'
   - 'hack/gen-crd-spec/main.go'
   - 'hack/gen-docs/main.go'
+  # The tool that checks the test migration, and the options of the kubectl
+  # plugin that tests build: neither is part of what is released.
+  - 'hack/testmigration'
+  - 'pkg/kubectl-argo-rollouts/options/optionstest'
