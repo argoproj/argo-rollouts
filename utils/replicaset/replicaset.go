@@ -653,14 +653,20 @@ func GetPodsOwnedByReplicaSet(ctx context.Context, client kubernetes.Interface, 
 	if err != nil {
 		return nil, err
 	}
+	return podsControlledBy(pods.Items, rs), nil
+}
+
+// podsControlledBy returns the pods of the list whose controller is the owner, in the order of the
+// list, or nil when there is none.
+func podsControlledBy(pods []corev1.Pod, owner metav1.Object) []*corev1.Pod {
 	var podOwnedByRS []*corev1.Pod
-	for i := range pods.Items {
-		pod := pods.Items[i]
-		if metav1.IsControlledBy(&pod, rs) {
+	for i := range pods {
+		pod := pods[i]
+		if metav1.IsControlledBy(&pod, owner) {
 			podOwnedByRS = append(podOwnedByRS, &pod)
 		}
 	}
-	return podOwnedByRS, nil
+	return podOwnedByRS
 }
 
 // IsReplicaSetAvailable returns if a ReplicaSet is scaled up and its ready count is >= desired count
