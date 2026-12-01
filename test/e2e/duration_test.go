@@ -52,7 +52,7 @@ func TestCanaryDuration_InitialRollout(t *testing.T) {
 		SetSteps(canarySteps).
 		When().
 		ApplyManifests().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -91,7 +91,7 @@ func TestCanaryDuration_SpecPaused(t *testing.T) {
 		// Resume by setting spec.paused = false
 		Sleep(2*time.Second).
 		UpdateSpec(`{"spec":{"paused":false}}`).
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -118,7 +118,7 @@ func TestCanaryDuration_PauseStep(t *testing.T) {
 		WaitForRolloutStatus("Healthy").
 		UpdateSpec().
 		WaitForRolloutStatus("Progressing").
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -152,7 +152,7 @@ func TestCanaryDuration_IndefinitePauseStep(t *testing.T) {
 		When().
 		Sleep(2*time.Second).
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -183,7 +183,7 @@ func TestCanaryDuration_FullyPromoted(t *testing.T) {
 		WaitForRolloutStatus("Paused").
 		// Full promote (skip all remaining steps)
 		PromoteRolloutFull().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -210,7 +210,7 @@ func TestCanaryDuration_Abort(t *testing.T) {
 		UpdateSpec().
 		WaitForRolloutStatus("Paused").
 		AbortRollout().
-		WaitForRolloutStatus("Degraded", 10*time.Second).
+		WaitForRolloutStatus("Degraded").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -287,7 +287,7 @@ func TestCanaryDuration_SupersededRollout(t *testing.T) {
 		UpdateVersion("3").
 		WaitForRolloutStatus("Paused").
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -324,7 +324,7 @@ func TestCanaryDuration_SupersededRollback(t *testing.T) {
 		// Supersede with rollback to revision 1
 		UpdateVersion("1").
 		// should be a fast rollback
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -375,7 +375,7 @@ func TestCanaryDuration_RollbackOutsideWindow(t *testing.T) {
 		UpdateVersion("1").
 		WaitForRolloutStatus("Paused").
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -416,7 +416,7 @@ func TestCanaryDuration_RollbackInsideWindow(t *testing.T) {
 		WaitForRolloutStatus("Paused").
 		// Rollback to revision 1 (inside scaledown window)
 		UpdateVersion("1").
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -447,7 +447,7 @@ func TestCanaryDuration_ScalingOnly(t *testing.T) {
 		}).
 		When().
 		UpdateSpec(`{"spec":{"replicas":2}}`).
-		WaitForRolloutReplicas(2, 10*time.Second).
+		WaitForRolloutReplicas(2).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -467,7 +467,7 @@ func TestBlueGreenDuration_InitialRollout(t *testing.T) {
 		AutoPromotionSeconds(2).
 		When().
 		ApplyManifests().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -501,7 +501,7 @@ func TestBlueGreenDuration_SpecPaused(t *testing.T) {
 		// Resume by setting spec.paused = false
 		Sleep(2*time.Second).
 		UpdateSpec(`{"spec":{"paused":false}}`).
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -546,7 +546,7 @@ func TestBlueGreenDuration_ManualPromotion(t *testing.T) {
 		UpdateSpec().
 		WaitForRolloutStatus("Paused").
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -568,7 +568,7 @@ func TestBlueGreenDuration_FullyPromoted(t *testing.T) {
 		UpdateSpec().
 		WaitForRolloutStatus("Paused").
 		PromoteRolloutFull().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -590,7 +590,7 @@ func TestBlueGreenDuration_Abort(t *testing.T) {
 		UpdateSpec().
 		WaitForRolloutStatus("Paused").
 		AbortRollout().
-		WaitForRolloutStatus("Degraded", 10*time.Second).
+		WaitForRolloutStatus("Degraded").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -624,7 +624,7 @@ func TestBlueGreenDuration_Retry(t *testing.T) {
 		// Retry after abort
 		Sleep(2*time.Second).
 		RetryRollout().
-		WaitForRolloutStatus("Paused", 10*time.Second).
+		WaitForRolloutStatus("Paused").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -660,7 +660,7 @@ func TestBlueGreenDuration_SupersededRollout(t *testing.T) {
 		UpdateVersion("3").
 		WaitForRolloutStatus("Paused").
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -694,7 +694,7 @@ func TestBlueGreenDuration_SupersededRollbackToStable(t *testing.T) {
 		// Supersede with rollback to revision 1
 		UpdateVersion("1").
 		// should be a fast rollback
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -728,7 +728,7 @@ func TestBlueGreenDuration_SupersededRollback(t *testing.T) {
 		WaitForRolloutStatus("Paused").
 		// Rollback to revision 1 (inside scaledown delay)
 		UpdateVersion("1").
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -773,9 +773,9 @@ func TestBlueGreenDuration_RollbackOutsideWindow(t *testing.T) {
 		WaitForRolloutStatus("Paused").
 		// Rollback to revision 1 (outside scaledown window)
 		UpdateVersion("1").
-		WaitForRolloutStatus("Paused", 10*time.Second).
+		WaitForRolloutStatus("Paused").
 		PromoteRollout().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -814,7 +814,7 @@ func TestBlueGreenDuration_RollbackInsideWindow(t *testing.T) {
 		WaitForRolloutStatus("Paused").
 		// Rollback to revision 1 (inside scaledown window)
 		UpdateVersion("1").
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()
@@ -841,7 +841,7 @@ func TestBlueGreenDuration_ScalingOnly(t *testing.T) {
 		}).
 		When().
 		UpdateSpec(`{"spec":{"replicas":2}}`).
-		WaitForRolloutReplicas(2, 10*time.Second).
+		WaitForRolloutReplicas(2).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()

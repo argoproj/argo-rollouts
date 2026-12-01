@@ -207,3 +207,56 @@ TestRolloutPluginDeletionKeepsSharedPartition: >-
   while the partition another manager also applied is kept. With it, this
   test asserts on a cluster what row 2 of the unit test TestDeletionCleanup
   asserted on the fake client. Nothing else changed.
+# Upstream's tests of the duration fields gave many of their waits a bound
+# of ten seconds of their own; each of those waits has the bound every wait
+# has now. In ten seconds a pod has to start and be ready, under the load of
+# the whole suite: TestBlueGreenDuration_AutoPromotion failed for it in fork
+# run 46624823487 and TestBlueGreenDuration_InitialRollout in 46640019708
+# (both Kubernetes 1.34). A Rollout that never reaches the state waited for
+# still fails the wait. Only the bounds changed; the assertions did not.
+TestCanaryDuration_InitialRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SpecPaused: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_PauseStep: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_IndefinitePauseStep: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_FullyPromoted: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_Abort: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SupersededRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SupersededRollback: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_RollbackOutsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_RollbackInsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_ScalingOnly: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_InitialRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SpecPaused: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_ManualPromotion: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_FullyPromoted: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_Abort: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_Retry: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollbackToStable: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollback: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_RollbackOutsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_RollbackInsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_ScalingOnly: >-
+  The ten-second bound of its waits is gone (see the comment above).
