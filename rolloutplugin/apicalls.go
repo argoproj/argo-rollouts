@@ -110,9 +110,9 @@ func (r *RolloutPluginReconciler) clientCalls() *apiCalls {
 
 // analysisRunCreator is the AnalysisRun client that analysisutil.CreateWithCollisionCounter is
 // given. That function makes two calls of the client, the create of a run and the get of the run
-// that has its name, and this sends them through createAnalysisRun and getAnalysisRun. It has no
-// other method of the client: the embedded interface is nil, and CreateWithCollisionCounter calls
-// no other.
+// that has its name, and this sends them through createAnalysisRun and getAnalysisRun. Its other
+// methods are those of the embedded client: the reconciler's ArgoProjClientset, or nil in a test
+// that has none (CreateWithCollisionCounter calls no other method).
 type analysisRunCreator struct {
 	argoprojclient.AnalysisRunInterface
 	namespace string

@@ -470,6 +470,11 @@ func (r *RolloutPluginReconciler) createAnalysisRun(ctx context.Context, rp *v1a
 
 	// Use CreateWithCollisionCounter for idempotent creation with retry
 	analysisRunIf := analysisRunCreator{namespace: rp.Namespace, calls: r.api()}
+	if r.ArgoProjClientset != nil {
+		// Any call other than Create and Get, should CreateWithCollisionCounter make one, goes
+		// to the client as it did before the calls were functions.
+		analysisRunIf.AnalysisRunInterface = r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(rp.Namespace)
+	}
 	createdAr, err := analysisutil.CreateWithCollisionCounter(logCtx, analysisRunIf, *ar)
 	if err != nil {
 		logCtx.WithError(err).Error("Failed to create AnalysisRun")
