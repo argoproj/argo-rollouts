@@ -9,9 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -217,17 +214,16 @@ func TestNewWavefrontAPI(t *testing.T) {
 			"example.wavefront.com": []byte("123456789"),
 		},
 	}
-	fakeClient := k8sfake.NewSimpleClientset()
-	fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, tokenSecret, nil
+	answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+		return tokenSecret, nil
 	})
 
-	_, err := NewWavefrontAPI(metric, fakeClient)
+	_, err := NewWavefrontAPI(metric, nil)
 	assert.NotNil(t, err)
 	assert.Equal(t, err.Error(), "API token not found")
 
 	metric.Provider.Wavefront.Address = "example.wavefront.com"
-	_, err = NewWavefrontAPI(metric, fakeClient)
+	_, err = NewWavefrontAPI(metric, nil)
 	assert.Nil(t, err)
 }
 
