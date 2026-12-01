@@ -14,6 +14,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	"k8s.io/client-go/tools/clientcmd"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/argoproj/argo-rollouts/controller"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
@@ -169,6 +170,9 @@ func StartController() (*InProcessController, error) {
 	}
 	setKLogLevel(klogLevel)
 	log.Infof("Starting the controller inside test process %d", os.Getpid())
+	// Before the controller sets a logger of controller-runtime that drops everything: the first
+	// one set stays (see controller_runtime_log.go).
+	ctrl.SetLogger(newControllerRuntimeLogger(log.StandardLogger()))
 
 	manager, err := controller.NewManagerFromOptions(opts)
 	if err != nil {

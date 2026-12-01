@@ -555,7 +555,10 @@ func (e *Test) expectNoControllerSyncErrors(butConflicts bool) {
 		return
 	}
 	for _, line := range inProcess.hook.lines(e.namespace) {
-		if !strings.Contains(line, "syncHandler error") {
+		// "syncHandler error" ends a sync of the controllers of Rollouts, Experiments,
+		// AnalysisRuns, Services and Ingresses; reconcilerErrorMessage a reconcile of the
+		// RolloutPlugin controller (controller_runtime_log.go).
+		if !strings.Contains(line, "syncHandler error") && !strings.Contains(line, reconcilerErrorMessage) {
 			continue
 		}
 		if butConflicts && strings.Contains(line, conflictMessage) {

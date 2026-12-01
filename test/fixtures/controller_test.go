@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -155,4 +156,28 @@ func TestControllerLogHookNotesFailures(t *testing.T) {
 	// Without a file nothing is written anywhere.
 	_, plain := newHookedLogger()
 	plain.noteFailure("ignored")
+}
+
+// controller-runtime's errors reach the hook through newControllerRuntimeLogger, filed under the
+// namespace of the object, and a recovered panic counts as one.
+func TestControllerRuntimeErrorsReachTheHook(t *testing.T) {
+	logger, hook := newHookedLogger()
+	hook.capture("ns")
+	reconcilerLog := newControllerRuntimeLogger(logger).WithName("rolloutplugin").
+		WithValues("controller", "rolloutplugin", "namespace", "ns", "name", "rp")
+
+	reconcilerLog.Info("Starting workers") // left out
+	reconcilerLog.Error(errors.New("the object has been modified"), reconcilerErrorMessage)
+	reconcilerLog.Error(errors.New("panic: boom [recovered]"), reconcilerErrorMessage)
+
+	lines := hook.lines("ns")
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], reconcilerErrorMessage)
+	assert.Contains(t, lines[0], "error=the object has been modified")
+	assert.Contains(t, lines[0], "logger=rolloutplugin")
+	assert.Contains(t, lines[1], "Recovered from panic")
+	assert.Contains(t, lines[1], "panic: boom [recovered]")
+	panics := hook.recoveredPanics()
+	require.Len(t, panics, 1)
+	assert.Contains(t, panics[0], "boom")
 }
