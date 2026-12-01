@@ -21,9 +21,8 @@ const (
 	dummyNamespace = "dummy-namespace"
 )
 
-// fakeInformers holds the pre-wired tolerant informers and the underlying dynamic
-// factory. Wrappers are constructed before factory.Start so SetTransform installs
-// cleanly on the shared informers; tests reuse these instead of re-constructing.
+// fakeInformers holds the tolerant informers of the five kinds and the dynamic
+// factory they were made from. Tests reuse these instead of re-constructing.
 type fakeInformers struct {
 	factory                 dynamicinformer.DynamicSharedInformerFactory
 	rollout                 rolloutinformers.RolloutInformer
@@ -33,13 +32,13 @@ type fakeInformers struct {
 	clusterAnalysisTemplate rolloutinformers.ClusterAnalysisTemplateInformer
 }
 
+// newFakeDynamicInformer makes the five tolerant informers on a dynamic
+// factory without a client, and puts each object into the informer of its
+// kind through Informer().GetStore().Add: the store of the tolerant informer,
+// which converts the object as the informer's own transform does when it
+// lists objects from an API server. No informer is started.
 func newFakeDynamicInformer(objs ...runtime.Object) *fakeInformers {
-	dynamicClient := testutil.NewFakeDynamicClient(objs...)
-	factory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
-
-	// Construct tolerant wrappers BEFORE Start: each constructor calls
-	// SharedIndexInformer.SetTransform, which is rejected once the informer has
-	// started.
+	factory := dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
 	fi := &fakeInformers{
 		factory:                 factory,
 		rollout:                 NewTolerantRolloutInformer(factory),
@@ -48,19 +47,21 @@ func newFakeDynamicInformer(objs ...runtime.Object) *fakeInformers {
 		experiment:              NewTolerantExperimentInformer(factory),
 		clusterAnalysisTemplate: NewTolerantClusterAnalysisTemplateInformer(factory),
 	}
-
-	// Start then stop the informer. We just want the informer to be filled in with the fake objects
-	// and not really be running in the background.
-	stopCh := make(chan struct{})
-	factory.Start(stopCh)
-	synced := factory.WaitForCacheSync(stopCh)
-	close(stopCh)
-	if len(synced) != 5 {
-		panic("could not sync fake informer")
+	stores := map[string]cache.Store{
+		"Rollout":                 fi.rollout.Informer().GetStore(),
+		"AnalysisRun":             fi.analysisRun.Informer().GetStore(),
+		"AnalysisTemplate":        fi.analysisTemplate.Informer().GetStore(),
+		"ClusterAnalysisTemplate": fi.clusterAnalysisTemplate.Informer().GetStore(),
+		"Experiment":              fi.experiment.Informer().GetStore(),
 	}
-	for gvr, isSynced := range synced {
-		if !isSynced {
-			panic(fmt.Sprintf("could not sync %v", gvr))
+	for _, obj := range objs {
+		kind := obj.GetObjectKind().GroupVersionKind().Kind
+		store, ok := stores[kind]
+		if !ok {
+			panic(fmt.Sprintf("no tolerant informer for the kind %q", kind))
+		}
+		if err := store.Add(obj.DeepCopyObject()); err != nil {
+			panic(err)
 		}
 	}
 	return fi

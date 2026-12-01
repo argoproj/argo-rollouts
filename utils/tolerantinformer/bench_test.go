@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/dynamicinformer"
@@ -28,17 +29,14 @@ func benchSetupAnalysisRunLister(tb testing.TB, n int) rolloutlisters.AnalysisRu
 		objs = append(objs, cp)
 	}
 
-	dynamicClient := testutil.NewFakeDynamicClient(objs...)
-	factory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
+	// No client: the objects go in through the store of the tolerant informer,
+	// which converts them as the informer's own transform does.
+	factory := dynamicinformer.NewDynamicSharedInformerFactory(nil, 0)
 	informer := NewTolerantAnalysisRunInformer(factory)
-
-	stopCh := make(chan struct{})
-	factory.Start(stopCh)
-	synced := factory.WaitForCacheSync(stopCh)
-	close(stopCh)
-	for gvr, ok := range synced {
-		if !ok {
-			tb.Fatalf("informer for %v failed to sync", gvr)
+	store := informer.Informer().GetStore()
+	for _, obj := range objs {
+		if err := store.Add(obj); err != nil {
+			tb.Fatalf("could not add %s: %v", obj.(*unstructured.Unstructured).GetName(), err)
 		}
 	}
 	return informer.Lister().AnalysisRuns("default")
