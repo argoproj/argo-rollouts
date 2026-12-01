@@ -302,6 +302,48 @@ func TestReplicaSetsToCleanUp(t *testing.T) {
 	}
 }
 
+// TestReplicaSetsToCleanUpCreatedInTheSameSecond: What the code does. Old
+// ReplicaSets are ordered by creationTimestamp, which has whole seconds, and
+// those of the same second by name; their revision is not looked at. Of two
+// versions made in the same second, the newer is deleted for the revision
+// history limit when its name sorts first, and the older is kept. A
+// Deployment's controller orders by revision. Seen on a cluster in
+// TestRolloutRevisionHistoryLimit (fork run 46602831552, two of 26 runs).
+func TestReplicaSetsToCleanUpCreatedInTheSameSecond(t *testing.T) {
+	now := freezeTime(t)
+	second := metav1.NewTime(now.Add(-time.Hour).Truncate(time.Second))
+	tests := []struct {
+		name                 string
+		olderName, newerName string
+		want                 []string
+	}{
+		{name: "the newer sorts first by name: the newer goes", olderName: "rollout-zzz", newerName: "rollout-aaa", want: []string{"rollout-aaa"}},
+		{name: "the older sorts first by name: the older goes", olderName: "rollout-aaa", newerName: "rollout-zzz", want: []string{"rollout-aaa"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := abortedCanary()
+			c.rollout.Spec.RevisionHistoryLimit = ptr.To[int32](1)
+			made := func(name, revision string) *appsv1.ReplicaSet {
+				rs := c.stableRS.DeepCopy()
+				rs.Name = name
+				rs.CreationTimestamp = second
+				rs.Annotations = map[string]string{annotations.RevisionAnnotation: revision}
+				rs.Spec.Replicas = ptr.To[int32](0)
+				rs.Status.Replicas, rs.Status.AvailableReplicas = 0, 0
+				rs.Generation, rs.Status.ObservedGeneration = 3, 3
+				return rs
+			}
+			older, newer := made(test.olderName, "2"), made(test.newerName, "3")
+			var got []string
+			for _, rs := range c.replicaSetsToCleanUp([]*appsv1.ReplicaSet{newer, older}) {
+				got = append(got, rs.Name)
+			}
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
 // TestReplicasChanged: whether spec.replicas of the Rollout is another
 // number than its new or its stable ReplicaSet was last sized for. The
 // controller then only scales, and leaves the rest of the reconcile for the

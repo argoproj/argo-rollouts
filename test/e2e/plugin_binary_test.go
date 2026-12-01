@@ -192,6 +192,8 @@ func TestPluginBinaryShowsARollout(t *testing.T) {
 	// A name that is not there: nothing on stdout, the error of the API server after "Error:", and
 	// an exit code that is not 0. With a watch too: the commands end, they do not wait for the name.
 	const notFound = "Error: rollout.argoproj.io \"does-not-exist\" not found\n"
+	// A line that client-go logs for a watch of an informer that is stopped while it is open.
+	cancelledWatchLines := regexp.MustCompile(`(?m)^time="[^"]*" level=error msg="Failed to watch" error="[^\n]*: context canceled"[^\n]*\n`)
 	for _, args := range [][]string{
 		{"get", "rollout", "does-not-exist"},
 		{"get", "rollout", "does-not-exist", "--watch"},
@@ -201,7 +203,10 @@ func TestPluginBinaryShowsARollout(t *testing.T) {
 		stdout, stderr, exitCode = runPluginBinary(s, args...)
 		assert.Equal(t, 1, exitCode, "%v", args)
 		assert.Empty(t, stdout, "%v", args)
-		assert.Equal(t, notFound, stderr, "%v", args)
+		// What the code does. The informers of the command may still be watching when it ends, and
+		// client-go then logs for each "Failed to watch ... context canceled" on stderr after the
+		// error, at times (fork run 46602831552). Those lines, and only those, are left out.
+		assert.Equal(t, notFound, cancelledWatchLines.ReplaceAllString(stderr, ""), "%v", args)
 	}
 }
 

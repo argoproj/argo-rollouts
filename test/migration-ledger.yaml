@@ -1415,7 +1415,13 @@ rollout:
   # rollout/sync_test.go
   TestReconcileRevisionHistoryLimit:
     scenario: test/e2e:TestRolloutRevisionHistoryLimit
-    unit: rollout:TestReplicaSetsToCleanUp
+    unit: rollout:TestReplicaSetsToCleanUp, rollout:TestReplicaSetsToCleanUpCreatedInTheSameSecond
+    note: >-
+      TestReplicaSetsToCleanUpCreatedInTheSameSecond pins what the code does
+      with two old ReplicaSets of the same second: the order is by name, so
+      the newer may be deleted and the older kept. The scenario met that in
+      two of 26 runs (fork run 46602831552) and now makes each version in a
+      later second than the one before.
   TestPersistWorkloadRefGeneration:
     unit: rollout:TestCanaryStatus
     covered: test/e2e:TestWorkloadRef

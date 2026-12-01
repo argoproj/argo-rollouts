@@ -1134,7 +1134,13 @@ canary:
 	w.WaitFor("the Experiment of the step to be running and named by the status", runningAndNamed(first))
 
 	// Another Experiment that the Rollout controls, for the same ReplicaSet,
-	// is told to end; the one of the step is not.
+	// is told to end; the one of the step is not. The controller may delete
+	// the other Experiment a moment after it told it to end, sooner than a
+	// poll looks (fork run 46602831552): a watch sees each state it was in,
+	// and the object of its deletion is the last of them.
+	others, err := s.RolloutsClient().ArgoprojV1alpha1().Experiments(s.Namespace()).Watch(s.Context, metav1.ListOptions{FieldSelector: "metadata.name=another"})
+	require.NoError(t, err)
+	defer others.Stop()
 	w.ApplyManifests(fmt.Sprintf(`
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -1143,7 +1149,18 @@ kind: Experiment
 spec:
   templates:%s
 `, ownedByRollout(w.GetRollout(), "another", hash, ""), experimentTemplate("another", "pod", "", "")))
-	w.WaitFor("the other Experiment to be told to end", experimentIs("another", toldToEnd))
+	deadline := time.After(fixtures.E2EWaitTimeout)
+	for told := false; !told; {
+		select {
+		case event, open := <-others.ResultChan():
+			require.True(t, open, "the watch of the other Experiment ended")
+			if ex, ok := event.Object.(*rov1.Experiment); ok {
+				told = toldToEnd(ex)
+			}
+		case <-deadline:
+			t.Fatalf("timeout after %s waiting for the other Experiment to be told to end", fixtures.E2EWaitTimeout)
+		}
+	}
 	assert.False(t, experimentOfRollout(w, first).Spec.Terminate, "the Experiment of the step was told to end")
 	assert.Equal(t, first, w.GetRollout().Status.Canary.CurrentExperiment)
 

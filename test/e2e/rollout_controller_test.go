@@ -1294,6 +1294,11 @@ func TestRolloutRestartAtASetTime(t *testing.T) {
 // keeps the ReplicaSet of one earlier version. After three updates the
 // ReplicaSets of the last two versions are there and the older two are
 // gone.
+//
+// The controller orders old ReplicaSets by creationTimestamp, which has whole
+// seconds, and those of one second by name: of two versions made in the same
+// second it may keep the older (TestReplicaSetsToCleanUpCreatedInTheSameSecond
+// pins that). Each version is made in a later second than the one before.
 func TestRolloutRevisionHistoryLimit(t *testing.T) {
 	s := newRolloutControllerTest(t)
 	w := s.Given().
@@ -1302,6 +1307,15 @@ func TestRolloutRevisionHistoryLimit(t *testing.T) {
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy")
 	for _, revision := range []string{"2", "3", "4"} {
+		w.WaitFor("a second since the newest ReplicaSet was made", func(w *fixtures.When) bool {
+			var newest time.Time
+			for _, rs := range s.NamespaceReplicaSets() {
+				if rs.CreationTimestamp.Time.After(newest) {
+					newest = rs.CreationTimestamp.Time
+				}
+			}
+			return time.Since(newest) >= time.Second
+		})
 		w.UpdateVersion(revision).
 			WaitFor("revision "+revision+" to be rolled out", func(w *fixtures.When) bool {
 				ro := w.GetRollout()
