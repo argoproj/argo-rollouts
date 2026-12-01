@@ -13,7 +13,6 @@ import (
 	"github.com/tj/assert"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 )
@@ -48,6 +47,7 @@ func (m MockFileDownloader) Get(url string, header http.Header) (*http.Response,
 }
 
 func TestPlugin(t *testing.T) {
+	t.Cleanup(config.UnInitializeConfig)
 	t.Run("try to get config without being initialized", func(t *testing.T) {
 		_, err := config.GetConfig()
 		assert.Error(t, err)
@@ -68,14 +68,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string][]byte{"Authorization": []byte("Basic VE9LRU4=")},
 		}
-		client := fake.NewSimpleClientset(cm, secret)
+		client := secretsOf(secret)
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.NoError(t, err)
 
 		dir, filename, err := config.GetPluginDirectoryAndFilename("argoproj-labs/http")
@@ -107,14 +107,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http-fail\n    location: https://test/plugin/fail\n"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.Error(t, err)
 		err = os.RemoveAll(defaults.DefaultRolloutPluginFolder)
 		assert.NoError(t, err)
@@ -128,14 +128,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "  - name: argoproj-labs/http-headers-correct\n    location: https://test/plugin\n    headersFrom:\n      - secretRef:\n          name: secret-name"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.Error(t, err)
 		err = os.RemoveAll(defaults.DefaultRolloutPluginFolder)
 		assert.NoError(t, err)
@@ -149,14 +149,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http-badsha\n    location: https://test/plugin\n    sha256: badsha352"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, defaults.DefaultRolloutsConfigMapName)
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.Error(t, err)
 
 		dir, filename, err := config.GetPluginDirectoryAndFilename("argoproj-labs/http-badsha")
@@ -168,15 +168,15 @@ func TestPlugin(t *testing.T) {
 	})
 
 	t.Run("test plugin initialization with no configmap found", func(t *testing.T) {
-		client := fake.NewSimpleClientset()
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		cm, err := config.InitializeConfig(client, defaults.DefaultRolloutsConfigMapName)
+		cm, err := config.InitializeConfigFromConfigMap(&v1.ConfigMap{})
 		assert.NoError(t, err)
 		assert.Equal(t, 0, len(cm.GetAllPlugins()))
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.NoError(t, err)
 		err = os.RemoveAll(defaults.DefaultRolloutPluginFolder)
 		assert.NoError(t, err)
@@ -190,14 +190,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/file-plugin\n    location: file://./plugin.go"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, defaults.DefaultRolloutsConfigMapName)
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.NoError(t, err)
 
 		dir, filename, err := config.GetPluginDirectoryAndFilename("argoproj-labs/file-plugin")
@@ -216,17 +216,17 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: namespace/file-plugin\n    location: file://./plugin.go"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, defaults.DefaultRolloutsConfigMapName)
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		_, err = config.InitializeConfig(client, defaults.DefaultRolloutsConfigMapName)
+		_, err = config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.NoError(t, err)
 
 		dir, filename, err := config.GetPluginDirectoryAndFilename("namespace/file-plugin")
@@ -246,14 +246,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"trafficRouterPlugins": "badconfigmap"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.Error(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.Error(t, err)
 	})
 
@@ -265,14 +265,14 @@ func TestPlugin(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http\n    location: agwegasdlkjf2324"},
 		}
-		client := fake.NewSimpleClientset(cm)
+		client := secretsOf()
 
 		config.UnInitializeConfig()
 
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
-		err = DownloadPlugins(MockFileDownloader{}, client)
+		err = downloadPlugins(MockFileDownloader{}, client)
 		assert.Error(t, err)
 
 		err = os.RemoveAll(defaults.DefaultRolloutPluginFolder)
