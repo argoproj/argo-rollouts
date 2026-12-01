@@ -74,8 +74,10 @@ no data entry; `getKubeClientConfig` then returns no config and no error,
 and `GetPrimaryClusterDynamicClient` calls a method of the nil config. The
 patch only makes such a Secret easy to reach: a Secret labelled
 `istio.argoproj.io/primary-cluster=true` without data does the same without
-the patch, by reading. `TestIstioPrimaryClusterSecretWithoutData` is a
-known failure for it.
+the patch: `TestIstioPrimaryClusterSecretWithoutData`, a known failure,
+panicked in the same line in 3 of 3 passes without the patch (fork run
+46610692837). The plan is
+`test/migration-reports/fix-plans/istio-primary-cluster-secret-without-data-panics.md`.
 
 ## The table
 
