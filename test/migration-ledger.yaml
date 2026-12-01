@@ -4137,3 +4137,386 @@ utils/controller:
       by WatchResource, and WatchResource only by
       WatchResourceWithExponentialBackoff); the maintainer had the function
       deleted with this test.
+
+utils/replicaset:
+  # utils/replicaset/bluegreen_test.go
+  TestGetReplicaSetByTemplateHash:
+    unit: utils/replicaset:TestGetReplicaSetByTemplateHash
+  TestReadyForPause:
+    unit: utils/replicaset:TestReadyForPause
+  # utils/replicaset/canary_test.go
+  TestCalculateReplicaCountsForCanary:
+    unit: utils/replicaset:TestCalculateReplicaCountsForCanary
+  TestApproximateWeightedNewStableReplicaCounts:
+    unit: utils/replicaset:TestApproximateWeightedNewStableReplicaCounts
+  TestCalculateReplicaCountsForNewDeployment:
+    unit: utils/replicaset:TestCalculateReplicaCountsForNewDeployment
+  TestCalculateReplicaCountsForCanaryTrafficRouting:
+    unit: utils/replicaset:TestCalculateReplicaCountsForCanaryTrafficRouting
+  TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale:
+    unit: utils/replicaset:TestCalculateReplicaCountsForCanaryTrafficRoutingDynamicScale
+  TestCalculateReplicaCountsForCanaryStableRSdEdgeCases:
+    unit: utils/replicaset:TestCalculateReplicaCountsForCanaryStableRSdEdgeCases
+  TestTrafficWeightToReplicas:
+    unit: utils/replicaset:TestTrafficWeightToReplicas
+  TestGetOtherRSs:
+    unit: utils/replicaset:TestGetOtherRSs
+  TestGetStableRS:
+    unit: utils/replicaset:TestGetStableRS
+  TestBeforeStartingStep:
+    unit: utils/replicaset:TestBeforeStartingStep
+  TestGetCurrentCanaryStep:
+    unit: utils/replicaset:TestGetCurrentCanaryStep
+  TestGetCurrentSetWeight:
+    unit: utils/replicaset:TestGetCurrentSetWeight
+  TestAtDesiredReplicaCountsForCanary:
+    unit: utils/replicaset:TestAtDesiredReplicaCountsForCanary
+  TestGetCurrentExperiment:
+    unit: utils/replicaset:TestGetCurrentExperiment
+  TestSyncReplicaSetEphemeralPodMetadata:
+    unit: utils/replicaset:TestSyncReplicaSetEphemeralPodMetadata
+  TestSyncEphemeralPodMetadata:
+    unit: utils/replicaset:TestSyncEphemeralPodMetadata
+  TestGetReplicasForScaleDown:
+    unit: utils/replicaset:TestGetReplicasForScaleDown
+  TestGetCanaryReplicasOrWeight:
+    unit: utils/replicaset:TestGetCanaryReplicasOrWeight
+  TestParseExistingPodMetadata:
+    unit: utils/replicaset:TestParseExistingPodMetadata
+  TestAllDesiredAreAvailable:
+    unit: utils/replicaset:TestAllDesiredAreAvailable
+  TestAllReplicaProgressThresholdMet:
+    unit: utils/replicaset:TestAllReplicaProgressThresholdMet
+  TestGetDesiredCanaryWeightOnAbortWithScaleDownDelay:
+    unit: utils/replicaset:TestGetDesiredCanaryWeightOnAbortWithScaleDownDelay
+  # utils/replicaset/replicaset_test.go
+  TestFindNewReplicaSet:
+    unit: utils/replicaset:TestFindNewReplicaSet
+  TestFindOldReplicaSets:
+    unit: utils/replicaset:TestFindOldReplicaSets
+  TestIsActive:
+    unit: utils/replicaset:TestIsActive
+  TestGetReplicaCountForReplicaSets:
+    unit: utils/replicaset:TestGetReplicaCountForReplicaSets
+  TestNewRSNewReplicas:
+    unit: utils/replicaset:TestNewRSNewReplicas
+  TestNewRSNewReplicasWitPreviewReplicaCount:
+    unit: utils/replicaset:TestNewRSNewReplicasWitPreviewReplicaCount
+  TestRevision:
+    unit: utils/replicaset:TestRevision
+  TestMaxRevision:
+    unit: utils/replicaset:TestMaxRevision
+  TestFindActiveOrLatest:
+    unit: utils/replicaset:TestFindActiveOrLatest
+  TestResolveFenceposts:
+    unit: utils/replicaset:TestResolveFenceposts
+  TestMaxSurge:
+    unit: utils/replicaset:TestMaxSurge
+  TestMaxUnavailable:
+    unit: utils/replicaset:TestMaxUnavailable
+  TestCheckPodSpecChange:
+    unit: utils/replicaset:TestCheckPodSpecChange
+  TestCheckStepHashChange:
+    unit: utils/replicaset:TestCheckStepHashChange
+  TestResetCurrentStepIndex:
+    unit: utils/replicaset:TestResetCurrentStepIndex
+  TestReplicaSetsByRevisionNumber:
+    unit: utils/replicaset:TestReplicaSetsByRevisionNumber
+  TestGetReplicaSetRevision:
+    unit: utils/replicaset:TestGetReplicaSetRevision
+  TestGetRolloutAffinity:
+    unit: utils/replicaset:TestGetRolloutAffinity
+  TestGenerateReplicaSetAffinity:
+    unit: utils/replicaset:TestGenerateReplicaSetAffinity
+  TestCreateInjectedAntiAffinityRule:
+    unit: utils/replicaset:TestCreateInjectedAntiAffinityRule
+  TestHasInjectedAntiAffinityRule:
+    unit: utils/replicaset:TestHasInjectedAntiAffinityRule
+  TestRemoveInjectedAntiAffinityRule:
+    unit: utils/replicaset:TestRemoveInjectedAntiAffinityRule
+  TestIfInjectedAntiAffinityRuleNeedsUpdate:
+    unit: utils/replicaset:TestIfInjectedAntiAffinityRuleNeedsUpdate
+  TestNeedsRestart:
+    unit: utils/replicaset:TestNeedsRestart
+  TestHasScaleDownDeadline:
+    unit: utils/replicaset:TestHasScaleDownDeadline
+  TestGetPodsOwnedByReplicaSet:
+    unit: utils/replicaset:TestPodsAReplicaSetControls
+    covered: test/e2e:TestCanaryWithPausedRollout
+    note: >-
+      The keeping of the pods the ReplicaSet controls is now podsControlledBy,
+      a function of values that GetPodsOwnedByReplicaSet calls with the items
+      of its LIST, and the table has the old test's two pods (one controlled,
+      one with the same labels and no owner) with the whole result, and rows
+      the old test did not have: an owner reference that is not the
+      controller, one of an earlier ReplicaSet of the same name, several pods
+      in order. The LIST with the ReplicaSet's selector is on a cluster: the
+      e2e fixtures find the pods of a revision with it, and
+      TestCanaryWithPausedRollout waits until MarkPodsReady has found and
+      marked the three pods of revision 1. The error of the LIST is in no
+      test, as before.
+  TestGetTimeRemainingBeforeScaleDownDeadline:
+    unit: utils/replicaset:TestGetTimeRemainingBeforeScaleDownDeadline
+  TestPodTemplateEqualIgnoreHashWithServiceAccount:
+    unit: utils/replicaset:TestPodTemplateEqualIgnoreHashWithServiceAccount
+  TestIsReplicaSetAvailable:
+    unit: utils/replicaset:TestIsReplicaSetAvailable
+  TestIsReplicaSetPartiallyAvailable:
+    unit: utils/replicaset:TestIsReplicaSetPartiallyAvailable
+  # Tests that came after the baseline and stay. They need a row of this
+  # section: no row of it names them otherwise.
+  TestCreatedBefore:
+    unit: utils/replicaset:TestCreatedBefore
+    note: >-
+      Not a test at the baseline: it came with a fix of the controller
+      (086a0d9d, "four defects that the Phase 3 tests showed"). It uses no
+      fake and stays.
+  TestTrafficRoutedCanaryWithMaxTrafficWeight:
+    unit: utils/replicaset:TestTrafficRoutedCanaryWithMaxTrafficWeight
+    note: >-
+      Not a test at the baseline: it came with a3d199b9 (utils/replicaset/
+      maxweight_test.go), and the section rollout of the ledger names it as
+      a replacement of a test of rollout/. It uses no fake and stays.
+
+utils/ingress:
+  # utils/ingress/ingress_test.go
+  TestGetRolloutIngressKeysForCanary:
+    unit: utils/ingress:TestGetRolloutIngressKeysForCanary
+  TestGetRolloutIngressKeysForCanaryWithTrafficRouting:
+    unit: utils/ingress:TestGetRolloutIngressKeysForCanaryWithTrafficRouting
+  TestGetRolloutIngressKeysForCanaryWithTrafficRoutingMultiIngress:
+    unit: utils/ingress:TestGetRolloutIngressKeysForCanaryWithTrafficRoutingMultiIngress
+  TestGetCanaryIngressName:
+    unit: utils/ingress:TestGetCanaryIngressName
+  TestGetCanaryAlbIngressName:
+    unit: utils/ingress:TestGetCanaryAlbIngressName
+  TestHasRuleWithService:
+    unit: utils/ingress:TestHasRuleWithService
+  TestBuildIngressPath:
+    unit: utils/ingress:TestBuildIngressPath
+  TestManagedALBActions:
+    unit: utils/ingress:TestManagedALBActions
+  TestALBActionAnnotationKey:
+    unit: utils/ingress:TestALBActionAnnotationKey
+  TestDetermineIngressMode:
+    unit: utils/ingress:TestDetermineIngressMode
+  TestManagedALBAnnotations:
+    unit: utils/ingress:TestManagedALBAnnotations
+  TestALBHeaderBasedActionAnnotationKey:
+    unit: utils/ingress:TestALBHeaderBasedActionAnnotationKey
+  TestALBHeaderBasedConditionAnnotationKey:
+    unit: utils/ingress:TestALBHeaderBasedConditionAnnotationKey
+  # utils/ingress/wrapper_test.go
+  TestNewIngressWithAnnotations:
+    unit: utils/ingress:TestNewIngressWithAnnotations
+  TestNewIngressWithSpecAndAnnotations:
+    unit: utils/ingress:TestNewIngressWithSpecAndAnnotations
+  TestGetExtensionsIngress:
+    unit: utils/ingress:TestGetExtensionsIngress
+  TestGetNetworkingIngress:
+    unit: utils/ingress:TestGetNetworkingIngress
+  TestGetClass:
+    unit: utils/ingress:TestGetClass
+  TestGetLabels:
+    unit: utils/ingress:TestGetLabels
+  TestGetObjectMeta:
+    unit: utils/ingress:TestGetObjectMeta
+  TestCreateAnnotationBasedPath:
+    unit: utils/ingress:TestCreateAnnotationBasedPath
+  TestRemoveAnnotationBasedPath:
+    unit: utils/ingress:TestRemoveAnnotationBasedPath
+  TestSortHttpPaths:
+    unit: utils/ingress:TestSortHttpPaths
+  TestDeepCopy:
+    unit: utils/ingress:TestDeepCopy
+  TestGetLoadBalancerHostnames:
+    unit: utils/ingress:TestGetLoadBalancerHostnames
+  Test_IngressWrapNew:
+    unit: utils/ingress:Test_IngressWrapNew, utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      Stays as it was. The table asserts the error text, which it did not,
+      for the zero mode and an unknown one.
+  Test_IngressWrapPatch:
+    covered: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterWriteThatIsRefused, test/e2e:TestALBIngressPatchIsTriedAgain
+    note: >-
+      The networking/v1 subtests: a patch through the wrapper reaches the
+      API server and the Ingress is stored with it (the canary Ingress gets
+      the new weight and keeps an annotation of someone else, in the first
+      e2e test); a patch that fails is an error (refused with 403 in the
+      second, with the router's error text; refused with 500 for the
+      controller's ALB router in the third, which needs the controller in
+      the test process). Not kept: that the wrapper returns the server's
+      answer wrapped (no router reads it) and the NotFound of an Ingress that
+      is not there (the e2e errors are refusals). The extensions/v1beta1
+      subtests (#3 and #4) are kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
+  Test_IngressWrapUpdate:
+    covered: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
+    unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      The networking/v1 update (#1): the ingress controller updates an ALB
+      Ingress through the wrapper, and the stored Ingress has the reset
+      action and no managed annotation. The undefined mode (#5) is in the
+      table, with its error text. Kept by no test: the extensions/v1beta1
+      update (#3), and the two subtests that gave the wrapper an Ingress of
+      the other mode (#2 and #4), a call the product never makes, which the
+      fake answered with an error and a real client answers with a nil
+      dereference: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
+  Test_IngressWrapGet:
+    covered: test/e2e:TestNginxRouterPatchesACanaryIngressThatItsCacheDoesNotHave
+    unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      The networking/v1 subtests: after a create answered with 409 the nginx
+      router reads the canary Ingress from the API server through the
+      wrapper's Get and patches that Ingress (the same UID); a Get that the
+      API server refuses is the router's error "error retrieving canary
+      ingress ... from api: ... forbidden". Not kept: the NotFound of an
+      Ingress that is not there. The undefined mode (#5) is in the table,
+      with its error text. The extensions/v1beta1 subtests (#3 and #4) are
+      kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
+  Test_IngressWrapGetCached:
+    unit: utils/ingress:Test_IngressWrapGetCached, utils/ingress:TestWhatTheCacheOfAWrapperGives, utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      Stays, with its subtests and assertions, on newCachedIngressWrapper:
+      the same informer factory with the same two Ingresses in its caches,
+      over a nil client instead of a fake clientset that was never called.
+      The new table asserts the whole Ingress, the lister's error text and
+      the namespace asked for, in both modes.
+  Test_IngressWrapCreate:
+    covered: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterPatchesACanaryIngressThatItsCacheDoesNotHave, test/e2e:TestNginxRouterWriteThatIsRefused, test/e2e:TestNginxCanaryIngressCreateIsTriedAgain
+    unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      The networking/v1 subtests: the nginx router creates its canary
+      Ingress through the wrapper, stored with its annotations, owner and
+      paths (first e2e test); a create of an Ingress that exists is the API
+      server's 409, which the router recognises as AlreadyExists, so the
+      wrapper passes the error on as it is (second); a create refused with
+      403 is the router's error with the refusal in it (third); one refused
+      with 500 for the controller is tried again (fourth, which needs the
+      controller in the test process). Not kept: a create in another
+      namespace than the Ingress's (the routers create in the Rollout's).
+      The undefined mode (#5) is in the table, with its error text. The
+      extensions/v1beta1 subtests (#3 and #4) are kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
+  Test_IngressWrapHasSynced:
+    unit: utils/ingress:Test_IngressWrapHasSynced, utils/ingress:TestWhatTheCacheOfAWrapperGives, utils/ingress:TestWhatAWrapperOfNoModeDoes
+    note: >-
+      Stays, with its subtests and assertions, on newCachedIngressWrapper,
+      as Test_IngressWrapGetCached: the fake clientset it built was never
+      called.
+
+utils/istio:
+  # utils/istio/istio_test.go
+  TestDoesIstioExist:
+    scenario: test/e2e:TestIstioRouterReturnsWhatTheAPIServerRefuses
+    covered: test/e2e:TestIstioPutsBackWhatIsChangedByHand
+    note: >-
+      The old test asserted "true" and one list call on a fake dynamic
+      client. The component test now asks the question with the test's
+      client (true), with a client that may get VirtualServices and may not
+      list them (false, marked "What the code does.": any error of the LIST
+      counts as "not installed"), and with one that may do nothing (false).
+      The false branch was in no test before. "True" is also what the e2e
+      harness sets IstioEnabled from, without which every Istio e2e test
+      skips (a skip CI does not allow), and what makes the controller start
+      its Istio informers, which TestIstioPutsBackWhatIsChangedByHand needs
+      to see a VirtualService changed by hand.
+  TestGetIstioVirtualServiceGVR:
+    unit: utils/istio:TestGetIstioVirtualServiceGVR
+  TestGetIstioDestinationRuleGVR:
+    unit: utils/istio:TestGetIstioDestinationRuleGVR
+  TestGetRolloutVirtualServiceKeys:
+    unit: utils/istio:TestGetRolloutVirtualServiceKeys
+  TestGetRolloutDesinationRuleKeys:
+    unit: utils/istio:TestGetRolloutDesinationRuleKeys
+  TestGetVirtualServiceNamespaceName:
+    unit: utils/istio:TestGetVirtualServiceNamespaceName
+  # utils/istio/multicluster_test.go
+  TestGetPrimaryClusterDynamicClient:
+    scenario: test/e2e:TestIstioPrimaryClusterSecretOfTheNamespace, test/e2e:TestIstioPrimaryClusterSecretOfAllNamespaces
+    unit: utils/istio:TestKubeconfigOfThePrimaryCluster, utils/istio:TestPrimaryClusterOfASecret
+    note: >-
+      Its five rows are on a cluster: the two for the controller's namespace
+      (a Secret only in another namespace, and one in the namespace) in the
+      first component test, with an unlabelled Secret, one labelled "false"
+      and two labelled ones besides; the three for all namespaces (none,
+      one, two in two namespaces) in the second, which runs alone
+      (fixtures.Serial) and first waits until no primary-cluster Secret of
+      an earlier run is left. The old test gave every Secret "kubeconfig0-0",
+      which is not a kubeconfig, and never read the client; the component
+      tests use a valid kubeconfig and check that the client calls its
+      server, and keep the old path as a row marked "What the code does."
+      (the cluster ID and no client). The tables have the kubeconfig: valid,
+      empty, not loadable, not valid, no data, and two data entries, of
+      which either is used from one call to the next (marked "What the code
+      does.").
+
+utils/plugin:
+  # utils/plugin/downloader_test.go
+  TestPlugin:
+    unit: utils/plugin:TestPlugin, utils/plugin:TestWhatDownloadPluginsDoes, utils/plugin:TestFileDownloaderSendsTheHeaders, utils/config:TestConfigFromAConfigMap
+    covered: test/e2e:TestRolloutCompletesWhenStepSuccessful
+    note: >-
+      Stays, with its subtests and assertions. The fake clientset that held
+      the ConfigMap and the header Secret is gone: the config is made with
+      config.InitializeConfigFromConfigMap, and downloadPlugins gets a
+      function that answers with the test's Secret or NotFound. The subtest
+      for a ConfigMap that is not there makes the config of an empty
+      ConfigMap, which is the same empty config; the NotFound branch of
+      InitializeConfig is in no test now (it was in no e2e test before
+      either). The test undoes the config of the process when it ends, so
+      it no longer fails when TestGetPluginInfo runs first. The new table
+      asserts what the old subtests accepted as any error, with its text,
+      and what they did not look at: the headers the downloader receives,
+      the Secret read and its namespace, the files and their modes, a
+      location of another scheme, and the order of the plugins; it pins
+      that a plugin whose sha256 does not match stays on disk. A file plugin
+      is copied by the controller of the e2e tests when it starts, and the
+      step plugin it copied runs in TestRolloutCompletesWhenStepSuccessful.
+      TestFileDownloaderSendsTheHeaders has the product's downloader send the
+      headers to a server of the test.
+  TestCheckPluginExits:
+    unit: utils/plugin:TestCheckPluginExits
+  TestCheckShaOfPlugin:
+    unit: utils/plugin:TestCheckShaOfPlugin, utils/plugin:TestShaOfAPlugin
+    note: >-
+      Stays as it was. Its 72-character value matches only because a value
+      that is not 64 characters long is compared with the file's bytes in
+      hex followed by the sha256 of nothing; TestShaOfAPlugin pins that,
+      marked "What the code does.", with rows that show a real sha256 cut
+      short never matches.
+  TestDownloadFile:
+    unit: utils/plugin:TestDownloadFile
+  Test_copyFile:
+    unit: utils/plugin:Test_copyFile
+  # utils/plugin/plugin_test.go
+  TestGetPluginInfo:
+    unit: utils/plugin:TestGetPluginInfo, utils/plugin:TestWhereAPluginIs
+    note: >-
+      Stays, with its subtests and assertions; the fake clientset that held
+      the ConfigMap is gone, the config is made with
+      config.InitializeConfigFromConfigMap, and the test undoes the config
+      of the process when it ends. Its step subtest asks for
+      argoproj-labs/step-sha where steps-sha is configured, so "a step
+      plugin without arguments has none" was not asserted; TestWhereAPluginIs
+      asserts it, and the error without a config.
+
+utils/apisix:
+  # utils/apisix/apisix_test.go
+  TestNewDynamicClient:
+    covered: test/e2e:TestApisixRouterSetsWeightsInItsRoute, test/e2e:TestAPISIXCanaryStep
+    note: >-
+      The old test called NewDynamicClient on the hand-written mock of the
+      dynamic client and asserted nothing. The component test builds the
+      router's client with it and sees the update of the ApisixRoute and the
+      weights stored; the controller builds it the same way for
+      TestAPISIXCanaryStep.
+  TestDoesApisixExist:
+    scenario: test/e2e:TestApisixRouterReturnsWhatTheAPIServerRefuses
+    covered: test/e2e:TestAPISIXCanaryStep
+    note: >-
+      The old test made the hand-written mock answer a LIST with nil, nil
+      (true) or an error (false). The component test asks the question with
+      the test's client (true), with a client that may get ApisixRoutes and
+      may not list them (false, marked "What the code does.": any error of
+      the LIST counts as "not installed") and with one that may do nothing
+      (false). "True" is also what the e2e harness sets ApisixEnabled from,
+      without which the APISIX e2e tests skip (a skip CI does not allow).

@@ -8,6 +8,12 @@
 # utils/controller: three tests keep their names and their assertions. Each
 # built a fake argoproj clientset and an informer whose indexer nothing read:
 # EnqueueParentObject reads no lister. Nothing else in their bodies changed.
+#
+# utils/ingress: two tests built their wrapper on a fake clientset they never
+# called. utils/plugin: two held a ConfigMap (and once a Secret) in a fake
+# clientset for code that now takes the ConfigMap as a value and the read of
+# the Secret as a function.
+
 
 utils/controller:TestEnqueueParentObjectEnqueueExperiment: >-
   The three lines that built a fake argoproj clientset with the Experiment, an
@@ -25,3 +31,40 @@ utils/controller:TestEnqueueParentObjectRecoverTombstoneObject: >-
   informer factory on it, and added the Experiment to the informer's indexer
   are gone, as in TestEnqueueParentObjectEnqueueExperiment. Every other line
   is as it was.
+
+utils/ingress:Test_IngressWrapGetCached: >-
+  In each of its four subtests that built a wrapper, newMockedIngressWrapper(t,
+  mode) became newCachedIngressWrapper(t, mode): the same informer factory
+  with the same two Ingresses added to the indexers of its two informers,
+  never started, over a nil client, and a nil client in the wrapper, where
+  the old helper had a fake clientset with the same two Ingresses that
+  GetCached never called. Every other line is as it was.
+utils/ingress:Test_IngressWrapHasSynced: >-
+  In its two subtests that built a wrapper, newMockedIngressWrapper(t, mode)
+  became newCachedIngressWrapper(t, mode), as in Test_IngressWrapGetCached:
+  HasSynced asks the informer, which was never started, and the fake
+  clientset was never called. Every other line is as it was.
+utils/plugin:TestPlugin: >-
+  The fake clientset is gone. In each subtest, the line that made it became
+  client := secretsOf(...), a function that answers the read of a header
+  Secret with the test's Secret (the one the fake held, in TestPlugin's
+  second subtest) or NotFound; config.InitializeConfig(client, name) became
+  config.InitializeConfigFromConfigMap(cm), with the ConfigMap the fake
+  held; DownloadPlugins(MockFileDownloader{}, client) became
+  downloadPlugins(MockFileDownloader{}, client), the same function with the
+  read of the Secret as that function. In the subtest "test plugin
+  initialization with no configmap found" the config is made of an empty
+  ConfigMap (&v1.ConfigMap{}), which gives the same empty config as a
+  ConfigMap that is not there; the NotFound branch of InitializeConfig is no
+  longer run by it. One line is added at the top, t.Cleanup(config.
+  UnInitializeConfig): the first subtest expects no config, and failed when
+  TestGetPluginInfo had run first and left one (go test -shuffle 1, 4 and
+  5). The assertions are as they were.
+utils/plugin:TestGetPluginInfo: >-
+  In each of its five subtests, the two lines that made a fake clientset
+  with the ConfigMap and passed it to config.InitializeConfig, and the blank
+  line between them, became config.InitializeConfigFromConfigMap(cm) with
+  the same ConfigMap. One line is added at the top,
+  t.Cleanup(config.UnInitializeConfig), so that the test does not leave the
+  config of the process to the tests after it. The assertions are as they
+  were.
