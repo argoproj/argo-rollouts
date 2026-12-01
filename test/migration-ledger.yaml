@@ -5336,3 +5336,106 @@ rolloutplugin:
     unit: rolloutplugin:TestAsError
   TestRpcPluginWrapper_PropagatesErrors:
     unit: rolloutplugin:TestRpcPluginWrapper_PropagatesErrors
+
+# The 12 unit tests of the built-in StatefulSet plugin of RolloutPlugin at the
+# baseline c31a846d. 11 stay under their names. They ran the plugin against
+# the fake controller-runtime client; its seven calls to the API server now go
+# through an interface on Plugin (a seam whose default is the two clients
+# Init builds), which the tests answer with values (body-exceptions.yaml). New
+# unit tests in plugin_calls_test.go cover what none of them executed or
+# asserted: the rollback of pods to the partition, PromoteFull's and Abort's
+# other outcomes, the warning about another manager's partition, the whole
+# status, and each error a caller gets. TestSetWeight_WarnsWhenPartitionOverridden
+# goes: what the API server records as ownership after a forced apply is shown
+# by a scenario, and its decision by a table of values. Two scenarios in
+# test/e2e/rolloutplugin_statefulset_test.go need the controller inside the
+# test binary.
+rolloutplugin/plugins/statefulset:
+  # rolloutplugin/plugins/statefulset/plugin_test.go
+  TestSetWeight:
+    unit: rolloutplugin/plugins/statefulset:TestSetWeight, rolloutplugin/plugins/statefulset:TestSyncPodsToPartition, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
+    note: >-
+      The body is as it was but for a comment on "nil replicas defaults to 1"
+      (kept: the API server always stores replicas, the row is for
+      replicasOf's default). The applied partitions are recorded by the
+      test's apiValues instead of an interceptor of the fake client.
+      TestSyncPodsToPartition has what SetWeight does once the partition is
+      in place (roll a pod below the partition back, delete a stuck canary
+      pod, wait), which no unit test executed; TestErrorsAreReturned its
+      error texts.
+  TestSetWeight_WarnsWhenPartitionOverridden:
+    scenario: test/e2e:TestRolloutPluginStatefulSetPartitionOverridden
+    unit: rolloutplugin/plugins/statefulset:TestPartitionOverrideWarning
+    note: >-
+      The old test had the fake client's server-side apply record a forced
+      apply of another manager and read the managers from its managedFields.
+      The scenario has a real API server do that, mid-rollout: the warning
+      in the controller's log with the manager and both partitions, the
+      partition restored and owned by the plugin alone again, and the pod the
+      StatefulSet controller had moved in between rolled back. The table has
+      the decision with managedFields as values (which entries name a
+      manager, the plugin's own change, an annotation that is no number, a
+      failed read). The old test's "warned once" was a property of the fake
+      client, which has no cache; neither new test asserts it.
+  TestVerifyWeight:
+    unit: rolloutplugin/plugins/statefulset:TestVerifyWeight, rolloutplugin/plugins/statefulset:TestVerifyWeightWithOneThingMissing, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
+    note: >-
+      The body is as it was but for the row "canary pod created but not
+      ready is not counted", which has currentRevision stable now: it passed
+      for another reason before (survey C1). Its rows "partition not yet
+      applied" and "status not yet observed latest generation" also pass for
+      another reason (no pod below the partition); the new table has those
+      two cases on a StatefulSet that is verified but for them.
+  TestPromoteFull_SetsPartitionToZero:
+    unit: rolloutplugin/plugins/statefulset:TestPromoteFull_SetsPartitionToZero, rolloutplugin/plugins/statefulset:TestPromoteFull
+    covered: test/e2e:TestRolloutPluginPromoteFullAfterAbort
+    note: >-
+      The body is as it was. TestPromoteFull has PromoteFull's other outcomes
+      (waiting for the observed generation, a newer revision held, the
+      partition blocked once converged, the pods synced at partition 0) and
+      its errors.
+  TestGetResourceStatus:
+    unit: rolloutplugin/plugins/statefulset:TestGetResourceStatus, rolloutplugin/plugins/statefulset:TestGetResourceStatusReportsTheStatefulSet, rolloutplugin/plugins/statefulset:TestOnlyGetResourceStatusRefusesOnDelete, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
+    note: >-
+      The body is as it was, including the row with nil replicas and the
+      unused struct field. The new tests assert the whole status (the old
+      one did not look at the revisions or the available replicas), the
+      refusal of an OnDelete StatefulSet, and the read errors.
+  TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch:
+    unit: rolloutplugin/plugins/statefulset:TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch, rolloutplugin/plugins/statefulset:TestDeletionCleanupRecordsItsWrite
+    note: >-
+      The cache that lags the API server and the resourceVersion the apply
+      answers with are values of apiValues instead of interceptors of the
+      fake client. On a cluster the lag cannot be chosen.
+  TestRestart_BlocksPartition:
+    unit: rolloutplugin/plugins/statefulset:TestRestart_BlocksPartition, rolloutplugin/plugins/statefulset:TestRestart
+    note: >-
+      The body is as it was. TestRestart has a blocked partition left as it
+      is, the errors and the log.
+  TestDeletionCleanup:
+    unit: rolloutplugin/plugins/statefulset:TestDeletionCleanup, rolloutplugin/plugins/statefulset:TestDeletionCleanupRecordsItsWrite
+    covered: test/e2e:TestRolloutPluginDeletionReleasesPartition, test/e2e:TestRolloutPluginDeletionKeepsSharedPartition
+    note: >-
+      Rows 1 and 2 asserted what the fake client's server-side apply made of
+      the release; they assert the release now (one apply of the
+      StatefulSet's name only, not forced). The two e2e tests assert on a
+      cluster what the API server makes of it, and now also that the
+      annotation is gone (e2e-body-exceptions.yaml). Rows 3 to 7 are as they
+      were, with managedFields and errors as values.
+  TestAbort_PatchesPartitionBeforeDeletingPods:
+    unit: rolloutplugin/plugins/statefulset:TestAbort_PatchesPartitionBeforeDeletingPods, rolloutplugin/plugins/statefulset:TestAbort
+    scenario: test/e2e:TestRolloutPluginAbortRollsBackOnePodAtATime
+    note: >-
+      The test now asserts that the first call deletes no pod, which it is
+      named for and did not assert (survey C2). TestAbort has Abort's waits
+      (unknown current revision, a missing, terminating or not Ready pod),
+      its completion and its errors. The scenario aborts with three canary
+      pods, where every abort of rolloutplugin_test.go has one, and asserts
+      the order of the writes: the partition, then the pods highest first,
+      and nothing for the pod on the current revision.
+  TestNewPlugin:
+    unit: rolloutplugin/plugins/statefulset:TestNewPlugin
+  TestNewPlugin_RejectsInvalidArgs:
+    unit: rolloutplugin/plugins/statefulset:TestNewPlugin_RejectsInvalidArgs
+  TestValidate:
+    unit: rolloutplugin/plugins/statefulset:TestValidate

@@ -65,3 +65,77 @@ rolloutplugin:TestDeletionCleanupFinalizer: >-
   RolloutPlugin went to the fake client (h.r.Delete(ctx, ...), h.r.Get(ctx, h.key, ...)); they
   go to the harness (h.delete, h.read), which deletes as the API server does: a RolloutPlugin
   with finalizers gets a deletionTimestamp and is gone once the last one is removed.
+
+# rolloutplugin/plugins/statefulset
+# Unit tests of rolloutplugin/plugins/statefulset whose bodies differ from the
+# baseline c31a846d, keyed <dir>:<Test>, with the reason. The other 6 of the
+# 12 tests of the package at the baseline have their bodies unchanged
+# (TestPromoteFull_SetsPartitionToZero, TestGetResourceStatus,
+# TestRestart_BlocksPartition, TestNewPlugin, TestNewPlugin_RejectsInvalidArgs,
+# TestValidate).
+#
+# The tests ran the plugin against the fake controller-runtime client. The
+# plugin's seven calls to the API server now go through apiServer, an
+# unexported interface on Plugin that Init sets to the two clients it builds
+# (commit "refactor(rolloutplugin): the StatefulSet plugin's calls to the API
+# server behind an interface"). The tests give it apiValues
+# (plugin_test.go): maps of what the cache and the API server hold, an error
+# per call, the UID and resourceVersion an apply answers with, and the list of
+# applies and pod deletes. It does not merge applies and knows nothing of
+# ownership, defaults or caches. newPlugin keeps its name and arguments, so
+# the tests built with it kept their bodies. What all of them lose: the
+# clients struct, the seam's default, is run by no unit test once
+# TestSetWeight_WarnsWhenPartitionOverridden is deleted; it is run on a
+# cluster by every RolloutPlugin test of test/e2e.
+
+rolloutplugin/plugins/statefulset:TestSetWeight: >-
+  A comment on the row "nil replicas defaults to 1": the API server always
+  stores spec.replicas (it defaults it to 1), so the plugin never reads a
+  StatefulSet without it; the row is kept for replicasOf's default. The lead
+  decided to keep the row (the survey suggested dropping it). Nothing else
+  changed.
+rolloutplugin/plugins/statefulset:TestSetWeight_WarnsWhenPartitionOverridden: >-
+  The test goes (delete.txt): it is replaced by the scenario
+  test/e2e:TestRolloutPluginStatefulSetPartitionOverridden and the rows of
+  TestPartitionOverrideWarning. Until it is deleted it still runs on the fake
+  client, which the two Plugin literals now hand in wrapped in the plugin's
+  clients struct (api: clients{client: c, apiReader: c}) instead of the two
+  fields the seam removed. Nothing else changed.
+rolloutplugin/plugins/statefulset:TestVerifyWeight: >-
+  The row "canary pod created but not ready is not counted" has
+  CurrentRevision "stable" in its status. Without it the pods below the
+  partition were on another revision than the (empty) current one, so the row
+  returned false there and never looked at availability: it passed with
+  availability ignored (the survey's probe P1). With it, that mutant fails the
+  row. The lead's decision (survey C1). Nothing else changed.
+rolloutplugin/plugins/statefulset:TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch: >-
+  The fake client and its two interceptors became apiValues: the cached
+  StatefulSet has resourceVersion 1, and the apply answers with the
+  StatefulSet's UID and resourceVersion 2, as the interceptors made them. The
+  line `cachedRV = "2"` became a write of resourceVersion 2 to the cached
+  StatefulSet. Assertions unchanged.
+rolloutplugin/plugins/statefulset:TestDeletionCleanup: >-
+  The fake client with managedFields, its interceptors and the set-up applies
+  became apiValues: the live StatefulSet has a managedFields entry per
+  manager, and the read and apply errors are errors of apiValues. Rows 1 and
+  2 asserted what the fake's server-side apply made of the release (the
+  partition removed, or kept for the other manager, the annotation gone, the
+  plugin's entry gone); they now assert the release itself: one apply of
+  apiVersion, kind, name and namespace only, not forced, and their names say
+  so. What the API server makes of it is asserted on a cluster by
+  test/e2e:TestRolloutPluginDeletionReleasesPartition and
+  ...DeletionKeepsSharedPartition, which now also assert that the annotation
+  is gone. The column wantPartition and the read-back went with the fake.
+  Rows 3 to 7 assert what they did (no apply, or the error, and the one
+  failed apply in row 7), with assert.JSONEq on the apply's body in place of
+  the patch type.
+rolloutplugin/plugins/statefulset:TestAbort_PatchesPartitionBeforeDeletingPods: >-
+  The fake client became apiValues. After the first call the test asserts the
+  partition applied (MaxInt32) from the list of applies instead of reading the
+  StatefulSet back, and asserts, new, that the first call deletes no pod: the
+  test is named for it and did not assert it, so Abort going on after the
+  apply passed (the survey's probe P2; it fails now). apiValues does not merge
+  the apply, so the test gives the cached StatefulSet the blocked partition
+  before the second call. After the second call it asserts that the deleted
+  pods are exactly sts-1, that sts-0 is not among them, and that nothing more
+  was applied, instead of reading the two pods back.

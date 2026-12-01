@@ -193,3 +193,17 @@ TestRolloutPluginAbortEvent: >-
 TestRolloutPluginAbortIgnoredWhenFullyUpdated: >-
   One line added after the Sleep(2s):
   WaitForRolloutPluginEvent(conditions.RolloutPluginAbortIgnoredReason).
+# Tests of test/e2e whose bodies differ from the baseline, by name, with the
+# reason (the format of test/e2e/body-exceptions.yaml).
+TestRolloutPluginDeletionReleasesPartition: >-
+  One assertion added after the deletion: the StatefulSet no longer has the
+  annotation statefulset.PartitionAnnotation. With it, this test asserts on a
+  cluster what row 1 of the unit test TestDeletionCleanup asserted on the
+  fake client (partition gone, annotation gone, no entry of the plugin), whose
+  row now asserts only the apply the plugin sends. Nothing else changed.
+TestRolloutPluginDeletionKeepsSharedPartition: >-
+  One assertion added after the deletion: the StatefulSet no longer has the
+  annotation statefulset.PartitionAnnotation, which the plugin alone owned,
+  while the partition another manager also applied is kept. With it, this
+  test asserts on a cluster what row 2 of the unit test TestDeletionCleanup
+  asserted on the fake client. Nothing else changed.
