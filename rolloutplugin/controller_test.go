@@ -1320,7 +1320,7 @@ func TestBackgroundAnalysisCancelledWhenNotNeeded(t *testing.T) {
 	t.Run("every pod runs the updated revision", func(t *testing.T) {
 		h, backgroundAR := setup(t, "bg-converged")
 		h.plugin.stableRevision = "rev-2"
-		cur := h.reconcileN(2)
+		cur := h.reconcileN(1)
 		assert.Nil(t, cur.Status.Canary.CurrentBackgroundAnalysisRunStatus)
 		assert.True(t, h.analysisRun(backgroundAR).Spec.Terminate)
 	})
@@ -1328,7 +1328,7 @@ func TestBackgroundAnalysisCancelledWhenNotNeeded(t *testing.T) {
 	t.Run("background analysis removed", func(t *testing.T) {
 		h, backgroundAR := setup(t, "bg-removed")
 		h.updateSpec(func(rp *v1alpha1.RolloutPlugin) { rp.Spec.Strategy.Canary.Analysis = nil })
-		cur := h.reconcileN(2)
+		cur := h.reconcileN(1)
 		assert.Nil(t, cur.Status.Canary.CurrentBackgroundAnalysisRunStatus)
 		assert.True(t, h.analysisRun(backgroundAR).Spec.Terminate)
 		assert.Equal(t, v1alpha1.RolloutPluginPhasePaused, cur.Status.Phase, "the rollout itself continues")

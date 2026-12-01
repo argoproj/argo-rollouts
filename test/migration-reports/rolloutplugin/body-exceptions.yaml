@@ -66,6 +66,18 @@ rolloutplugin:TestDeletionCleanupFinalizer: >-
   go to the harness (h.delete, h.read), which deletes as the API server does: a RolloutPlugin
   with finalizers gets a deletionTimestamp and is gone once the last one is removed.
 
+rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded: >-
+  In both subtests the reconcile that ends the background analysis is one
+  reconcile, h.reconcileN(1), where it was two. On the fakes the second could
+  not hide a run left running: the list of AnalysisRuns of the fake
+  controller-runtime client never had the runs, which were in the fake
+  argoproj clientset. The harness lists every run, as the manager's cache
+  does, and a run dropped from status without being cancelled was cancelled
+  in the second reconcile as a run no longer in status, so the test passed
+  for that mistake (independent review, M3). With one reconcile it asserts
+  that the run is cancelled in the reconcile that drops it; both subtests fail
+  for that mistake. The assertions are as they were.
+
 # rolloutplugin/plugins/statefulset
 # Unit tests of rolloutplugin/plugins/statefulset whose bodies differ from the
 # baseline c31a846d, keyed <dir>:<Test>, with the reason. The other 6 of the
