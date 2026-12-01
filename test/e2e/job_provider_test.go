@@ -172,7 +172,7 @@ func TestJobProviderCreatesTheJobOfAMeasurement(t *testing.T) {
 	assert.Equal(t, measurement.StartedAt, measurement.ResumeAt, "the first look is at once")
 	assert.Nil(t, measurement.FinishedAt)
 	assert.Equal(t, map[string]string{jobprovider.JobNameKey: name, jobprovider.JobNamespaceKey: ns}, measurement.Metadata)
-	assert.Equal(t, []string{"create jobs/" + name}, writes.Take())
+	assert.Equal(t, []string{"create jobs"}, writes.Take())
 
 	stored := s.FindJob(name)
 	require.NotNil(t, stored, "no Job %s", name)
@@ -197,7 +197,7 @@ func TestJobProviderCreatesTheJobOfAMeasurement(t *testing.T) {
 	assert.Empty(t, again.Message)
 	assert.Nil(t, again.FinishedAt)
 	assert.Equal(t, map[string]string{jobprovider.JobNameKey: name, jobprovider.JobNamespaceKey: ns}, again.Metadata)
-	assert.Equal(t, []string{"create jobs/" + name + " -> 409"}, writes.Take())
+	assert.Equal(t, []string{"create jobs -> 409"}, writes.Take())
 	assert.Equal(t, []string{name}, jobsOfRun(s, ns, run))
 
 	// The name of the first measurement of the metric "taken" is the name of a Job that the other run
@@ -209,7 +209,7 @@ func TestJobProviderCreatesTheJobOfAMeasurement(t *testing.T) {
 	assert.Equal(t, `jobs.batch "`+taken+`" already exists`, refused.Message)
 	assert.NotNil(t, refused.FinishedAt)
 	assert.Nil(t, refused.Metadata)
-	assert.Equal(t, []string{"create jobs/" + taken + " -> 409"}, writes.Take())
+	assert.Equal(t, []string{"create jobs -> 409"}, writes.Take())
 	if job := s.FindJob(taken); assert.NotNil(t, job) {
 		assert.Equal(t, []metav1.OwnerReference{controllerOf(other)}, job.OwnerReferences)
 	}
@@ -222,7 +222,7 @@ func TestJobProviderCreatesTheJobOfAMeasurement(t *testing.T) {
 	measurement = p.Run(run, suspendedJobMetric(long))
 	assert.Equal(t, rov1.AnalysisPhaseRunning, measurement.Phase, measurement.Message)
 	assert.Equal(t, cut, measurement.Metadata[jobprovider.JobNameKey])
-	assert.Equal(t, []string{"create jobs/" + cut}, writes.Take())
+	assert.Equal(t, []string{"create jobs"}, writes.Take())
 	if job := s.FindJob(cut); assert.NotNil(t, job) {
 		assert.Equal(t, long, job.Annotations["analysisrun.argoproj.io/metric-name"])
 	}
@@ -244,7 +244,7 @@ func TestJobProviderTerminatesTheJobOfAMeasurement(t *testing.T) {
 
 	measurement := p.Run(run, metric)
 	require.Equal(t, rov1.AnalysisPhaseRunning, measurement.Phase, measurement.Message)
-	assert.Equal(t, []string{"create jobs/" + name}, writes.Take())
+	assert.Equal(t, []string{"create jobs"}, writes.Take())
 
 	terminated := p.Terminate(run, metric, measurement)
 	assert.Equal(t, rov1.AnalysisPhaseInconclusive, terminated.Phase)
@@ -312,7 +312,7 @@ func TestJobProviderGarbageCollectsTheOldestJobs(t *testing.T) {
 
 	names := createJobsASecondApart(s, p, run, metric, metric, metric)
 	require.Equal(t, []string{string(run.UID) + ".check.1", string(run.UID) + ".check.2", string(run.UID) + ".check.3"}, names)
-	assert.Equal(t, []string{"create jobs/" + names[0], "create jobs/" + names[1], "create jobs/" + names[2]}, writes.Take())
+	assert.Equal(t, []string{"create jobs", "create jobs", "create jobs"}, writes.Take())
 	for _, name := range names {
 		jobListedOnce(s, jobs, ns, name)
 	}

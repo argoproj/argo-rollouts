@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,7 @@ import (
 // should delete the oldest Jobs of that metric only. A Job of another metric
 // of the same run, which may still be measuring, has to stay.
 func TestJobProviderGarbageCollectsTheJobsOfItsMetricOnly(t *testing.T) {
-	fixtures.KnownFailure(t, "garbage collection of one metric deletes the Jobs of another metric of the same run (fix plan to be written)")
+	fixtures.KnownFailure(t, "garbage collection of one metric deletes the Jobs of another metric of the same run (test/migration-reports/fix-plans/job-metric-garbage-collection-deletes-other-metrics-jobs.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	ns := s.Namespace()
@@ -56,7 +57,7 @@ func TestJobProviderGarbageCollectsTheJobsOfItsMetricOnly(t *testing.T) {
 // Job that another run controls, and not panic: through the controller a
 // panic of Run ends the controller's process.
 func TestJobProviderRunNextToAJobOfItsNameWithoutAController(t *testing.T) {
-	fixtures.KnownFailure(t, "a Job of the run's name without a controller owner makes Run panic (fix plan to be written)")
+	fixtures.KnownFailure(t, "a Job of the run's name without a controller owner makes Run panic (test/migration-reports/fix-plans/job-metric-without-controller-owner-panics.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	ns := s.Namespace()
@@ -72,7 +73,38 @@ func TestJobProviderRunNextToAJobOfItsNameWithoutAController(t *testing.T) {
 	assert.Equal(t, `jobs.batch "`+name+`" already exists`, measurement.Message)
 	assert.NotNil(t, measurement.FinishedAt)
 	assert.Nil(t, measurement.Metadata)
-	assert.Equal(t, []string{"create jobs/" + name + " -> 409"}, writes.Take())
+	assert.Equal(t, []string{"create jobs -> 409"}, writes.Take())
+}
+
+// The same through the controller. An AnalysisRun with a Job metric waits
+// 30 seconds before its first measurement; meanwhile the test creates the Job
+// of that measurement's name without an owner, as anyone who may create Jobs
+// in the namespace can. The controller should end the measurement in Error and
+// go on. Today Run panics in a goroutine of the controller that recovers
+// nothing, so the process ends: with the controller in the test binary, the
+// test binary ends too. Hence only by name.
+func TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController(t *testing.T) {
+	fixtures.OnlyByName(t, "a Job of the measurement's name without a controller owner may end the controller's process, and every other test with it (test/migration-reports/fix-plans/job-metric-without-controller-owner-panics.md)")
+	s := fixtures.New(t)
+	const name = "next-to-an-ownerless-job"
+	metric := strings.Replace(jobMetric("check", "exit 0"), "\n  provider:", "\n  initialDelay: 30s\n  provider:", 1)
+	g := s.Given()
+	g.ApplyManifests(analysisRun(name, "metrics:"+metric))
+	run := s.GetAnalysisRunByName(name)
+	require.NotNil(t, run)
+	job := createSuspendedJob(s, s.Namespace(), string(run.UID)+".check.1", map[string]string{"analysisrun.argoproj.io/uid": string(run.UID)})
+
+	g.When().WaitForAnalysisRun(name, "a measurement of the metric", func(run *rov1.AnalysisRun) bool {
+		return len(metricResult(run, "check").Measurements) > 0
+	})
+	first := metricResult(s.GetAnalysisRunByName(name), "check").Measurements[0]
+	assert.Equal(t, rov1.AnalysisPhaseError, first.Phase)
+	assert.Equal(t, `jobs.batch "`+job.Name+`" already exists`, first.Message)
+	stored := s.FindJob(job.Name)
+	if assert.NotNil(t, stored, "the Job the test made is gone") {
+		assert.Equal(t, job.UID, stored.UID)
+		assert.Empty(t, stored.OwnerReferences)
+	}
 }
 
 // With a job namespace, the Jobs have no owner, and the label of the run's
@@ -80,7 +112,7 @@ func TestJobProviderRunNextToAJobOfItsNameWithoutAController(t *testing.T) {
 // that is labelled with another run's UID is not this run's: Run should end
 // the measurement in Error, and not take that Job as its own.
 func TestJobProviderInAJobNamespaceTakesNoJobOfAnotherRun(t *testing.T) {
-	fixtures.KnownFailure(t, "with a job namespace set, a Job of the measurement's name labelled with another run's UID is adopted (fix plan to be written)")
+	fixtures.KnownFailure(t, "with a job namespace set, a Job of the measurement's name labelled with another run's UID is adopted (test/migration-reports/fix-plans/job-metric-in-a-job-namespace-adopts-any-job.md)")
 	s := fixtures.New(t)
 	defer s.ReportPanic()
 	jobNamespace := s.SecondNamespace()
