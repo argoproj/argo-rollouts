@@ -104,4 +104,22 @@ func TestTargetGroupBindingsOfAServiceAreReadFromTheCluster(t *testing.T) {
 	refused, err := aws.GetTargetGroupBindingsByService(s.Context, s.DynamicClientAs(reader), web)
 	assert.True(t, k8serrors.IsForbidden(err), "%v", err)
 	assert.Nil(t, refused)
+
+	// What the code does. A binding in the namespace that does not decode,
+	// here one whose port is neither a number nor a name, is an error for
+	// every Service of the namespace, also one it does not name, and nothing
+	// is returned.
+	_, err = bindings.Create(s.Context, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": gvr.GroupVersion().String(),
+		"kind":       "TargetGroupBinding",
+		"metadata":   map[string]any{"name": "z-does-not-decode"},
+		"spec": map[string]any{
+			"targetGroupARN": arn("z-does-not-decode"),
+			"serviceRef":     map[string]any{"name": "other", "port": map[string]any{"not": "a port"}},
+		},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	found, err = aws.GetTargetGroupBindingsByService(s.Context, s.DynamicClient(), web)
+	assert.Error(t, err)
+	assert.Nil(t, found)
 }

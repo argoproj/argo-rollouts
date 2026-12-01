@@ -261,6 +261,78 @@ func TestJobProviderTerminatesTheJobOfAMeasurement(t *testing.T) {
 	assert.Empty(t, again.Message)
 	assert.NotNil(t, again.FinishedAt)
 	assert.Equal(t, []string{"delete jobs/" + name + " -> 404"}, writes.Take())
+
+	// A measurement whose metadata has the name of its Job and no namespace,
+	// as those recorded before the namespace was written there (#3350): the
+	// Job is the one in the run's namespace.
+	second := suspendedJobMetric("second")
+	secondName := string(run.UID) + ".second.1"
+	made := p.Run(run, second)
+	require.Equal(t, rov1.AnalysisPhaseRunning, made.Phase, made.Message)
+	assert.Equal(t, []string{"create jobs"}, writes.Take())
+	nameOnly := made.DeepCopy()
+	nameOnly.Metadata = map[string]string{jobprovider.JobNameKey: secondName}
+	ended := p.Terminate(run, second, *nameOnly)
+	assert.Equal(t, rov1.AnalysisPhaseInconclusive, ended.Phase, ended.Message)
+	assert.Equal(t, []string{"delete jobs/" + secondName}, writes.Take())
+	jobGone(s, secondName)
+}
+
+// Terminate deletes the Job in the foreground: its Pods go with it, where
+// Pods left without their Job would run on. The Job here runs; the Job
+// controller makes its Pod, which stops at once when it is deleted.
+func TestJobProviderTerminateDeletesThePodsOfTheJob(t *testing.T) {
+	s := fixtures.New(t)
+	defer s.ReportPanic()
+	ns := s.Namespace()
+	run := jobProviderRun(s, "pods")
+	jobs, pods := jobProviderListers(s, ns)
+	p := jobprovider.NewJobProvider(jobProviderLog(t), s.KubeClient(), jobs, pods, "", false)
+	metric := suspendedJobMetric("sleeps")
+	metric.Provider.Job.Spec.Suspend = nil
+	metric.Provider.Job.Spec.Template.Spec.TerminationGracePeriodSeconds = ptr.To[int64](0)
+	metric.Provider.Job.Spec.Template.Spec.Containers[0].Command = []string{"sleep", "600"}
+	name := string(run.UID) + ".sleeps.1"
+	podsOfJob := func() []string {
+		list, err := s.KubeClient().CoreV1().Pods(ns).List(s.Context, metav1.ListOptions{LabelSelector: "job-name=" + name})
+		require.NoError(t, err)
+		names := []string{}
+		for _, pod := range list.Items {
+			names = append(names, pod.Name)
+		}
+		return names
+	}
+
+	measurement := p.Run(run, metric)
+	require.Equal(t, rov1.AnalysisPhaseRunning, measurement.Phase, measurement.Message)
+	require.Eventually(t, func() bool { return len(podsOfJob()) > 0 }, fixtures.E2EWaitTimeout, 100*time.Millisecond, "the Job has no Pod")
+
+	terminated := p.Terminate(run, metric, measurement)
+	assert.Equal(t, rov1.AnalysisPhaseInconclusive, terminated.Phase, terminated.Message)
+	jobGone(s, name)
+	assert.Empty(t, podsOfJob(), "Pods of the Job are left")
+}
+
+// With a kubeconfig of its own for the Jobs, the provider makes Jobs that
+// have no owner, for the run is in another cluster; the label of the run's
+// UID says whose a Job is. The kubeconfig here is the test's own, so the Job
+// is in the run's namespace of this cluster.
+func TestJobProviderWithAJobKubeconfigMakesJobsWithoutAnOwner(t *testing.T) {
+	s := fixtures.New(t)
+	defer s.ReportPanic()
+	ns := s.Namespace()
+	run := jobProviderRun(s, "own-kubeconfig")
+	jobs, pods := jobProviderListers(s, ns)
+	p := jobprovider.NewJobProvider(jobProviderLog(t), s.KubeClient(), jobs, pods, "", true)
+	name := string(run.UID) + ".check.1"
+
+	measurement := p.Run(run, suspendedJobMetric("check"))
+	require.Equal(t, rov1.AnalysisPhaseRunning, measurement.Phase, measurement.Message)
+	assert.Equal(t, map[string]string{jobprovider.JobNameKey: name, jobprovider.JobNamespaceKey: ns}, measurement.Metadata)
+	if stored := s.FindJob(name); assert.NotNil(t, stored, "no Job %s", name) {
+		assert.Empty(t, stored.OwnerReferences)
+		assert.Equal(t, string(run.UID), stored.Labels[jobprovider.AnalysisRunUIDLabelKey])
+	}
 }
 
 // A create or a delete that the API server refuses is a measurement in
