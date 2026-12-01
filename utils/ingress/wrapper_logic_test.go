@@ -1,17 +1,20 @@
 package ingress
 
 // Tests of the parts of the Ingress wrapper that need no API server, called
-// with plain values: what its cache gives. Its reads and writes through a client are shown on a cluster by the
+// with plain values: what its cache gives, and what a wrapper of no mode
+// does. Its reads and writes through a client are shown on a cluster by the
 // component tests of the nginx router (test/e2e/nginx_router_test.go) and
 // by the ingress controller's (test/e2e/ingress_controller_test.go).
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"k8s.io/api/extensions/v1beta1"
 	v1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	kubeinformers "k8s.io/client-go/informers"
 )
@@ -111,4 +114,65 @@ func TestWhatTheCacheOfAWrapperGives(t *testing.T) {
 	w, err = NewIngressWrapper(IngressModeExtensions, nil, factory)
 	assert.NoError(t, err)
 	assert.Same(t, factory.Extensions().V1beta1().Ingresses().Informer(), w.Informer())
+}
+
+// TestWhatAWrapperOfNoModeDoes: a wrapper whose mode is neither of the two
+// cannot be made, and one that is not made by NewIngressWrapper (its zero
+// value, or a mode it does not know) answers every method with nil and an
+// error of that method, or with nil or false, without reaching for a client
+// or an informer, which it does not have.
+func TestWhatAWrapperOfNoModeDoes(t *testing.T) {
+	for _, mode := range []IngressMode{0, 9999} {
+		w, err := NewIngressWrapper(mode, nil, nil)
+		assert.EqualError(t, err, "error creating ingress wrapper: undefined ingress mode", "mode %d", mode)
+		assert.Nil(t, w, "mode %d", mode)
+	}
+
+	ctx := context.Background()
+	networking := NewIngress(&v1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "networking-ingress", Namespace: "some-namespace"}})
+	legacy := NewLegacyIngress(&v1beta1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "extensions-ingress", Namespace: "some-namespace"}})
+	calls := []struct {
+		name    string
+		call    func(w *IngressWrap) (*Ingress, error)
+		wantErr string
+	}{
+		{"Patch", func(w *IngressWrap) (*Ingress, error) {
+			return w.Patch(ctx, "some-namespace", "networking-ingress", types.MergePatchType, []byte("{}"), metav1.PatchOptions{})
+		}, "ingress patch error: undefined ingress mode"},
+		{"Update with no Ingress", func(w *IngressWrap) (*Ingress, error) {
+			return w.Update(ctx, "some-namespace", nil)
+		}, "error updating ingress: undefined ingress mode"},
+		{"Update with a networking/v1 Ingress", func(w *IngressWrap) (*Ingress, error) {
+			return w.Update(ctx, "some-namespace", networking)
+		}, "error updating ingress: undefined ingress mode"},
+		{"Get", func(w *IngressWrap) (*Ingress, error) {
+			return w.Get(ctx, "some-namespace", "extensions-ingress", metav1.GetOptions{})
+		}, "error running IngressWrap.Get: undefined ingress mode"},
+		{"GetCached", func(w *IngressWrap) (*Ingress, error) {
+			return w.GetCached("some-namespace", "extensions-ingress")
+		}, "error running IngressWrap.GetCached: undefined ingress mode"},
+		{"Create with an extensions/v1beta1 Ingress", func(w *IngressWrap) (*Ingress, error) {
+			return w.Create(ctx, "some-namespace", legacy, metav1.CreateOptions{})
+		}, "error creating ingress: undefined ingress mode"},
+		{"Create with no Ingress", func(w *IngressWrap) (*Ingress, error) {
+			return w.Create(ctx, "some-namespace", nil, metav1.CreateOptions{})
+		}, "error creating ingress: undefined ingress mode"},
+	}
+	for _, wrapper := range []struct {
+		name string
+		w    *IngressWrap
+	}{
+		{"the zero value", &IngressWrap{}},
+		{"a mode it does not know", &IngressWrap{mode: 9999}},
+	} {
+		t.Run(wrapper.name, func(t *testing.T) {
+			for _, c := range calls {
+				got, err := c.call(wrapper.w)
+				assert.EqualError(t, err, c.wantErr, c.name)
+				assert.Nil(t, got, c.name)
+			}
+			assert.Nil(t, wrapper.w.Informer(), "Informer")
+			assert.False(t, wrapper.w.HasSynced(), "HasSynced")
+		})
+	}
 }
