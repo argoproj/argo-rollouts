@@ -4,27 +4,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/rollout/mocks"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 )
-
-// newFakeTrafficRoutingReconciler returns a fake TrafficRoutingReconciler with mocked success return values
-func newFakeSingleTrafficRoutingReconciler() *mocks.TrafficRoutingReconciler {
-	trafficRoutingReconciler := mocks.TrafficRoutingReconciler{}
-	trafficRoutingReconciler.On("Type").Return("fake")
-	trafficRoutingReconciler.On("SetWeight", mock.Anything, mock.Anything).Return(nil)
-	trafficRoutingReconciler.On("SetHeaderRoute", mock.Anything, mock.Anything).Return(nil)
-	trafficRoutingReconciler.On("SetMirrorRoute", mock.Anything, mock.Anything).Return(nil)
-	trafficRoutingReconciler.On("VerifyWeight", mock.Anything).Return(ptr.To[bool](true), nil)
-	trafficRoutingReconciler.On("UpdateHash", mock.Anything, mock.Anything, mock.Anything).Return(nil)
-	trafficRoutingReconciler.On("RemoveManagedRoutes", mock.Anything, mock.Anything).Return(nil)
-	return &trafficRoutingReconciler
-}
 
 func TestCheckReplicasAvailableWithReplicaProgressThreshold(t *testing.T) {
 	tests := []struct {

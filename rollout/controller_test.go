@@ -5,48 +5,23 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"sync"
-	"testing"
 	"time"
 
-	log "github.com/sirupsen/logrus"
-	"github.com/stretchr/testify/mock"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/uuid"
-	"k8s.io/client-go/dynamic/dynamicinformer"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
-	kubeinformers "k8s.io/client-go/informers"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/tools/cache"
-	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 
-	metricsmocks "github.com/argoproj/argo-rollouts/controller/metrics/mocks"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
-	informers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
-	"github.com/argoproj/argo-rollouts/rollout/mocks"
-	"github.com/argoproj/argo-rollouts/rollout/trafficrouting"
 	"github.com/argoproj/argo-rollouts/utils/annotations"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	"github.com/argoproj/argo-rollouts/utils/hash"
-	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
-	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
-	"github.com/argoproj/argo-rollouts/utils/queue"
-	"github.com/argoproj/argo-rollouts/utils/record"
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
-)
-
-var (
-	noResyncPeriodFunc = func() time.Duration { return 0 }
 )
 
 const (
@@ -88,76 +63,6 @@ func (f *FakeWorkloadRefResolver) Resolve(r *v1alpha1.Rollout) error {
 
 func (f *FakeWorkloadRefResolver) Init() error {
 	return nil
-}
-
-type fixture struct {
-	t *testing.T
-
-	client     *fake.Clientset
-	kubeclient *k8sfake.Clientset
-	// Objects to put in the store.
-	rolloutLister                 []*v1alpha1.Rollout
-	experimentLister              []*v1alpha1.Experiment
-	analysisRunLister             []*v1alpha1.AnalysisRun
-	clusterAnalysisTemplateLister []*v1alpha1.ClusterAnalysisTemplate
-	analysisTemplateLister        []*v1alpha1.AnalysisTemplate
-	replicaSetLister              []*appsv1.ReplicaSet
-	serviceLister                 []*corev1.Service
-	ingressLister                 []*ingressutil.Ingress
-	virtualServiceLister          []*unstructured.Unstructured
-	// Objects from here preloaded into NewSimpleFake.
-	kubeobjects []runtime.Object
-	objects     []runtime.Object
-	// dynamicOnlyObjects: added to dynamic client only (not Argo client). Use for Istio VS/DR so listers don't see unstructured as rollout.
-	dynamicOnlyObjects []runtime.Object
-	// Acquire 'enqueuedObjectsLock' before accessing enqueuedObjects
-	enqueuedObjects     map[string]int
-	enqueuedObjectsLock sync.Mutex
-	unfreezeTime        func() error
-
-	// metricsRecorder allows injecting a mock metrics recorder for testing
-	metricsRecorder *metricsmocks.MetricsRecorder
-
-	fakeTrafficRouting *mocks.TrafficRoutingReconciler
-	// workloadRefResolveFn, if set, is used by the fake workload ref resolver to repopulate the pod
-	// template (which remarshalRollout strips for TemplateResolvedFromRef rollouts), mimicking the real resolver.
-	workloadRefResolveFn func(*v1alpha1.Rollout) error
-}
-
-func newFixture(t *testing.T) *fixture {
-	f := &fixture{}
-	f.t = t
-	f.objects = []runtime.Object{}
-	f.kubeobjects = []runtime.Object{}
-	f.enqueuedObjects = make(map[string]int)
-	now := time.Now()
-
-	timeutil.SetNowTimeFunc(func() time.Time {
-		return now
-	})
-	f.unfreezeTime = func() error {
-		timeutil.SetNowTimeFunc(time.Now)
-		return nil
-	}
-
-	f.metricsRecorder = newFakeMetricsRecorder(t)
-	f.fakeTrafficRouting = newFakeSingleTrafficRoutingReconciler()
-	return f
-}
-
-func (f *fixture) Close() {
-	f.unfreezeTime()
-}
-
-func newFakeMetricsRecorder(t *testing.T) *metricsmocks.MetricsRecorder {
-	metricsRecorder := metricsmocks.NewMetricsRecorder(t)
-	metricsRecorder.On("IncRolloutReconcile", mock.Anything, mock.Anything).Return(nil).Maybe()
-	metricsRecorder.On("IncExperimentReconcile", mock.Anything, mock.Anything).Return(nil).Maybe()
-	metricsRecorder.On("IncAnalysisRunReconcile", mock.Anything, mock.Anything).Return(nil).Maybe()
-	metricsRecorder.On("IncError", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
-	metricsRecorder.On("Remove", mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
-	metricsRecorder.On("EmitRolloutDuration", mock.Anything).Return(nil).Maybe()
-	return metricsRecorder
 }
 
 func newRollout(name string, replicas int, revisionHistoryLimit *int32, selector map[string]string) *v1alpha1.Rollout {
@@ -427,144 +332,4 @@ func newReplicaSet(r *v1alpha1.Rollout, replicas int) *appsv1.ReplicaSet {
 	}
 	rs.Spec.Template.ObjectMeta.Labels = rsLabels
 	return rs
-}
-
-type resyncFunc func() time.Duration
-
-func (f *fixture) newController(resync resyncFunc) (*Controller, informers.SharedInformerFactory, kubeinformers.SharedInformerFactory) {
-	f.t.Helper()
-	f.client = fake.NewSimpleClientset(f.objects...)
-	f.kubeclient = k8sfake.NewSimpleClientset(f.kubeobjects...)
-
-	dynamicClientObjects := f.objects
-	if len(f.dynamicOnlyObjects) > 0 {
-		dynamicClientObjects = append(append([]runtime.Object{}, f.objects...), f.dynamicOnlyObjects...)
-	}
-
-	i := informers.NewSharedInformerFactory(f.client, resync())
-	k8sI := kubeinformers.NewSharedInformerFactory(f.kubeclient, resync())
-
-	// Pass in objects to dynamicClient
-	scheme := runtime.NewScheme()
-	v1alpha1.AddToScheme(scheme)
-	tgbGVR := schema.GroupVersionResource{
-		Group:    "elbv2.k8s.aws",
-		Version:  "v1beta1",
-		Resource: "targetgroupbindings",
-	}
-	vsvcGVR := istioutil.GetIstioVirtualServiceGVR()
-	destGVR := istioutil.GetIstioDestinationRuleGVR()
-	listMapping := map[schema.GroupVersionResource]string{
-		tgbGVR:  "TargetGroupBindingList",
-		vsvcGVR: vsvcGVR.Resource + "List",
-		destGVR: destGVR.Resource + "List",
-	}
-
-	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listMapping, dynamicClientObjects...)
-	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
-	istioVirtualServiceInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer()
-	istioDestinationRuleInformer := dynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer()
-
-	rolloutWorkqueue := workqueue.NewNamedRateLimitingQueue(workqueue.NewItemExponentialFailureRateLimiter(time.Millisecond, 10*time.Second), "Rollouts")
-	serviceWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Services")
-	ingressWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Ingresses")
-
-	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeExtensions, f.kubeclient, k8sI)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-
-	c := NewController(ControllerConfig{
-		Namespace:                       metav1.NamespaceAll,
-		KubeClientSet:                   f.kubeclient,
-		ArgoProjClientset:               f.client,
-		DynamicClientSet:                dynamicClient,
-		ExperimentInformer:              i.Argoproj().V1alpha1().Experiments(),
-		AnalysisRunInformer:             i.Argoproj().V1alpha1().AnalysisRuns(),
-		AnalysisTemplateInformer:        i.Argoproj().V1alpha1().AnalysisTemplates(),
-		ClusterAnalysisTemplateInformer: i.Argoproj().V1alpha1().ClusterAnalysisTemplates(),
-		ReplicaSetInformer:              k8sI.Apps().V1().ReplicaSets(),
-		ServicesInformer:                k8sI.Core().V1().Services(),
-		IngressWrapper:                  ingressWrapper,
-		RolloutsInformer:                i.Argoproj().V1alpha1().Rollouts(),
-		IstioPrimaryDynamicClient:       dynamicClient,
-		IstioVirtualServiceInformer:     istioVirtualServiceInformer,
-		IstioDestinationRuleInformer:    istioDestinationRuleInformer,
-		ResyncPeriod:                    resync(),
-		RolloutWorkQueue:                rolloutWorkqueue,
-		ServiceWorkQueue:                serviceWorkqueue,
-		IngressWorkQueue:                ingressWorkqueue,
-		MetricsServer:                   f.metricsRecorder,
-		Recorder:                        record.NewFakeEventRecorder(),
-		RefResolver:                     &FakeWorkloadRefResolver{resolveFn: f.workloadRefResolveFn},
-		EphemeralMetadataThreads:        DefaultEphemeralMetadataThreads,
-		EphemeralMetadataPodRetries:     DefaultEphemeralMetadataPodRetries,
-	})
-
-	c.enqueueRollout = func(obj any) {
-		var key string
-		var err error
-		if key, err = cache.MetaNamespaceKeyFunc(obj); err != nil {
-			panic(err)
-		}
-
-		f.enqueuedObjectsLock.Lock()
-		defer f.enqueuedObjectsLock.Unlock()
-		count, ok := f.enqueuedObjects[key]
-		if !ok {
-			count = 0
-		}
-		count++
-		f.enqueuedObjects[key] = count
-		c.rolloutWorkqueue.Add(obj)
-	}
-	c.enqueueRolloutAfter = func(obj any, duration time.Duration) {
-		c.enqueueRollout(obj)
-	}
-	if f.fakeTrafficRouting != nil {
-		c.newTrafficRoutingReconciler = func(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) {
-			if roCtx.rollout.Spec.Strategy.Canary == nil || roCtx.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
-				return nil, nil
-			}
-			var reconcilers = []trafficrouting.TrafficRoutingReconciler{}
-			reconcilers = append(reconcilers, f.fakeTrafficRouting)
-			return reconcilers, nil
-		}
-	}
-
-	for _, r := range f.rolloutLister {
-		i.Argoproj().V1alpha1().Rollouts().Informer().GetIndexer().Add(r)
-	}
-
-	for _, e := range f.experimentLister {
-		i.Argoproj().V1alpha1().Experiments().Informer().GetIndexer().Add(e)
-	}
-
-	for _, r := range f.replicaSetLister {
-		k8sI.Apps().V1().ReplicaSets().Informer().GetIndexer().Add(r)
-	}
-	for _, s := range f.serviceLister {
-		k8sI.Core().V1().Services().Informer().GetIndexer().Add(s)
-	}
-	for _, i := range f.ingressLister {
-		ing, err := i.GetExtensionsIngress()
-		if err != nil {
-			log.Fatal(err)
-		}
-		k8sI.Extensions().V1beta1().Ingresses().Informer().GetIndexer().Add(ing)
-	}
-	for _, at := range f.analysisTemplateLister {
-		i.Argoproj().V1alpha1().AnalysisTemplates().Informer().GetIndexer().Add(at)
-	}
-	for _, cat := range f.clusterAnalysisTemplateLister {
-		i.Argoproj().V1alpha1().ClusterAnalysisTemplates().Informer().GetIndexer().Add(cat)
-	}
-	for _, ar := range f.analysisRunLister {
-		i.Argoproj().V1alpha1().AnalysisRuns().Informer().GetIndexer().Add(ar)
-	}
-	for _, vs := range f.virtualServiceLister {
-		c.IstioController.VirtualServiceInformer.GetIndexer().Add(vs)
-	}
-
-	return c, i, k8sI
 }
