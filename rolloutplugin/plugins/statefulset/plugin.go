@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	podutil "k8s.io/kubernetes/pkg/api/v1/pod"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -48,9 +49,8 @@ const (
 type Plugin struct {
 	logCtx     *log.Entry
 	restConfig *rest.Config
-	client     client.Client
-	// apiReader reads from the API server, for managedFields, which the cache strips.
-	apiReader client.Reader
+	// api is what the plugin asks of the API server. Init sets it to the clients it builds.
+	api apiServer
 
 	// versionTracker records the resourceVersion of this plugin's latest partition patch per
 	// StatefulSet UID, until the cache catches up with it. A cached StatefulSet from before the
@@ -59,6 +59,66 @@ type Plugin struct {
 	// versionTrackerOnce lazily creates it, so plugins built as struct literals get it too.
 	versionTrackerOnce sync.Once
 	versionTracker     *resourceversion.Tracker
+}
+
+// apiServer is every call the plugin makes to the API server, so that the unit tests can answer
+// them with values of their own. The plugin's own one is clients.
+type apiServer interface {
+	// cachedStatefulSet reads a StatefulSet from the plugin's cache.
+	cachedStatefulSet(ctx context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error)
+	// cachedPod reads a pod from the plugin's cache.
+	cachedPod(ctx context.Context, key client.ObjectKey) (*corev1.Pod, error)
+	// liveStatefulSet reads a StatefulSet from the API server, with its managedFields, which the
+	// cache strips.
+	liveStatefulSet(ctx context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error)
+	// apply sends obj as a Server-Side Apply by FieldManager, which takes the fields another
+	// manager owns when force is set. The API server's answer is written into obj.
+	apply(ctx context.Context, obj *unstructured.Unstructured, force bool) error
+	// deletePod deletes the pod on the condition that its UID is still uid.
+	deletePod(ctx context.Context, pod *corev1.Pod, uid types.UID) error
+}
+
+// clients is the apiServer that Init builds: a client that reads from the plugin's cache and
+// writes to the API server, and a reader of the API server.
+type clients struct {
+	client client.Client
+	// apiReader reads from the API server, for managedFields, which the cache strips.
+	apiReader client.Reader
+}
+
+func (c clients) cachedStatefulSet(ctx context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error) {
+	sts := &appsv1.StatefulSet{}
+	if err := c.client.Get(ctx, key, sts); err != nil {
+		return nil, err
+	}
+	return sts, nil
+}
+
+func (c clients) cachedPod(ctx context.Context, key client.ObjectKey) (*corev1.Pod, error) {
+	pod := &corev1.Pod{}
+	if err := c.client.Get(ctx, key, pod); err != nil {
+		return nil, err
+	}
+	return pod, nil
+}
+
+func (c clients) liveStatefulSet(ctx context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error) {
+	sts := &appsv1.StatefulSet{}
+	if err := c.apiReader.Get(ctx, key, sts); err != nil {
+		return nil, err
+	}
+	return sts, nil
+}
+
+func (c clients) apply(ctx context.Context, obj *unstructured.Unstructured, force bool) error {
+	if force {
+		return c.client.Patch(ctx, obj, client.Apply, client.ForceOwnership, client.FieldOwner(FieldManager))
+	}
+	return c.client.Patch(ctx, obj, client.Apply, client.FieldOwner(FieldManager))
+}
+
+func (c clients) deletePod(ctx context.Context, pod *corev1.Pod, uid types.UID) error {
+	return c.client.Delete(ctx, pod, client.Preconditions{UID: &uid})
 }
 
 // NewPlugin builds the plugin from the args of its resourcePlugins ConfigMap entry,
@@ -158,7 +218,7 @@ func (p *Plugin) patchPartition(ctx context.Context, name, namespace string, par
 			},
 		},
 	}
-	if err := p.client.Patch(ctx, stsPatch, client.Apply, client.ForceOwnership, client.FieldOwner(FieldManager)); err != nil {
+	if err := p.api.apply(ctx, stsPatch, true); err != nil {
 		return err
 	}
 	// The patch response carries the StatefulSet's post-write resourceVersion.
@@ -180,8 +240,7 @@ func (p *Plugin) warnIfPartitionOverridden(ctx context.Context, sts *appsv1.Stat
 		"appliedPartition": int32(applied),
 		"partition":        current,
 	})
-	live := &appsv1.StatefulSet{}
-	if err := p.apiReader.Get(ctx, client.ObjectKeyFromObject(sts), live); err == nil {
+	if live, err := p.api.liveStatefulSet(ctx, client.ObjectKeyFromObject(sts)); err == nil {
 		var managers []string
 		for _, e := range live.ManagedFields {
 			if e.Manager != FieldManager && e.FieldsV1 != nil && ownsPartition(e.FieldsV1.Raw) {
@@ -227,9 +286,9 @@ func (p *Plugin) getStatefulSet(ctx context.Context, rolloutPlugin *v1alpha1.Rol
 	if rolloutPlugin.Namespace == "" {
 		return nil, fmt.Errorf("namespace is required")
 	}
-	sts := &appsv1.StatefulSet{}
 	key := client.ObjectKey{Namespace: rolloutPlugin.Namespace, Name: rolloutPlugin.Spec.WorkloadRef.Name}
-	if err := p.client.Get(ctx, key, sts); err != nil {
+	sts, err := p.api.cachedStatefulSet(ctx, key)
+	if err != nil {
 		return nil, fmt.Errorf("failed to get StatefulSet: %w", err)
 	}
 	return sts, nil
@@ -305,8 +364,7 @@ func (p *Plugin) blockPartition(ctx context.Context, sts *appsv1.StatefulSet) (b
 // getPod returns the pod at the given index (ordinal start+index), or nil if it doesn't exist.
 func (p *Plugin) getPod(ctx context.Context, sts *appsv1.StatefulSet, index int32) (*corev1.Pod, error) {
 	podName := fmt.Sprintf("%s-%d", sts.Name, ordinalStart(sts)+index)
-	pod := &corev1.Pod{}
-	err := p.client.Get(ctx, client.ObjectKey{Name: podName, Namespace: sts.Namespace}, pod)
+	pod, err := p.api.cachedPod(ctx, client.ObjectKey{Name: podName, Namespace: sts.Namespace})
 	if errors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -320,8 +378,7 @@ func (p *Plugin) getPod(ctx context.Context, sts *appsv1.StatefulSet, index int3
 // cache can't delete the replacement the StatefulSet controller already created under the same name.
 func (p *Plugin) deletePod(ctx context.Context, pod *corev1.Pod, reason string) error {
 	p.logCtx.WithFields(log.Fields{"pod": pod.Name, "revision": pod.Labels[appsv1.StatefulSetRevisionLabel]}).Info(reason)
-	uid := pod.UID
-	if err := p.client.Delete(ctx, pod, client.Preconditions{UID: &uid}); err != nil && !errors.IsNotFound(err) && !errors.IsConflict(err) {
+	if err := p.api.deletePod(ctx, pod, pod.UID); err != nil && !errors.IsNotFound(err) && !errors.IsConflict(err) {
 		return fmt.Errorf("failed to delete pod %s: %w", pod.Name, err)
 	}
 	return nil
@@ -448,8 +505,7 @@ func (p *Plugin) Init(ctx context.Context, namespace string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create k8s API reader: %w", err)
 	}
-	p.client = k8sClient
-	p.apiReader = apiReader
+	p.api = clients{client: k8sClient, apiReader: apiReader}
 	p.logCtx.WithField("namespace", namespace).Info("StatefulSet plugin initialized")
 	return nil
 }
@@ -768,8 +824,8 @@ func (p *Plugin) DeletionCleanup(ctx context.Context, rolloutPlugin *v1alpha1.Ro
 	if ref.APIVersion != appsv1.SchemeGroupVersion.String() || ref.Kind != "StatefulSet" {
 		return nil
 	}
-	sts := &appsv1.StatefulSet{}
-	if err := p.apiReader.Get(ctx, client.ObjectKey{Namespace: rolloutPlugin.Namespace, Name: ref.Name}, sts); err != nil {
+	sts, err := p.api.liveStatefulSet(ctx, client.ObjectKey{Namespace: rolloutPlugin.Namespace, Name: ref.Name})
+	if err != nil {
 		if errors.IsNotFound(err) {
 			return nil
 		}
@@ -788,7 +844,7 @@ func (p *Plugin) DeletionCleanup(ctx context.Context, rolloutPlugin *v1alpha1.Ro
 			},
 		},
 	}
-	if err := p.client.Patch(ctx, release, client.Apply, client.FieldOwner(FieldManager)); err != nil {
+	if err := p.api.apply(ctx, release, false); err != nil {
 		return fmt.Errorf("failed to release partition: %w", err)
 	}
 	p.recordWrite(release)

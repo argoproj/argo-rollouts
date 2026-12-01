@@ -107,7 +107,7 @@ func newPlugin(t *testing.T, objs ...client.Object) (*Plugin, client.Client, *pa
 		WithObjects(objs...).
 		WithInterceptorFuncs(rec.interceptor()).
 		Build()
-	return &Plugin{logCtx: log.WithField("test", t.Name()), client: c}, c, rec
+	return &Plugin{logCtx: log.WithField("test", t.Name()), api: clients{client: c}}, c, rec
 }
 
 var ref = v1alpha1.WorkloadRef{Name: "sts"}
@@ -241,7 +241,7 @@ func TestSetWeight_WarnsWhenPartitionOverridden(t *testing.T) {
 		WithReturnManagedFields().
 		Build()
 	logger, hook := logtest.NewNullLogger()
-	p := &Plugin{logCtx: log.NewEntry(logger), client: c, apiReader: c}
+	p := &Plugin{logCtx: log.NewEntry(logger), api: clients{client: c, apiReader: c}}
 	ctx := context.Background()
 	warnings := func() []*log.Entry {
 		var entries []*log.Entry
@@ -271,7 +271,7 @@ func TestSetWeight_WarnsWhenPartitionOverridden(t *testing.T) {
 	}}
 	require.NoError(t, c.Patch(ctx, override, client.Apply, client.ForceOwnership, client.FieldOwner("argocd-controller")))
 
-	p = &Plugin{logCtx: log.NewEntry(logger), client: c, apiReader: c}
+	p = &Plugin{logCtx: log.NewEntry(logger), api: clients{client: c, apiReader: c}}
 	require.NoError(t, p.SetWeight(ctx, testRP, 75))
 	require.NoError(t, p.SetWeight(ctx, testRP, 75))
 	require.Len(t, warnings(), 1)
@@ -515,7 +515,7 @@ func TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch(t *testing.T) {
 				return nil
 			},
 		}).Build()
-	p := &Plugin{logCtx: log.WithField("test", t.Name()), client: c}
+	p := &Plugin{logCtx: log.WithField("test", t.Name()), api: clients{client: c}}
 
 	require.NoError(t, p.Abort(context.Background(), testRP))
 	status, err := p.GetResourceStatus(context.Background(), testRP)
@@ -546,7 +546,7 @@ func TestDeletionCleanup(t *testing.T) {
 	applyPartition := func(t *testing.T, c client.Client, manager string) {
 		t.Helper()
 		if manager == FieldManager {
-			require.NoError(t, (&Plugin{logCtx: log.WithField("test", t.Name()), client: c}).patchPartition(context.Background(), "sts", "default", 2))
+			require.NoError(t, (&Plugin{logCtx: log.WithField("test", t.Name()), api: clients{client: c}}).patchPartition(context.Background(), "sts", "default", 2))
 			return
 		}
 		u := &unstructured.Unstructured{Object: map[string]any{
@@ -651,7 +651,7 @@ func TestDeletionCleanup(t *testing.T) {
 			for _, m := range tt.managers {
 				applyPartition(t, c, m)
 			}
-			p := &Plugin{logCtx: log.WithField("test", t.Name()), client: c, apiReader: c}
+			p := &Plugin{logCtx: log.WithField("test", t.Name()), api: clients{client: c, apiReader: c}}
 
 			cleaningUp = true
 			err := p.DeletionCleanup(context.Background(), rolloutPluginFor("default", tt.workloadRef))
@@ -726,7 +726,7 @@ func TestAbort_PatchesPartitionBeforeDeletingPods(t *testing.T) {
 	}
 	objs := append([]client.Object{sts}, pods...)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
-	p := &Plugin{logCtx: log.WithField("test", "abort"), client: c}
+	p := &Plugin{logCtx: log.WithField("test", "abort"), api: clients{client: c}}
 
 	rp := rolloutPluginFor("default", v1alpha1.WorkloadRef{Name: "sts"})
 
