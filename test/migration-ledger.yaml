@@ -5218,7 +5218,12 @@ rolloutplugin:
       TestPromoteFullOverridesATimeout, which is new, asserts that promoteFull ends a
       timeout.
   TestRestartRerunsAnalysis:
-    unit: rolloutplugin:TestRestartRerunsAnalysis
+    unit: rolloutplugin:TestRestartRerunsAnalysis, rolloutplugin:TestRunsNoLongerInStatus
+    note: >-
+      The independent review: with the harness's list of runs (every run of the namespace, as
+      the manager's cache does) this test no longer fails when a run named in status but missing
+      from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
+      ("a run the cache has not seen").
   TestPluginValidationRejectsSpec:
     unit: rolloutplugin:TestPluginValidationRejectsSpec
     covered: test/e2e:TestRolloutPluginInvalidSpecRejectedByPlugin
@@ -5245,17 +5250,18 @@ rolloutplugin:
       controller's own last write to the RolloutPlugin, is in the two tests of the cache,
       which are new.
   TestWorkloadRef:
+    unit: rolloutplugin:TestWorkloadRef, rolloutplugin:TestWorkloadKindFor, rolloutplugin:TestWorkloadReadErrorRetried
     scenario: test/e2e:TestRolloutPluginBeforeItsStatefulSet
-    unit: rolloutplugin:TestWorkloadKindFor, rolloutplugin:TestWorkloadReadErrorRetried
     note: >-
-      Row 1 (a workloadRef to a StatefulSet that is not there) is the scenario: the status says
-      it cannot read the workload, with the text of the manager's cache (StatefulSet.apps, where
-      the fake client said statefulsets.apps), and the RolloutPlugin becomes Healthy once the
-      StatefulSet is created. The requeue of 1 s and that the plugin is not asked without a
-      workload, which a cluster cannot show, are asserted on the harness by
-      TestWorkloadReadErrorRetried. Row 2 (a workloadRef of another kind than the plugin
-      manages) is a row of the table of workloadKindFor, with eleven more. Until it is deleted
-      the test runs unchanged on the harness.
+      It stays: it uses no fake since the reconciler's calls run on the harness, and its body is
+      as it was. The independent review found that its row 2 (a workloadRef of another kind than
+      the plugin manages) is the only test that fails when reconcile ignores the error of
+      workloadKindFor: the table TestWorkloadKindFor asserts the function, not what reconcile does
+      with its answer. Row 1 (a workloadRef to a StatefulSet that is not there) asserts the
+      harness's text of the NotFound, which is the client's (statefulsets.apps); the scenario
+      asserts the text of the manager's cache on a cluster (StatefulSet.apps) and that the
+      RolloutPlugin becomes Healthy once the StatefulSet is created. TestWorkloadReadErrorRetried
+      asserts the requeue of 1 s and that the plugin is not asked without a workload.
   TestDeletionCleanupFinalizer:
     scenario: test/e2e:TestRolloutPluginDeletionCleanupFinalizer
     unit: rolloutplugin:TestMetricsRemovedOnceTheRolloutPluginIsGone, rolloutplugin:TestDeletedEventWhileAnotherFinalizerRemains, rolloutplugin:TestDeletionSkipsAPluginThatIsNotEnabled, rolloutplugin:TestFinalizerPatchFromAStaleReadIsRefused, rolloutplugin:TestErrorsAreReportedThreeWays
@@ -5273,7 +5279,7 @@ rolloutplugin:
       it is deleted the test runs on the harness (h.delete and h.read in place of the fake
       client's Delete and Get).
   TestPromoteFullCancelsInconclusiveAnalysis:
-    unit: rolloutplugin:TestPromoteFullCancelsInconclusiveAnalysis, rolloutplugin:TestPromoteFullCancelsTheRunsAtOnce, rolloutplugin:TestInconclusiveStepRunWhilePaused
+    unit: rolloutplugin:TestPromoteFullCancelsInconclusiveAnalysis, rolloutplugin:TestPromoteFullCancelsTheRunsAtOnce, rolloutplugin:TestInconclusiveStepRunWhilePaused, rolloutplugin:TestRunsNoLongerInStatus
     covered: test/e2e:TestRolloutPluginInlineAnalysisInconclusive, test/e2e:TestRolloutPluginPromoteFull
     note: >-
       With the list of runs the harness gives (every run of the namespace, as the
@@ -5281,16 +5287,29 @@ rolloutplugin:
       them cancelled one reconcile later as runs no longer named in status, which this
       test allows; TestPromoteFullCancelsTheRunsAtOnce, which is new, asserts the cancel
       in the same reconcile.
+      The independent review: with the harness's list of runs (every run of the namespace, as
+      the manager's cache does) this test no longer fails when a run named in status but missing
+      from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
+      ("a run the cache has not seen").
   TestAnalysisRunCreateErrorResumesAtStep:
-    unit: rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep, rolloutplugin:TestAnalysisRunsOfARolloutPlugin
+    unit: rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep, rolloutplugin:TestAnalysisRunsOfARolloutPlugin, rolloutplugin:TestRunsNoLongerInStatus
     note: >-
       The reactor of the fake argoproj clientset that refused the create of a run is the
       harness's createAnalysisRunErr, with the same error; the recorder line is newEventLog()
       (since the merge of c31a846d). The assertions are as they were.
       TestAnalysisRunsOfARolloutPlugin, which is new, asserts the name, labels,
       annotations and owner of the runs created and the events of their phases.
+      The independent review: with the harness's list of runs (every run of the namespace, as
+      the manager's cache does) this test no longer fails when a run named in status but missing
+      from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
+      ("a run the cache has not seen").
   TestTimeoutCancelsAnalysisRuns:
     unit: rolloutplugin:TestTimeoutCancelsAnalysisRuns, rolloutplugin:TestRunsNoLongerInStatus
+    note: >-
+      The independent review: with the harness's list of runs (every run of the namespace, as
+      the manager's cache does) this test no longer fails when a run named in status but missing
+      from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
+      ("a run the cache has not seen").
   TestPodProgressRefreshesTimeout:
     unit: rolloutplugin:TestPodProgressRefreshesTimeout, rolloutplugin:TestRequeueWhileTheWorkloadConverges
   TestTransientPluginErrorRetries:
@@ -5322,6 +5341,13 @@ rolloutplugin:
       TestRunsNoLongerInStatus, which is new, has the runs a RolloutPlugin no longer names
       in its status (B5): cancelled, kept and deleted by the history limits, another
       owner's left alone.
+      The independent review: with the harness's list of runs (every run of the namespace, as
+      the manager's cache does) this test no longer fails when a run named in status but missing
+      from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
+      ("a run the cache has not seen").
+      The body reconciles once where upstream reconciled twice: with the harness's list of runs
+      the second reconcile cancelled a run that the first had dropped without cancelling, and the
+      test no longer failed for that mistake (independent review, M3); body exception recorded.
   # rolloutplugin/plugin_manager_test.go
   TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName:
     unit: rolloutplugin:TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName
@@ -5354,6 +5380,7 @@ rolloutplugin/plugins/statefulset:
   # rolloutplugin/plugins/statefulset/plugin_test.go
   TestSetWeight:
     unit: rolloutplugin/plugins/statefulset:TestSetWeight, rolloutplugin/plugins/statefulset:TestSyncPodsToPartition, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
+    scenario: test/e2e:TestStatefulSetPluginAppliesItsPartitionAsItsOwnFieldManager
     note: >-
       The body is as it was but for a comment on "nil replicas defaults to 1"
       (kept: the API server always stores replicas, the row is for
@@ -5363,8 +5390,12 @@ rolloutplugin/plugins/statefulset:
       in place (roll a pod below the partition back, delete a stuck canary
       pod, wait), which no unit test executed; TestErrorsAreReturned its
       error texts.
+      The test's apiValues record what is applied and do not run it: that the apply is a
+      server-side apply with force, as the plugin's field manager, and of a well-formed StatefulSet
+      is asserted against an API server by the component test (independent review, S2, S3); it runs
+      with the controller in or outside the test process.
   TestSetWeight_WarnsWhenPartitionOverridden:
-    scenario: test/e2e:TestRolloutPluginStatefulSetPartitionOverridden
+    scenario: test/e2e:TestRolloutPluginStatefulSetPartitionOverridden, test/e2e:TestStatefulSetPluginAppliesItsPartitionAsItsOwnFieldManager
     unit: rolloutplugin/plugins/statefulset:TestPartitionOverrideWarning
     note: >-
       The old test had the fake client's server-side apply record a forced
@@ -5377,6 +5408,8 @@ rolloutplugin/plugins/statefulset:
       manager, the plugin's own change, an annotation that is no number, a
       failed read). The old test's "warned once" was a property of the fake
       client, which has no cache; neither new test asserts it.
+      The scenario needs the controller in the test process; the component test, which does not,
+      has a real API server take the partition from another manager for the plugin's forced apply.
   TestVerifyWeight:
     unit: rolloutplugin/plugins/statefulset:TestVerifyWeight, rolloutplugin/plugins/statefulset:TestVerifyWeightWithOneThingMissing, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
     note: >-
@@ -5389,11 +5422,16 @@ rolloutplugin/plugins/statefulset:
   TestPromoteFull_SetsPartitionToZero:
     unit: rolloutplugin/plugins/statefulset:TestPromoteFull_SetsPartitionToZero, rolloutplugin/plugins/statefulset:TestPromoteFull
     covered: test/e2e:TestRolloutPluginPromoteFullAfterAbort
+    scenario: test/e2e:TestStatefulSetPluginAppliesItsPartitionAsItsOwnFieldManager
     note: >-
       The body is as it was. TestPromoteFull has PromoteFull's other outcomes
       (waiting for the observed generation, a newer revision held, the
       partition blocked once converged, the pods synced at partition 0) and
       its errors.
+      The test's apiValues record what is applied and do not run it: that the apply is a
+      server-side apply with force, as the plugin's field manager, and of a well-formed StatefulSet
+      is asserted against an API server by the component test (independent review, S2, S3); it runs
+      with the controller in or outside the test process.
   TestGetResourceStatus:
     unit: rolloutplugin/plugins/statefulset:TestGetResourceStatus, rolloutplugin/plugins/statefulset:TestGetResourceStatusReportsTheStatefulSet, rolloutplugin/plugins/statefulset:TestOnlyGetResourceStatusRefusesOnDelete, rolloutplugin/plugins/statefulset:TestErrorsAreReturned
     note: >-
@@ -5409,12 +5447,18 @@ rolloutplugin/plugins/statefulset:
       fake client. On a cluster the lag cannot be chosen.
   TestRestart_BlocksPartition:
     unit: rolloutplugin/plugins/statefulset:TestRestart_BlocksPartition, rolloutplugin/plugins/statefulset:TestRestart
+    scenario: test/e2e:TestStatefulSetPluginAppliesItsPartitionAsItsOwnFieldManager
     note: >-
       The body is as it was. TestRestart has a blocked partition left as it
       is, the errors and the log.
+      The test's apiValues record what is applied and do not run it: that the apply is a
+      server-side apply with force, as the plugin's field manager, and of a well-formed StatefulSet
+      is asserted against an API server by the component test (independent review, S2, S3); it runs
+      with the controller in or outside the test process.
   TestDeletionCleanup:
     unit: rolloutplugin/plugins/statefulset:TestDeletionCleanup, rolloutplugin/plugins/statefulset:TestDeletionCleanupRecordsItsWrite
     covered: test/e2e:TestRolloutPluginDeletionReleasesPartition, test/e2e:TestRolloutPluginDeletionKeepsSharedPartition
+    scenario: test/e2e:TestStatefulSetPluginAppliesItsPartitionAsItsOwnFieldManager
     note: >-
       Rows 1 and 2 asserted what the fake client's server-side apply made of
       the release; they assert the release now (one apply of the
@@ -5422,6 +5466,10 @@ rolloutplugin/plugins/statefulset:
       cluster what the API server makes of it, and now also that the
       annotation is gone (e2e-body-exceptions.yaml). Rows 3 to 7 are as they
       were, with managedFields and errors as values.
+      The row "shared owner releases its fields the same way" cannot fail for anything about
+      sharing on values (independent review): that the other manager keeps the partition is
+      TestRolloutPluginDeletionKeepsSharedPartition's, and that the release is applied as the
+      plugin's field manager is the component test's.
   TestAbort_PatchesPartitionBeforeDeletingPods:
     unit: rolloutplugin/plugins/statefulset:TestAbort_PatchesPartitionBeforeDeletingPods, rolloutplugin/plugins/statefulset:TestAbort
     scenario: test/e2e:TestRolloutPluginAbortRollsBackOnePodAtATime

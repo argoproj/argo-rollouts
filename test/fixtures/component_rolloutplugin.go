@@ -5,6 +5,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
 )
 
 // What the tests of the StatefulSet plugin of RolloutPlugin need beyond when.go.
@@ -24,4 +25,12 @@ func (w *When) ForceApplyStatefulSetPartition(partition int32, fieldManager stri
 	w.CheckError(err)
 	w.log.Infof("Applied StatefulSet partition %d as %s, with force", partition, fieldManager)
 	return w
+}
+
+// RecordingRestConfig returns a rest config for the API server of the tests, with the writes sent
+// through it to objects in the test's namespace recorded, for a component of the product that
+// builds its clients from a config itself: the StatefulSet plugin of RolloutPlugin does, in Init.
+func (c *Common) RecordingRestConfig() (*rest.Config, *RecordedWrites) {
+	c.t.Helper()
+	return c.recordingConfig()
 }
