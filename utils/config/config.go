@@ -46,6 +46,14 @@ func InitializeConfig(k8sClientset kubernetes.Interface, configMapName string) (
 		return nil, fmt.Errorf("failed to get configmap %s/%s: %w", defaults.Namespace(), configMapName, err)
 	}
 
+	return InitializeConfigFromConfigMap(configMapCluster)
+}
+
+// InitializeConfigFromConfigMap initializes the in memory config from the content of the configmap, as
+// InitializeConfig does once it has read the configmap. Subsequent calls to this function will update the
+// configmap in memory.
+func InitializeConfigFromConfigMap(configMapCluster *v1.ConfigMap) (*Config, error) {
+	var err error
 	var trafficRouterPlugins []types.PluginItem
 	if err = yaml.Unmarshal([]byte(configMapCluster.Data["trafficRouterPlugins"]), &trafficRouterPlugins); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal traffic router plugins while initializing: %w", err)
