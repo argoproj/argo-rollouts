@@ -523,7 +523,7 @@ func TestBlueGreenDuration_AutoPromotion(t *testing.T) {
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy").
 		UpdateSpec().
-		WaitForRolloutStatus("Healthy", 10*time.Second).
+		WaitForRolloutStatus("Healthy").
 		Then().
 		Assert(func(t *fixtures.Then) {
 			ro := t.GetRollout()

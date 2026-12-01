@@ -152,6 +152,10 @@ spec:
 // `get rollout`, `status` and `list rollouts` of a Rollout that the controller
 // has brought up, and of a name that is not there.
 func TestPluginBinaryShowsARollout(t *testing.T) {
+	// A line that client-go logs for a watch of an informer that is stopped while it is open: the
+	// commands stop their informers when they are done, and a watch that is being opened then ends
+	// with this line on stderr, at times.
+	cancelledWatchLines := regexp.MustCompile(`(?m)^time="[^"]*" level=error msg="Failed to watch" error="[^\n]*: context canceled"[^\n]*\n`)
 	s := fixtures.New(t)
 	s.Given().HealthyRollout(pluginBinaryRollout)
 
@@ -179,7 +183,9 @@ func TestPluginBinaryShowsARollout(t *testing.T) {
 		stdout, stderr, exitCode = runPluginBinary(s, args...)
 		assert.Equal(t, 0, exitCode, "%v, stderr: %s", args, stderr)
 		assert.Equal(t, "Healthy\n", stdout, "%v", args)
-		assert.Empty(t, stderr, "%v", args)
+		// What the code does: see cancelledWatchLines. Seen after "status" with its watch in fork
+		// run 46624823487 (Kubernetes 1.35).
+		assert.Empty(t, cancelledWatchLines.ReplaceAllString(stderr, ""), "%v", args)
 	}
 
 	// list rollouts: the header and the line of the Rollout.
@@ -192,8 +198,6 @@ func TestPluginBinaryShowsARollout(t *testing.T) {
 	// A name that is not there: nothing on stdout, the error of the API server after "Error:", and
 	// an exit code that is not 0. With a watch too: the commands end, they do not wait for the name.
 	const notFound = "Error: rollout.argoproj.io \"does-not-exist\" not found\n"
-	// A line that client-go logs for a watch of an informer that is stopped while it is open.
-	cancelledWatchLines := regexp.MustCompile(`(?m)^time="[^"]*" level=error msg="Failed to watch" error="[^\n]*: context canceled"[^\n]*\n`)
 	for _, args := range [][]string{
 		{"get", "rollout", "does-not-exist"},
 		{"get", "rollout", "does-not-exist", "--watch"},

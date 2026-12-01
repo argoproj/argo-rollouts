@@ -157,6 +157,13 @@ TestCanaryDuration_Retry: >-
   46463007124 (Kubernetes 1.34) that took a little over ten seconds: the dump
   printed at the failure shows the Rollout Paused with a canary pod ten
   seconds old. The assertions are unchanged.
+TestBlueGreenDuration_AutoPromotion: >-
+  The wait for Healthy after the update no longer has a bound of ten seconds of
+  its own; it has the bound every wait has. In those ten seconds the new pod
+  has to start and be ready and the two seconds of autoPromotionSeconds have to
+  pass; in fork run 46624823487 (Kubernetes 1.34, with the 48 RolloutPlugin
+  tests running beside it) that took longer. A Rollout that is never promoted
+  still fails the wait. The assertions are unchanged.
 TestCanaryScaleDownDelay: >-
   After the update to revision 3 and the wait for Healthy, a wait was added
   for the ReplicaSet of revision 1 to be scaled to zero, in front of the

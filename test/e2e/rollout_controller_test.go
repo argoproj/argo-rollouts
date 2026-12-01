@@ -921,10 +921,14 @@ func rcEphemeralMetadataPutBack(t *testing.T, name, strategy, more string) {
 	require.Len(t, pods, 2)
 	changed, other := pods[0].Name, pods[1].Name
 
-	w.PatchPod(changed, `{"metadata":{"labels":{"role":"canary"}}}`)
-	require.Equal(t, "canary", role(w.PodNamed(changed)))
+	// The fault is in place, and the writes counted, before the label is
+	// changed: a reconcile that starts between the two would otherwise send
+	// its update before the fault and be recorded after the count (fork run
+	// 46624823487: no hit, one update that went through).
 	conflict := s.FailControllerCalls(fixtures.Fault{Verb: "update", Resource: "pods", Status: http.StatusConflict, Times: 1})
 	writes := len(s.ControllerWrites())
+	w.PatchPod(changed, `{"metadata":{"labels":{"role":"canary"}}}`)
+	require.Equal(t, "canary", role(w.PodNamed(changed)))
 	// The controller does not watch pods: something else has to make it
 	// look.
 	w.PokeRollout()
