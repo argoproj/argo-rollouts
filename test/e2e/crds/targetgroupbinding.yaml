@@ -1,0 +1,29 @@
+# The TargetGroupBinding of the AWS Load Balancer Controller at
+# elbv2.k8s.aws/v1beta1, the group and version Argo Rollouts asks for unless
+# the controller is started with --aws-target-group-binding-api-version.
+#
+# This is not the CRD of the AWS Load Balancer Controller. It is written by
+# hand and has no schema: the API server stores whatever it is given. Nothing
+# in the e2e cluster acts on a TargetGroupBinding; the tests need a place to
+# keep them. Argo Rollouts reads spec.targetGroupARN, spec.targetType and
+# spec.serviceRef.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: targetgroupbindings.elbv2.k8s.aws
+spec:
+  group: elbv2.k8s.aws
+  scope: Namespaced
+  names:
+    kind: TargetGroupBinding
+    listKind: TargetGroupBindingList
+    plural: targetgroupbindings
+    singular: targetgroupbinding
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

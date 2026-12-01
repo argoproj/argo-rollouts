@@ -3857,10 +3857,10 @@ utils/analysis:
   TestTerminateRun:
     covered: test/e2e:TestExperimentTerminate, test/e2e:TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns, test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
     note: >-
-      The old test asserted that TerminateRun sends the merge patch
-      {"spec":{"terminate":true}} for the name it is given. Its reactor
-      answered every patch with the run unchanged, so it did not show what
-      the patch does. TerminateRun has one caller, the Experiment controller
+      The old test asserted that TerminateRun sends the bytes
+      {"spec":{"terminate":true}} in a patch; its reactor looked neither at
+      the name nor at the type of the patch, and answered every patch with
+      the run unchanged, so it did not show what the patch does. TerminateRun has one caller, the Experiment controller
       telling the runs of an Experiment that is ending to terminate. In
       TestExperimentTerminate the run, not told to terminate before, has
       spec.terminate true once the Experiment is told to end; in
@@ -3999,10 +3999,10 @@ utils/experiment:
   TestTerminate:
     covered: test/e2e:TestRolloutExperimentsEndWhenTheCanaryMovesOn, test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
     note: >-
-      The old test asserted that Terminate sends the merge patch
-      {"spec":{"terminate":true}} for the name it is given. Its reactor
-      answered every patch with the Experiment unchanged, so it did not show
-      what the patch does. Terminate has one caller, the Rollout controller
+      The old test asserted that Terminate sends the bytes
+      {"spec":{"terminate":true}} in a patch; its reactor looked neither at
+      the name nor at the type of the patch, and answered every patch with
+      the Experiment unchanged, so it did not show what the patch does. Terminate has one caller, the Rollout controller
       cancelling Experiments (rollout/experiment.go, cancelExperiments). In
       TestRolloutExperimentsEndWhenTheCanaryMovesOn another Experiment that
       the Rollout controls gets spec.terminate true while the one of the step
@@ -4337,6 +4337,7 @@ utils/ingress:
       Stays as it was. The table asserts the error text, which it did not,
       for the zero mode and an unknown one.
   Test_IngressWrapPatch:
+    scenario: test/e2e:TestIngressWrapperAnswersWithTheIngressAsStored
     covered: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterWriteThatIsRefused, test/e2e:TestALBIngressPatchIsTriedAgain
     note: >-
       The networking/v1 subtests: a patch through the wrapper reaches the
@@ -4345,23 +4346,33 @@ utils/ingress:
       e2e test); a patch that fails is an error (refused with 403 in the
       second, with the router's error text; refused with 500 for the
       controller's ALB router in the third, which needs the controller in
-      the test process). Not kept: that the wrapper returns the server's
-      answer wrapped (no router reads it) and the NotFound of an Ingress that
-      is not there (the e2e errors are refusals). The extensions/v1beta1
+      the test process). That the wrapper returns the server's answer
+      wrapped, and for an Ingress that is not there the NotFound and no
+      Ingress, is the scenario, which calls the wrapper itself (independent
+      review A). The extensions/v1beta1
       subtests (#3 and #4) are kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
   Test_IngressWrapUpdate:
+    scenario: test/e2e:TestIngressWrapperAnswersWithTheIngressAsStored
     covered: test/e2e:TestIngressALBResetWhenItsRolloutIsGone
     unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
     note: >-
       The networking/v1 update (#1): the ingress controller updates an ALB
       Ingress through the wrapper, and the stored Ingress has the reset
-      action and no managed annotation. The undefined mode (#5) is in the
-      table, with its error text. Kept by no test: the extensions/v1beta1
-      update (#3), and the two subtests that gave the wrapper an Ingress of
-      the other mode (#2 and #4), a call the product never makes, which the
-      fake answered with an error and a real client answers with a nil
-      dereference: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
+      action and no managed annotation. The Ingress the update returns, and
+      an update that the API server refuses (409 for a stale
+      resourceVersion: the error and no Ingress), are the scenario, which
+      calls the wrapper itself (independent review A). The undefined mode
+      (#5) is in the table, with its error text. Kept by no test: #2, which
+      gave a networking/v1 wrapper an Ingress of the other mode, a call the
+      product never makes; the fake answered it with an error, a real client
+      with a nil dereference, so there is nothing of the product to keep.
+      Also kept by no test: the extensions/v1beta1 update (#3 and #4): the
+      maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1
+      Ingress API is served by no supported Kubernetes version; patchLegacy,
+      legacyUpdate, getLegacy and createLegacy are tested by nothing
+      afterwards.
   Test_IngressWrapGet:
+    scenario: test/e2e:TestIngressWrapperAnswersWithTheIngressAsStored
     covered: test/e2e:TestNginxRouterPatchesACanaryIngressThatItsCacheDoesNotHave
     unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
     note: >-
@@ -4369,8 +4380,9 @@ utils/ingress:
       router reads the canary Ingress from the API server through the
       wrapper's Get and patches that Ingress (the same UID); a Get that the
       API server refuses is the router's error "error retrieving canary
-      ingress ... from api: ... forbidden". Not kept: the NotFound of an
-      Ingress that is not there. The undefined mode (#5) is in the table,
+      ingress ... from api: ... forbidden". The Ingress the Get returns, and
+      for an Ingress that is not there the NotFound and no Ingress, are the
+      scenario (independent review A). The undefined mode (#5) is in the table,
       with its error text. The extensions/v1beta1 subtests (#3 and #4) are
       kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
   Test_IngressWrapGetCached:
@@ -4382,6 +4394,7 @@ utils/ingress:
       The new table asserts the whole Ingress, the lister's error text and
       the namespace asked for, in both modes.
   Test_IngressWrapCreate:
+    scenario: test/e2e:TestIngressWrapperAnswersWithTheIngressAsStored
     covered: test/e2e:TestNginxRouterMakesAndPatchesItsCanaryIngress, test/e2e:TestNginxRouterPatchesACanaryIngressThatItsCacheDoesNotHave, test/e2e:TestNginxRouterWriteThatIsRefused, test/e2e:TestNginxCanaryIngressCreateIsTriedAgain
     unit: utils/ingress:TestWhatAWrapperOfNoModeDoes
     note: >-
@@ -4392,8 +4405,10 @@ utils/ingress:
       wrapper passes the error on as it is (second); a create refused with
       403 is the router's error with the refusal in it (third); one refused
       with 500 for the controller is tried again (fourth, which needs the
-      controller in the test process). Not kept: a create in another
-      namespace than the Ingress's (the routers create in the Rollout's).
+      controller in the test process). The Ingress the create returns, with
+      its name and namespace as stored, and a create of a name that is taken
+      (the 409 and no Ingress) are the scenario, which calls the wrapper
+      itself (independent review A; the router drops what create returns).
       The undefined mode (#5) is in the table, with its error text. The
       extensions/v1beta1 subtests (#3 and #4) are kept by no test: the maintainer accepted dropping them on 2026-12-01: the extensions/v1beta1 Ingress API is served by no supported Kubernetes version; patchLegacy, legacyUpdate, getLegacy and createLegacy are tested by nothing afterwards.
   Test_IngressWrapHasSynced:
@@ -4462,7 +4477,10 @@ utils/plugin:
       for a ConfigMap that is not there makes the config of an empty
       ConfigMap, which is the same empty config; the NotFound branch of
       InitializeConfig is in no test now (it was in no e2e test before
-      either). The test undoes the config of the process when it ends, so
+      either). The read of the header Secret through the client, which is
+      the function downloadPlugins is given by default, is in no test, and
+      no e2e test names a plugin with headersFrom (independent review A).
+      The test undoes the config of the process when it ends, so
       it no longer fails when TestGetPluginInfo runs first. The new table
       asserts what the old subtests accepted as any error, with its text,
       and what they did not look at: the headers the downloader receives,
@@ -4984,8 +5002,8 @@ utils/aws:
   TestGetTargetGroupHealth:
     unit: utils/aws:TestGetTargetGroupHealth
   TestGetTargetGroupBindingsByService:
-    unit: utils/aws:TestTargetGroupBindingsOfAService
-    covered: rollout:TestTargetGroupReadsAskTheCluster
+    unit: utils/aws:TestTargetGroupBindingsOfAService, rollout:TestTargetGroupReadsAskTheCluster
+    scenario: test/e2e:TestTargetGroupBindingsOfAServiceAreReadFromTheCluster
     note: >-
       Which of the listed TargetGroupBindings are those of the Service is now
       targetGroupBindingsOfService, a function of the items and the Service,
@@ -4996,10 +5014,17 @@ utils/aws:
       port that has only a name, a port number written as text, two ports of
       the same number, the order, none, and a binding that does not decode,
       which fails the call for every Service of the namespace (pinned). The
-      LIST in the namespace of the Service at the configured API version is
-      asserted by the covered test. Not asserted any more: the decoding of
-      what an API server answers to the LIST; CI has no TargetGroupBinding
-      CRD.
+      URL of the LIST (the namespace of the Service, the configured API
+      version) and a failed LIST handed on are in
+      rollout:TestTargetGroupReadsAskTheCluster, on a transport that records
+      the request and answers with an error. That the items the API server
+      lists are the ones filtered and returned, decoded, is the component
+      test, on a hand-written TargetGroupBinding CRD
+      (test/e2e/crds/targetgroupbinding.yaml): five bindings, three of the
+      Service, by number, by name and without a target type, in the order
+      listed; none for a Service of another namespace; a LIST refused with
+      403 is the error and nothing (independent review A: nothing asserted
+      the success path of the LIST before).
   TestVerifyTargetGroupBindingIgnoreInstanceMode:
     unit: utils/aws:TestVerifyTargetGroupBindingIgnoreInstanceMode
   TestVerifyTargetGroupBinding:
