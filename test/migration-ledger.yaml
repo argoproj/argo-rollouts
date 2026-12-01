@@ -3796,3 +3796,342 @@ pkg/kubectl-argo-rollouts/viewcontroller:
       One callback at least, in the old test. Here one with the Experiment as
       it is and a second one after its phase changed, and Run returns when its
       context ends.
+
+utils/analysis:
+  # utils/analysis/factory_test.go
+  TestBuildArgumentsForRolloutAnalysisRun:
+    unit: utils/analysis:TestBuildArgumentsForRolloutAnalysisRun
+  TestPrePromotionLabels:
+    unit: utils/analysis:TestPrePromotionLabels
+  TestPostPromotionLabels:
+    unit: utils/analysis:TestPostPromotionLabels
+  TestStepLabels:
+    unit: utils/analysis:TestStepLabels
+  TestBackgroundLabels:
+    unit: utils/analysis:TestBackgroundLabels
+  TestValidateMetrics:
+    unit: utils/analysis:TestValidateMetrics
+  TestResolveMetricArgs:
+    unit: utils/analysis:TestResolveMetricArgs
+  TestResolveMetricArgsWithQuotes:
+    unit: utils/analysis:TestResolveMetricArgsWithQuotes
+  Test_extractValueFromRollout:
+    unit: utils/analysis:Test_extractValueFromRollout
+  # utils/analysis/filter_test.go
+  TestGetCurrentAnalysisRunByKind:
+    unit: utils/analysis:TestGetCurrentAnalysisRunByKind
+  TestFilterCurrentRolloutAnalysisRuns:
+    unit: utils/analysis:TestFilterCurrentRolloutAnalysisRuns
+  TestFilterAnalysisRunsByName:
+    unit: utils/analysis:TestFilterAnalysisRunsByName
+  TestFilterAnalysisRunsByRolloutType:
+    unit: utils/analysis:TestFilterAnalysisRunsByRolloutType
+  TestFilterAnalysisRunsToDelete:
+    unit: utils/analysis:TestFilterAnalysisRunsToDelete
+  TestFilterAnalysisRunsToDeleteByLimit:
+    unit: utils/analysis:TestFilterAnalysisRunsToDeleteByLimit
+  TestSortAnalysisRunByPodHash:
+    unit: utils/analysis:TestSortAnalysisRunByPodHash
+  # utils/analysis/helpers_test.go
+  TestIsWorst:
+    unit: utils/analysis:TestIsWorst
+  TestWorst:
+    dropped: >-
+      The function it tests had no caller in the repository (since it was
+      added in 6278c47a, 2019-10-28: no commit ever added a call of it); the
+      maintainer had the function deleted with this test.
+  TestIsFastFailTerminating:
+    unit: utils/analysis:TestIsFastFailTerminating
+  TestGetResult:
+    unit: utils/analysis:TestGetResult
+  TestSetResult:
+    unit: utils/analysis:TestSetResult
+  TestMetricCompleted:
+    unit: utils/analysis:TestMetricCompleted
+  TestLastMeasurement:
+    unit: utils/analysis:TestLastMeasurement
+  TestArrayMeasurement:
+    unit: utils/analysis:TestArrayMeasurement
+  TestIsTerminating:
+    unit: utils/analysis:TestIsTerminating
+  TestTerminateRun:
+    covered: test/e2e:TestExperimentTerminate, test/e2e:TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns, test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
+    note: >-
+      The old test asserted that TerminateRun sends the merge patch
+      {"spec":{"terminate":true}} for the name it is given. Its reactor
+      answered every patch with the run unchanged, so it did not show what
+      the patch does. TerminateRun has one caller, the Experiment controller
+      telling the runs of an Experiment that is ending to terminate. In
+      TestExperimentTerminate the run, not told to terminate before, has
+      spec.terminate true once the Experiment is told to end; in
+      TestExperimentRequiredAnalysisSucceedsWhileAnotherRuns the run that is
+      not required has it once the required one has succeeded.
+      TestPluginCommandsPatchExperimentsAndAnalysisRuns sends the same bytes
+      as a merge patch to a real AnalysisRun, from the plugin's terminate
+      command and not from TerminateRun, and shows what they do: spec.terminate
+      becomes true, and the rest of the spec and the status are kept.
+  TestIsSemanticallyEqual:
+    unit: utils/analysis:TestIsSemanticallyEqual
+  TestCreateWithCollisionCounterNoController:
+    unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    note: >-
+      The row "a run without an owner reference is refused before any call",
+      which also asserts that no call is made, and the row "a run whose owner
+      reference is not a controller reference is refused before any call".
+      The table calls createWithCollisionCounter, which holds the loop that
+      was the body of CreateWithCollisionCounter; the exported function now
+      only hands it the client's create and get. Both callers in the product
+      set a controller reference, so no test on a cluster can reach this.
+  TestCreateWithCollisionCounterError:
+    unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    covered: test/e2e:TestExperimentAnalysisRunCreateError
+    note: >-
+      The row "a create that fails other than with AlreadyExists returns its
+      error, and nothing is read"; the old test did not assert that no get
+      follows. The row "the create of foo.1 fails other than with
+      AlreadyExists: its error, and nothing more" is the same after a
+      collision. On a cluster, TestExperimentAnalysisRunCreateError makes the
+      API server refuse the controller's create of analysisruns with a 500:
+      the analysis and the Experiment are in Error with the message, and no
+      run exists. It needs the controller in the test process, so the job
+      with an external controller skips it.
+  TestCreateWithCollisionCounterStillRunning:
+    unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    covered: test/e2e:TestExperimentAdoptsAnalysisRun, test/e2e:TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
+    note: >-
+      The row "the name is taken by an equal run of the same owner that has no
+      phase yet: that run, and no second create". The old test compared the
+      name only, and seeded the very run it passed in; the row compares the
+      whole run returned (the stored one, with its UID) and the calls, create
+      and get and no second create. The rows "... that is Running: that run,
+      and no second create" and "foo has ended and foo.1 is an equal run of
+      the same owner that is Running: foo.1, and no third create" are the
+      same decision, and the rows with another owner of the same name, no
+      controller, an owner that does not control, another metric or another
+      argument value are where it is not taken. On a cluster,
+      TestExperimentAdoptsAnalysisRun has a run of the Experiment's name
+      already there: it is the only run and keeps its UID.
+      TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed has the
+      controller's create answered 409 and the run taken back, created
+      once; it needs the controller in the test process.
+  TestCreateWithCollisionCounter:
+    unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    covered: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
+    note: >-
+      The row "the name is taken by an equal run of the same owner that
+      Failed: the run is created as foo.1", with the calls (create foo, get
+      foo, create foo.1); the old test compared the name only. The rows for
+      Successful, Error and Inconclusive, and "foo and foo.1 are taken by
+      runs that have ended: the run is created as foo.2", which nothing
+      showed before. On a cluster, TestRolloutAnalysisRunsFollowTheCanary
+      retries an aborted Rollout after its runs have ended: the new runs are
+      named .1, run, and every run exists once.
+  TestFlattenTemplates:
+    unit: utils/analysis:TestFlattenTemplates
+  TestNewAnalysisRunFromTemplates:
+    unit: utils/analysis:TestNewAnalysisRunFromTemplates
+  TestMergeArgs:
+    unit: utils/analysis:TestMergeArgs
+  TestNewAnalysisRunFromUnstructured:
+    unit: utils/analysis:TestNewAnalysisRunFromUnstructured
+  TestCompatibilityNewAnalysisRunFromTemplate:
+    unit: utils/analysis:TestCompatibilityNewAnalysisRunFromTemplate
+  TestCompatibilityNewAnalysisRunFromClusterTemplate:
+    unit: utils/analysis:TestCompatibilityNewAnalysisRunFromClusterTemplate
+  TestGetInstanceID:
+    unit: utils/analysis:TestGetInstanceID
+  TestGetDryRunMetrics:
+    unit: utils/analysis:TestGetDryRunMetrics, utils/analysis:TestMetricNameRuleMatches, utils/analysis:TestWildcardRuleNamesEveryMetric
+    note: >-
+      The test stays as it is. The other two came after the baseline, with
+      the fix that makes "*" alone name every metric (e8e0759b); they use no
+      fake and stay.
+  TestGetMeasurementRetentionMetrics:
+    unit: utils/analysis:TestGetMeasurementRetentionMetrics, utils/analysis:TestMetricNameRuleMatches, utils/analysis:TestWildcardRuleNamesEveryMetric
+    note: As the row of TestGetDryRunMetrics.
+  TestAnalysisTemplateFiltering:
+    unit: utils/analysis:TestAnalysisTemplateFiltering
+
+utils/experiment:
+  # utils/experiment/experiment_test.go
+  TestGetRolloutOwnerRef:
+    unit: utils/experiment:TestGetRolloutOwnerRef
+  TestHasFinished:
+    unit: utils/experiment:TestHasFinished
+  TestCalculateTemplateReplicasCount:
+    unit: utils/experiment:TestCalculateTemplateReplicasCount
+  TestPassedDurations:
+    unit: utils/experiment:TestPassedDurations, utils/experiment:TestPassedDurationsOfAnExperiment
+    note: >-
+      The test stays as it is. TestPassedDurationsOfAnExperiment, which is
+      new, has its rows with the time left, which it did not read, and the
+      row it is named for and did not reach: an Experiment that is available
+      and whose duration does not parse (its "1s-typo" row has an Experiment
+      that is not available, and returns before the parse). That row is
+      marked "What the code does.".
+  TestGetTemplateStatusMapping:
+    unit: utils/experiment:TestGetTemplateStatusMapping
+  TestReplicaSetNameFromExperiment:
+    dropped: >-
+      The function it tests had no caller in the repository (since 6cf4f210,
+      2019-09-27, which added ReplicasetNameFromExperiment and
+      GetCollisionCountForTemplate to utils/experiment without one; their
+      last caller had been removed in 98f1bdba, 2019-07-22); the maintainer
+      had the function deleted with this test.
+  TestExperimentByCreationTimestamp:
+    unit: utils/experiment:TestExperimentByCreationTimestamp
+  TestIsTerminating:
+    unit: utils/experiment:TestIsTerminating
+  TestGetAnalysisRunStatus:
+    unit: utils/experiment:TestGetAnalysisRunStatus
+  TestGetTemplateStatus:
+    unit: utils/experiment:TestGetTemplateStatus
+  TestSetTemplateStatus:
+    unit: utils/experiment:TestSetTemplateStatus
+  TestSetAnalysisStatus:
+    unit: utils/experiment:TestSetAnalysisStatus
+  TestTemplateIsWorse:
+    unit: utils/experiment:TestTemplateIsWorse
+  TestWorse:
+    unit: utils/experiment:TestWorse
+  TestTerminate:
+    covered: test/e2e:TestRolloutExperimentsEndWhenTheCanaryMovesOn, test/e2e:TestPluginCommandsPatchExperimentsAndAnalysisRuns
+    note: >-
+      The old test asserted that Terminate sends the merge patch
+      {"spec":{"terminate":true}} for the name it is given. Its reactor
+      answered every patch with the Experiment unchanged, so it did not show
+      what the patch does. Terminate has one caller, the Rollout controller
+      cancelling Experiments (rollout/experiment.go, cancelExperiments). In
+      TestRolloutExperimentsEndWhenTheCanaryMovesOn another Experiment that
+      the Rollout controls gets spec.terminate true while the one of the step
+      does not, and the one of the step gets it after a promotion and after
+      an abort. TestPluginCommandsPatchExperimentsAndAnalysisRuns sends the
+      same bytes as a merge patch to a real Experiment, from the plugin's
+      terminate command and not from Terminate, and shows that
+      spec.terminate becomes true and the rest of the spec is kept.
+  TestIsSemanticallyEqual:
+    unit: utils/experiment:TestIsSemanticallyEqual
+  TestRequiredAnalysisRunsSuccessful:
+    unit: utils/experiment:TestRequiredAnalysisRunsSuccessful
+  TestHasRequiredAnalysisRuns:
+    unit: utils/experiment:TestHasRequiredAnalysisRuns
+  # utils/experiment/filter_test.go
+  TestGetExperiments:
+    unit: utils/experiment:TestGetExperiments
+  TestSortExperimentsByPodHash:
+    unit: utils/experiment:TestSortExperimentsByPodHash
+  TestFilterExperimentsToDelete:
+    unit: utils/experiment:TestFilterExperimentsToDelete
+  TestFilterExperimentsToDeleteByLimit:
+    unit: utils/experiment:TestFilterExperimentsToDeleteByLimit
+
+utils/controller:
+  # utils/controller/controller_test.go
+  TestProcessNextWorkItemHandlePanic:
+    unit: utils/controller:TestProcessNextWorkItemHandlePanic, utils/controller:TestWhatTheWorkerDoesWithAnItem
+    note: >-
+      The test stays as it is; it asserts that the worker goes on. The row "a
+      sync that panics: as a sync that fails" of the new table also asserts
+      what becomes of the key: the error is handled and counted, and the key
+      is added back rate-limited.
+  TestProcessNextWorkItemShutDownQueue:
+    unit: utils/controller:TestProcessNextWorkItemShutDownQueue
+  TestProcessNextWorkItemNoTStringKey:
+    unit: utils/controller:TestProcessNextWorkItemNoTStringKey, utils/controller:TestWhatTheWorkerDoesWithAnItem
+    note: >-
+      The test stays as it is. The row "an item that is not a string" of the
+      new table also asserts the error handled and that the item does not
+      come back.
+  TestProcessNextWorkItemNoValidKey:
+    unit: utils/controller:TestProcessNextWorkItemNoValidKey, utils/controller:TestWhatTheWorkerDoesWithAnItem
+    note: >-
+      The test stays as it is. It is named for an invalid key and uses
+      "invalid.key", which is a valid key without a namespace: the handler is
+      called with it (the row "a key without a namespace" of the new table).
+      The row "a key with two slashes" has a key that
+      cache.SplitMetaNamespaceKey refuses, which no test had: the handler is
+      not called, the error is handled and not counted, and the key is not
+      added back.
+  TestProcessNextWorkItemNormalSync:
+    unit: utils/controller:TestProcessNextWorkItemNormalSync, utils/controller:TestProcessNextWorkItemLooksAgainAfterARecovery, utils/controller:TestProcessNextWorkItemNoExtraSyncWithoutAStreak
+    note: >-
+      The test stays as it is. The other two came after the baseline, with
+      the fix that has a key looked at again after a successful sync that
+      ends a long streak of retries (086a0d9d); they use no fake and stay.
+  TestProcessNextWorkItemStaleCache:
+    unit: utils/controller:TestProcessNextWorkItemStaleCache
+  TestProcessNextWorkItemSyncHandlerReturnError:
+    unit: utils/controller:TestProcessNextWorkItemSyncHandlerReturnError, utils/controller:TestProcessNextWorkItemSyncErrorWithoutMetricsServer, utils/controller:TestWhatTheWorkerDoesWithAnItem
+    note: >-
+      The test stays as it is; it asserts that the worker goes on.
+      TestProcessNextWorkItemSyncErrorWithoutMetricsServer came after the
+      baseline (d1c5140c), for the crash on a sync error of a worker without
+      a metrics server that da8eef0c fixed; it uses no fake and stays. The row "a
+      sync that fails" of the new table also asserts the error handled, the
+      error metric counted and the key added back rate-limited, and the row
+      "a sync that finds nothing" the NotFound that is counted and forgotten.
+  TestEnqueue:
+    unit: utils/controller:TestEnqueue
+  TestEnqueueInvalidObj:
+    unit: utils/controller:TestEnqueueInvalidObj
+  TestEnqueueAfter:
+    unit: utils/controller:TestEnqueueAfter
+  TestEnqueueString:
+    unit: utils/controller:TestEnqueueString
+  TestEnqueueAfterInvalidObj:
+    unit: utils/controller:TestEnqueueAfterInvalidObj
+  TestEnqueueRateLimited:
+    unit: utils/controller:TestEnqueueRateLimited
+  TestEnqueueRateLimitedInvalidObject:
+    unit: utils/controller:TestEnqueueRateLimitedInvalidObject
+  TestEnqueueParentObjectInvalidObject:
+    unit: utils/controller:TestEnqueueParentObjectInvalidObject
+  TestEnqueueParentObjectInvalidTombstoneObject:
+    unit: utils/controller:TestEnqueueParentObjectInvalidTombstoneObject
+  TestEnqueueParentObjectNoOwner:
+    unit: utils/controller:TestEnqueueParentObjectNoOwner
+  TestEnqueueParentObjectDifferentOwnerKind:
+    unit: utils/controller:TestEnqueueParentObjectDifferentOwnerKind
+  TestEnqueueParentObjectOtherOwnerTypes:
+    unit: utils/controller:TestEnqueueParentObjectOtherOwnerTypes
+  TestEnqueueParentObjectEnqueueExperiment:
+    unit: utils/controller:TestEnqueueParentObjectEnqueueExperiment
+    note: >-
+      The body is as it was but for the three lines that built a fake
+      argoproj clientset, an informer on it and put the Experiment into the
+      informer's indexer, which nothing read: EnqueueParentObject reads no
+      lister.
+  TestEnqueueParentObjectEnqueueRollout:
+    unit: utils/controller:TestEnqueueParentObjectEnqueueRollout
+    note: >-
+      The body is as it was but for the three lines that built a fake
+      argoproj clientset, an informer on it and put the Rollout into the
+      informer's indexer, which nothing read.
+  TestEnqueueParentObjectRecoverTombstoneObject:
+    unit: utils/controller:TestEnqueueParentObjectRecoverTombstoneObject
+    note: >-
+      The body is as it was but for the three lines that built a fake
+      argoproj clientset, an informer on it and put the Experiment into the
+      informer's indexer, which nothing read.
+  TestInstanceIDRequirement:
+    unit: utils/controller:TestInstanceIDRequirement
+  TestWatchResourceNotFound:
+    dropped: >-
+      The function it tests had no caller in the repository (since 9be76fc3,
+      2020-08-27, which removed the last call of
+      WatchResourceWithExponentialBackoff, the only caller of WatchResource);
+      the maintainer had the function deleted with this test.
+  TestWatchResourceHandleStop:
+    dropped: >-
+      The function it tests had no caller in the repository (since 9be76fc3,
+      2020-08-27, which removed the last call of
+      WatchResourceWithExponentialBackoff, the only caller of WatchResource);
+      the maintainer had the function deleted with this test.
+  TestProcessNextWatchObj:
+    dropped: >-
+      The function it tests had no caller in the repository (since 9be76fc3,
+      2020-08-27, which removed the last call of
+      WatchResourceWithExponentialBackoff; processNextWatchObj is called only
+      by WatchResource, and WatchResource only by
+      WatchResourceWithExponentialBackoff); the maintainer had the function
+      deleted with this test.

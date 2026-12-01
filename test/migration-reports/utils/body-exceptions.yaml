@@ -1,0 +1,27 @@
+# Unit tests under utils/ -> reason their body is allowed to differ from the
+# baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir utils -renames "" \
+#     -exceptions test/migration-reports/utils/body-exceptions.yaml
+# An entry names its test by directory and name. An entry whose test no longer
+# differs is reported as stale.
+#
+# utils/controller: three tests keep their names and their assertions. Each
+# built a fake argoproj clientset and an informer whose indexer nothing read:
+# EnqueueParentObject reads no lister. Nothing else in their bodies changed.
+
+utils/controller:TestEnqueueParentObjectEnqueueExperiment: >-
+  The three lines that built a fake argoproj clientset with the Experiment, an
+  informer factory on it, and added the Experiment to the informer's indexer
+  are gone. Nothing read that indexer: EnqueueParentObject takes the owner
+  from the object's owner references and reads no lister. The blank line that
+  followed them stays; every other line is as it was.
+utils/controller:TestEnqueueParentObjectEnqueueRollout: >-
+  The three lines that built a fake argoproj clientset with the Rollout, an
+  informer factory on it, and added the Rollout to the informer's indexer are
+  gone, as in TestEnqueueParentObjectEnqueueExperiment. Every other line is as
+  it was.
+utils/controller:TestEnqueueParentObjectRecoverTombstoneObject: >-
+  The three lines that built a fake argoproj clientset with the Experiment, an
+  informer factory on it, and added the Experiment to the informer's indexer
+  are gone, as in TestEnqueueParentObjectEnqueueExperiment. Every other line
+  is as it was.

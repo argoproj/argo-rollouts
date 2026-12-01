@@ -193,6 +193,16 @@ jobs:
         run: >-
           go run ./hack/testmigration bodydiff -base "$BASELINE" -dir pkg/kubectl-argo-rollouts -renames ""
           -exceptions test/migration-reports/kubectl-plugin/body-exceptions.yaml
+      # The unit tests under utils/, metricproviders/ and server/ that stay:
+      # those that lost a fake they did not need are listed.
+      - name: No unit test body under utils/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir utils -renames ""
+          -exceptions test/migration-reports/utils/body-exceptions.yaml
+      - name: No unit test body under metricproviders/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir metricproviders -renames "" -exceptions ""
+      - name: No unit test body of server/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir server -renames "" -exceptions ""
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows
