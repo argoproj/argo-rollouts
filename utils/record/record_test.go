@@ -26,11 +26,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes/fake"
 	k8srecord "k8s.io/client-go/tools/record"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	argofake "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	argoinformersfactory "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	argoinformers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
@@ -390,11 +388,9 @@ func TestSendNotificationsWhenConditionTime(t *testing.T) {
 			},
 		}
 
-		k8sClient := fake.NewSimpleClientset()
-		sharedInformers := informers.NewSharedInformerFactory(k8sClient, 0)
+		sharedInformers := informers.NewSharedInformerFactory(nil, 0)
 
-		f := argofake.NewSimpleClientset()
-		rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+		rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 		arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 
 		cmInformer := sharedInformers.Core().V1().ConfigMaps().Informer()
@@ -436,15 +432,13 @@ func TestSendNotificationsWhenConditionTime(t *testing.T) {
 			},
 		}
 
-		k8sClient := fake.NewSimpleClientset()
-		sharedInformers := informers.NewSharedInformerFactory(k8sClient, 0)
+		sharedInformers := informers.NewSharedInformerFactory(nil, 0)
 		cmInformer := sharedInformers.Core().V1().ConfigMaps().Informer()
 		secretInformer := sharedInformers.Core().V1().Secrets().Informer()
 
 		secretInformer.GetIndexer().Add(secret)
 		cmInformer.GetIndexer().Add(cm)
-		f := argofake.NewSimpleClientset()
-		rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+		rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 		arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 
 		apiFactory := notificationapi.NewFactory(NewAPIFactorySettings(arInformer), defaults.Namespace(), secretInformer, cmInformer)
@@ -648,8 +642,7 @@ func TestSendNotificationsNoTrigger(t *testing.T) {
 }
 
 func createAnalysisRunInformer(ars []*v1alpha1.AnalysisRun) argoinformers.AnalysisRunInformer {
-	f := argofake.NewSimpleClientset()
-	rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+	rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 	arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 	for _, ar := range ars {
 		_ = arInformer.Informer().GetStore().Add(ar)
