@@ -685,3 +685,61 @@ in the `killmatrix` baseline. Four of them make a command panic, and
 | `plg-37-namespace-lookup-crashes-on-success` | `pkg/kubectl-argo-rollouts/options/options.go` | Every command that needs the namespace crashes when the namespace can be read, and goes on with an empty one when it cannot. |
 | `plg-38-experiment-completion-offers-rollouts` | `pkg/kubectl-argo-rollouts/util/completion/completion.go` | Shell completion of an experiment name offers the names of the Rollouts. |
 | `plg-40-missing-rollout-is-no-error` | `pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go` | get rollout and status for a rollout that does not exist do not say that it is not found: without a watch they crash, and with one they wait for ever and show nothing. |
+
+## The patches for utils, the metric providers and the dashboard server (`p6-*`)
+
+These were written when the unit tests of `utils/*`, `metricproviders/*` and
+`server` that ran on fake clientsets were replaced. They were drawn as the
+ones for the plugin were: 40 blocks of code at random from the 176 blocks
+that the 28 outgoing unit tests execute (seed 20261201; the nine tests that
+go without a replacement, because the code they test is deleted or because
+the maintainer accepted dropping them, were left out of the draw), with one
+mistake written into each by an agent that was given the blocks and not the
+tests. Eight blocks got none: a log line, and switches and returns in the
+Ingress wrapper where nothing else in scope has the type or the value, so
+any change either does not compile or does nothing. That leaves 32 patches;
+the number in a name is the place of its block in the draw, so there is no
+`p6-11`, `p6-25` to `p6-28`, or `p6-31` to `p6-33`.
+
+Each was run against the unit tests that go, against the unit tests that
+remain and on a cluster; the table is in
+`test/migration-reports/phase-6/seeded-bugs.md`. They have no result in the
+`killmatrix` baseline. `p6-16` is the mistake in the wrapper of
+`CreateWithCollisionCounter` that the unit table of `utils/analysis` cannot
+see (its get asks for the first name and not for the numbered one);
+`TestCreateWithCollisionCounterNumbersAndTakesBackRuns` was written for it.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `p6-01-job-id-ignores-errors` | `metricproviders/job/job.go` | After a job measurement ends in Error, the next measurement's job gets the same name as the errored one, so the provider picks up the old job as a duplicate create instead of starting a new one. |
+| `p6-02-job-namespace-check-inverted` | `metricproviders/job/job.go` | Without a configured job namespace, metric jobs are created with no namespace and fail; with one configured, they still go to the AnalysisRun's namespace. |
+| `p6-03-job-labels-from-annotations` | `metricproviders/job/job.go` | The labels set in the metric's job metadata are not put on the job; the job gets the metadata's annotations as labels instead. |
+| `p6-04-run-ignores-custom-kubeconfig` | `metricproviders/job/job.go` | With a custom job kubeconfig, metric jobs carry an owner reference to an AnalysisRun that does not exist in the job's cluster, so that cluster's garbage collector can delete them while they run. |
+| `p6-05-existing-job-get-check-inverted` | `metricproviders/job/job.go` | When the measurement's job already exists (for example after a controller restart), the measurement is marked Error instead of the job being adopted. |
+| `p6-06-job-owner-uid-check-inverted` | `metricproviders/job/job.go` | A job left by an earlier attempt of the same AnalysisRun makes the measurement Error, while a same-named job owned by another run is adopted as this run's. |
+| `p6-07-terminate-default-namespace` | `metricproviders/job/job.go` | Terminating a measurement whose metadata names only the job deletes it from the controller's job namespace instead of the AnalysisRun's, so the job keeps running while the measurement is marked terminated. |
+| `p6-08-job-name-lookup-always-errors` | `metricproviders/job/job.go` | Every job measurement turns to Error with 'job metadata reference missing' on its first resume or terminate, although the job's name was recorded. |
+| `p6-09-job-delete-orphans-pods` | `metricproviders/job/job.go` | Deleting a metric job, on terminate or garbage collection, leaves its pods behind instead of deleting them with the job. |
+| `p6-10-job-delete-notfound-is-error` | `metricproviders/job/job.go` | Terminating or garbage-collecting a job that is already gone fails with a not-found error instead of succeeding. |
+| `p6-12-job-gc-sort-reversed` | `metricproviders/job/job.go` | Job garbage collection deletes the newest jobs of a metric and keeps the oldest ones. |
+| `p6-13-job-gc-limit-compare-inverted` | `metricproviders/job/job.go` | Old metric jobs are never garbage-collected, however many there are beyond the limit. |
+| `p6-14-set-image-swaps-rollout-container` | `server/server.go` | Setting an image through the API server looks for a rollout named after the container, and a container named after the rollout, so the request fails or changes the wrong rollout. |
+| `p6-15-create-closure-uses-base-run` | `utils/analysis/helpers.go` | When an AnalysisRun's name is already taken by a finished or different run, creating the run fails with not found instead of creating it as name.1. |
+| `p6-16-get-closure-uses-base-name` | `utils/analysis/helpers.go` | When the rollout's own running AnalysisRun already exists as name.1 (stale cache), the controller creates another run, name.2, instead of reusing it. |
+| `p6-17-owner-ref-check-inverted` | `utils/analysis/helpers.go` | No AnalysisRun can be created for a rollout or an experiment: every create fails with 'Supplied run does not have an owner reference'. |
+| `p6-18-collision-count-starts-at-zero` | `utils/analysis/helpers.go` | When an AnalysisRun's name is taken, the run is created as name.0 instead of name.1. |
+| `p6-19-already-exists-check-inverted` | `utils/analysis/helpers.go` | When an AnalysisRun's name is already taken, creating the run fails with AlreadyExists instead of reusing the running run or picking a numbered name. |
+| `p6-20-apisix-version-first-part` | `utils/apisix/apisix.go` | APISIX routes are requested at API version 'apisix.apache.org' instead of 'v2', so APISIX traffic routing cannot read or update them. |
+| `p6-21-tgb-resource-singular` | `utils/aws/aws.go` | TargetGroupBindings are listed under a resource name that does not exist, so ALB target group verification fails for every service. |
+| `p6-22-tgb-lookup-drops-decode-error` | `utils/aws/aws.go` | One TargetGroupBinding in the namespace that cannot be decoded hides all bindings of the service without an error, so target group verification is silently skipped. |
+| `p6-23-tgb-skips-undecodable` | `utils/aws/aws.go` | A TargetGroupBinding that cannot be decoded is skipped silently instead of failing the lookup of the service's bindings. |
+| `p6-24-tgb-unmarshal-error-dropped` | `utils/aws/aws.go` | A TargetGroupBinding whose fields have the wrong types is accepted half-decoded instead of being reported as an error. |
+| `p6-29-ingress-patch-error-dropped` | `utils/ingress/wrapper.go` | A failed patch of a networking/v1 Ingress (ALB annotations, NGINX canary weight) is reported as success, so the controller believes the traffic weight was set. |
+| `p6-30-legacy-ingress-patch-check-inverted` | `utils/ingress/wrapper.go` | A failed patch of an extensions/v1beta1 Ingress is reported as success, and a successful one returns no Ingress. |
+| `p6-34-ingress-create-switches-on-object-mode` | `utils/ingress/wrapper.go` | Creating an Ingress picks the API version from the Ingress passed in instead of the controller's ingress mode, so an Ingress built for the other version is sent through that version's client. |
+| `p6-35-ingress-create-namespace-from-object` | `utils/ingress/wrapper.go` | The NGINX canary Ingress (networking/v1) is created in the namespace written on the Ingress object, which the controller leaves empty, instead of the rollout's namespace, so creating it fails. |
+| `p6-36-legacy-ingress-create-sends-update` | `utils/ingress/wrapper.go` | Creating an extensions/v1beta1 canary Ingress sends an update for an Ingress that does not exist yet, so it fails with not found. |
+| `p6-37-virtualservice-default-version` | `utils/istio/istio.go` | With the controller set to another Istio API version, VirtualServices are still read and written at v1alpha3. |
+| `p6-38-primary-secret-default-namespace` | `utils/istio/multicluster.go` | The Istio primary-cluster secret is looked for in the 'default' namespace instead of the controller's, so multicluster Istio falls back to the local cluster. |
+| `p6-39-primary-secret-selector-not-equals` | `utils/istio/multicluster.go` | A secret in the controller's namespace that is not labelled as the Istio primary cluster is taken as the primary-cluster kubeconfig. |
+| `p6-40-rs-pods-field-selector` | `utils/replicaset/replicaset.go` | Listing a ReplicaSet's pods sends its selector as a field selector, which the API server rejects, so ephemeral metadata is no longer applied to the pods of existing ReplicaSets. |

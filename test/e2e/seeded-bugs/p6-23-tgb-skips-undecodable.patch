@@ -1,0 +1,17 @@
+diff --git a/utils/aws/aws.go b/utils/aws/aws.go
+index 83e32e44..e513eb80 100644
+--- a/utils/aws/aws.go
++++ b/utils/aws/aws.go
+@@ -280,9 +280,9 @@ func GetTargetGroupBindingsByService(ctx context.Context, dynamicClient dynamic.
+ func targetGroupBindingsOfService(items []unstructured.Unstructured, svc corev1.Service) ([]TargetGroupBinding, error) {
+ 	var tgbs []TargetGroupBinding
+ 	for _, tgbUn := range items {
+-		tgb, err := toTargetGroupBinding(tgbUn.Object)
+-		if err != nil {
+-			return nil, err
++		tgb, _ := toTargetGroupBinding(tgbUn.Object)
++		if tgb == nil {
++			continue
+ 		}
+ 		if tgb.Spec.ServiceRef.Name != svc.Name {
+ 			continue

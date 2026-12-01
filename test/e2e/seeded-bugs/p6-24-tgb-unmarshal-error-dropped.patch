@@ -1,0 +1,13 @@
+diff --git a/utils/aws/aws.go b/utils/aws/aws.go
+index 83e32e44..56118d9c 100644
+--- a/utils/aws/aws.go
++++ b/utils/aws/aws.go
+@@ -306,7 +306,7 @@ func toTargetGroupBinding(obj map[string]any) (*TargetGroupBinding, error) {
+ 		return nil, err
+ 	}
+ 	var tgb TargetGroupBinding
+-	err = json.Unmarshal(data, &tgb)
++	json.Unmarshal(data, &tgb)
+ 	if err != nil {
+ 		return nil, err
+ 	}

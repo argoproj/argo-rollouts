@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..0a8145a7 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -327,7 +327,7 @@ func (p *JobProvider) deleteJob(namespace, jobName string) error {
+ 	if err != nil && !k8serrors.IsNotFound(err) {
+ 		return err
+ 	}
+-	return nil
++	return err
+ }
+ 
+ // GarbageCollect deletes an old jobs

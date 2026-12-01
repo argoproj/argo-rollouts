@@ -1,0 +1,13 @@
+diff --git a/utils/ingress/wrapper.go b/utils/ingress/wrapper.go
+index c21bad82..af4aadf7 100644
+--- a/utils/ingress/wrapper.go
++++ b/utils/ingress/wrapper.go
+@@ -494,7 +494,7 @@ func (w *IngressWrap) getCachedLegacy(namespace, name string) (*Ingress, error)
+ }
+ 
+ func (w *IngressWrap) Create(ctx context.Context, namespace string, ingress *Ingress, opts metav1.CreateOptions) (*Ingress, error) {
+-	switch w.mode {
++	switch ingress.mode {
+ 	case IngressModeNetworking:
+ 		return w.create(ctx, namespace, ingress.ingress, opts)
+ 	case IngressModeExtensions:

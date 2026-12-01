@@ -1,0 +1,13 @@
+diff --git a/utils/istio/istio.go b/utils/istio/istio.go
+index 4b392284..3e6328f3 100644
+--- a/utils/istio/istio.go
++++ b/utils/istio/istio.go
+@@ -24,7 +24,7 @@ func DoesIstioExist(dynamicClient dynamic.Interface, namespace string) bool {
+ func GetIstioVirtualServiceGVR() schema.GroupVersionResource {
+ 	return schema.GroupVersionResource{
+ 		Group:    "networking.istio.io",
+-		Version:  defaults.GetIstioAPIVersion(),
++		Version:  defaults.DefaultIstioVersion,
+ 		Resource: "virtualservices",
+ 	}
+ }

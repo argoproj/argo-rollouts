@@ -1,0 +1,13 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 06a9ebfc..8570f618 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -291,7 +291,7 @@ func createWithCollisionCounter(logCtx *log.Entry, create func(run *v1alpha1.Ana
+ 		if err == nil {
+ 			return createdRun, nil
+ 		}
+-		if !k8serrors.IsAlreadyExists(err) {
++		if k8serrors.IsAlreadyExists(err) {
+ 			return nil, err
+ 		}
+ 		// TODO(jessesuen): switch from Get to List so that there's no guessing about which collision counter to use.

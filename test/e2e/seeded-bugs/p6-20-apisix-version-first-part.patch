@@ -1,0 +1,13 @@
+diff --git a/utils/apisix/apisix.go b/utils/apisix/apisix.go
+index 010aaf60..b3bb86d3 100644
+--- a/utils/apisix/apisix.go
++++ b/utils/apisix/apisix.go
+@@ -34,7 +34,7 @@ func NewDynamicClient(di dynamic.Interface, namespace string) dynamic.ResourceIn
+ func GetMappingGVR() schema.GroupVersionResource {
+ 	group := defaults.DefaultApisixAPIGroup
+ 	parts := strings.Split(defaults.DefaultApisixVersion, "/")
+-	version := parts[len(parts)-1]
++	version := parts[0]
+ 	resourceName := apiGroupToResource[group]
+ 	return schema.GroupVersionResource{
+ 		Group:    group,

@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..b0e4d9b8 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -315,7 +315,7 @@ func getJobNamespacedName(measurement v1alpha1.Measurement, defaultNS string) (t
+ 	} else {
+ 		return name, errors.New("job metadata reference missing")
+ 	}
+-	return name, nil
++	return name, errors.New("job metadata reference missing")
+ }
+ 
+ func (p *JobProvider) deleteJob(namespace, jobName string) error {

@@ -1,0 +1,13 @@
+diff --git a/utils/ingress/wrapper.go b/utils/ingress/wrapper.go
+index c21bad82..929c9862 100644
+--- a/utils/ingress/wrapper.go
++++ b/utils/ingress/wrapper.go
+@@ -408,7 +408,7 @@ func (w *IngressWrap) patch(ctx context.Context, namespace, name string, pt type
+ 
+ func (w *IngressWrap) patchLegacy(ctx context.Context, namespace, name string, pt types.PatchType, data []byte, opts metav1.PatchOptions, subresources ...string) (*Ingress, error) {
+ 	li, err := w.client.ExtensionsV1beta1().Ingresses(namespace).Patch(ctx, name, pt, data, opts, subresources...)
+-	if err != nil {
++	if err == nil {
+ 		return nil, err
+ 	}
+ 	return NewLegacyIngress(li), nil

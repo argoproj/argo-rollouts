@@ -1,0 +1,15 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 06a9ebfc..2b686acf 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -268,8 +268,8 @@ func MergeArgs(incomingArgs, templateArgs []v1alpha1.Argument) ([]v1alpha1.Argum
+ // is encountered, and the existing run is semantically equal and running, returns the exiting run.
+ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.AnalysisRunInterface, run v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
+ 	ctx := context.TODO()
+-	create := func(run *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
+-		return analysisRunIf.Create(ctx, run, metav1.CreateOptions{})
++	create := func(ar *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
++		return analysisRunIf.Create(ctx, &run, metav1.CreateOptions{})
+ 	}
+ 	get := func(name string) (*v1alpha1.AnalysisRun, error) {
+ 		return analysisRunIf.Get(ctx, name, metav1.GetOptions{})
