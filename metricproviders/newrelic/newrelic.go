@@ -10,6 +10,7 @@ import (
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 	"github.com/newrelic/newrelic-client-go/v2/pkg/nrdb"
 	log "github.com/sirupsen/logrus"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -199,6 +200,12 @@ func NewNewRelicProvider(api NewRelicClientAPI, logCtx log.Entry) *Provider {
 	}
 }
 
+// getSecret reads the Secret of a profile. It is a variable so that a unit
+// test can answer the read itself and see which Secret is asked for.
+var getSecret = func(kubeclientset kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
+	return kubeclientset.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+}
+
 // NewNewRelicAPIClient creates a new NewRelic API client from metric configuration
 func NewNewRelicAPIClient(metric v1alpha1.Metric, kubeclientset kubernetes.Interface) (NewRelicClientAPI, error) {
 	ns := defaults.Namespace()
@@ -206,7 +213,7 @@ func NewNewRelicAPIClient(metric v1alpha1.Metric, kubeclientset kubernetes.Inter
 	if metric.Provider.NewRelic.Profile != "" {
 		profileSecret = metric.Provider.NewRelic.Profile
 	}
-	secret, err := kubeclientset.CoreV1().Secrets(ns).Get(context.TODO(), profileSecret, metav1.GetOptions{})
+	secret, err := getSecret(kubeclientset, ns, profileSecret)
 	if err != nil {
 		return nil, err
 	}
