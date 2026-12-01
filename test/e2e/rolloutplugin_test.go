@@ -1946,6 +1946,7 @@ func TestRolloutPluginDeletionReleasesPartition(t *testing.T) {
 		ExpectStatefulSetPartition(0).
 		Assert(func(t *fixtures.Then) {
 			assert.False(s.T(), pluginOwnsStatefulSetFields(t.GetStatefulSet()), "plugin should no longer own any StatefulSet field")
+			assert.NotContains(s.T(), t.GetStatefulSet().Annotations, statefulset.PartitionAnnotation, "the plugin's annotation should be gone with its partition")
 			assert.Eventually(s.T(), func() bool {
 				sts := t.GetStatefulSet()
 				return sts.Status.UpdatedReplicas == 4 && sts.Status.CurrentRevision == sts.Status.UpdateRevision
@@ -1972,6 +1973,7 @@ func TestRolloutPluginDeletionKeepsSharedPartition(t *testing.T) {
 		Assert(func(t *fixtures.Then) {
 			sts := t.GetStatefulSet()
 			assert.False(s.T(), pluginOwnsStatefulSetFields(sts), "plugin should no longer own any StatefulSet field")
+			assert.NotContains(s.T(), sts.Annotations, statefulset.PartitionAnnotation, "the plugin's annotation, which it alone owned, should be gone")
 			assert.Equal(s.T(), int32(2), sts.Status.UpdatedReplicas, "deletion should not move any pod")
 		}).
 		When().
