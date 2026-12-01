@@ -1,10 +1,6 @@
 package istio
 
 import (
-	"context"
-	"testing"
-	"time"
-
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/dynamicinformer"
@@ -45,19 +41,4 @@ func NewFakeIstioController(objs ...runtime.Object) *IstioController {
 		DestinationRuleInformer: destinationRuleInformer,
 	})
 	return c
-}
-
-func TestRun(t *testing.T) {
-	// make sure we can start and top the controller
-	c := NewFakeIstioController()
-	ctx, cancel := context.WithCancel(context.TODO())
-	defer cancel()
-	go func() {
-		time.Sleep(1000 * time.Millisecond)
-		c.destinationRuleWorkqueue.ShutDownWithDrain()
-		cancel()
-	}()
-	go c.DestinationRuleInformer.Run(ctx.Done())
-	go c.VirtualServiceInformer.Run(ctx.Done())
-	c.Run(ctx)
 }

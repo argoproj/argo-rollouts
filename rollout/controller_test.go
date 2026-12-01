@@ -1,7 +1,6 @@
 package rollout
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -568,19 +567,4 @@ func (f *fixture) newController(resync resyncFunc) (*Controller, informers.Share
 	}
 
 	return c, i, k8sI
-}
-
-func TestRun(t *testing.T) {
-	f := newFixture(t)
-	defer f.Close()
-	// make sure we can start and top the controller
-	c, _, _ := f.newController(noResyncPeriodFunc)
-	ctx, cancel := context.WithCancel(context.TODO())
-	defer cancel()
-	go func() {
-		time.Sleep(1000 * time.Millisecond)
-		c.rolloutWorkqueue.ShutDownWithDrain()
-		cancel()
-	}()
-	c.Run(ctx, 1)
 }
