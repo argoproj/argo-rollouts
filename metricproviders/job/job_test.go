@@ -116,7 +116,7 @@ func newRunningMeasurement(jobName string) v1alpha1.Measurement {
 }
 
 func TestType(t *testing.T) {
-	p := newTestJobProvider()
+	p := newListerJobProvider()
 	assert.Equal(t, ProviderType, p.Type())
 }
 
@@ -212,7 +212,7 @@ func TestRunCreateCollision(t *testing.T) {
 func TestResumeRunningJob(t *testing.T) {
 	run := newRunWithJobMetric()
 	job := newJob(run, "")
-	p := newTestJobProvider(job)
+	p := newListerJobProvider(job)
 	measurement := newRunningMeasurement(job.Name)
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
 	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, measurement.Phase)
@@ -249,7 +249,7 @@ func TestResumeRunningJobWithFailedPods(t *testing.T) {
 		},
 	}
 
-	p := newTestJobProvider(job, pod)
+	p := newListerJobProvider(job, pod)
 	measurement := newRunningMeasurement(job.Name)
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
 	assert.Equal(t, v1alpha1.AnalysisPhaseInconclusive, measurement.Phase)
@@ -284,7 +284,7 @@ func TestResumeRunningJobWithFailedInitContainer(t *testing.T) {
 		},
 	}
 
-	p := newTestJobProvider(job, pod)
+	p := newListerJobProvider(job, pod)
 	measurement := newRunningMeasurement(job.Name)
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
 	assert.Equal(t, v1alpha1.AnalysisPhaseInconclusive, measurement.Phase)
@@ -294,7 +294,7 @@ func TestResumeRunningJobWithFailedInitContainer(t *testing.T) {
 func TestResumeCompletedJob(t *testing.T) {
 	run := newRunWithJobMetric()
 	job := newJob(run, batchv1.JobComplete)
-	p := newTestJobProvider(job)
+	p := newListerJobProvider(job)
 	measurement := newRunningMeasurement(job.Name)
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
 	assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, measurement.Phase)
@@ -304,7 +304,7 @@ func TestResumeCompletedJob(t *testing.T) {
 func TestResumeFailedJob(t *testing.T) {
 	run := newRunWithJobMetric()
 	job := newJob(run, batchv1.JobFailed)
-	p := newTestJobProvider(job)
+	p := newListerJobProvider(job)
 	measurement := newRunningMeasurement(job.Name)
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
 	assert.Equal(t, v1alpha1.AnalysisPhaseFailed, measurement.Phase)
@@ -312,7 +312,7 @@ func TestResumeFailedJob(t *testing.T) {
 }
 
 func TestResumeErrorJob(t *testing.T) {
-	p := newTestJobProvider()
+	p := newListerJobProvider()
 	run := newRunWithJobMetric()
 	measurement := newRunningMeasurement("job-which-does-not-exist")
 	measurement = p.Resume(run, run.Spec.Metrics[0], measurement)
@@ -322,7 +322,7 @@ func TestResumeErrorJob(t *testing.T) {
 }
 
 func TestResumeMeasurementNoMetadata(t *testing.T) {
-	p := newTestJobProvider()
+	p := newListerJobProvider()
 	run := newRunWithJobMetric()
 	measurement := newRunningMeasurement("")
 	measurement.Metadata = nil
@@ -368,7 +368,7 @@ func TestTerminateError(t *testing.T) {
 
 func TestTerminateMeasurementNoMetadata(t *testing.T) {
 	run := newRunWithJobMetric()
-	p := newTestJobProvider()
+	p := newListerJobProvider()
 	measurement := newRunningMeasurement("")
 	measurement.Metadata = nil
 	measurement = p.Terminate(run, run.Spec.Metrics[0], measurement)
