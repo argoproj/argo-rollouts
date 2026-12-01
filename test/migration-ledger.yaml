@@ -4441,7 +4441,11 @@ utils/istio:
       its Istio informers, which TestIstioPutsBackWhatIsChangedByHand needs
       to see a VirtualService changed by hand.
   TestGetIstioVirtualServiceGVR:
-    unit: utils/istio:TestGetIstioVirtualServiceGVR
+    unit: utils/istio:TestGetIstioVirtualServiceGVR, utils/istio:TestVirtualServicesAtTheConfiguredVersion
+    note: >-
+      Stays as it was: it asserts the default version only. The new test
+      asserts the version the controller is started with, for seeded bug
+      p6-37, which no test caught before.
   TestGetIstioDestinationRuleGVR:
     unit: utils/istio:TestGetIstioDestinationRuleGVR
   TestGetRolloutVirtualServiceKeys:

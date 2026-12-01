@@ -206,3 +206,13 @@ func TestGetVirtualServiceNamespaceName(t *testing.T) {
 		})
 	}
 }
+
+// TestVirtualServicesAtTheConfiguredVersion: the VirtualServices are read and
+// written at the version of the Istio API the controller is started with
+// (--istio-api-version), not at the default.
+func TestVirtualServicesAtTheConfiguredVersion(t *testing.T) {
+	before := defaults.GetIstioAPIVersion()
+	t.Cleanup(func() { defaults.SetIstioAPIVersion(before) })
+	defaults.SetIstioAPIVersion("v1beta1")
+	assert.Equal(t, schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1beta1", Resource: "virtualservices"}, GetIstioVirtualServiceGVR())
+}
