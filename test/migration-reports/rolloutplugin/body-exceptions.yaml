@@ -1,0 +1,67 @@
+# Unit tests of rolloutplugin/ -> reason their body is allowed to differ from the baseline
+# c31a846d. For
+#   go run ./hack/testmigration bodydiff -base c31a846d -dir rolloutplugin -renames "" \
+#     -exceptions <this file>
+# (the directory also holds rolloutplugin/plugins/statefulset, whose entries are another
+# agent's).
+#
+# The 22 tests of rolloutplugin/controller_test.go kept their names. 14 bodies are unchanged. The
+# 8 here changed for two reasons:
+#
+# - the recorder: record.NewFakeEventRecorder, which wrapped a fake clientset, was deleted from
+#   utils/record before c31a846d was merged; the merge (3f27d1dc) gave the 7 tests that read
+#   events newEventLog() (rolloutplugin/events_test.go) on the same line. It keeps the reasons
+#   in order, which is all the tests read (Events()); it now also keeps "<Type> <Reason>:
+#   <message>" with the message formatted as the real recorder does, for the new tests
+#   (Entries());
+# - the harness: newReconcileHarness no longer builds a fake controller-runtime client and a
+#   fake argoproj clientset. The reconciler's calls to the API server are functions
+#   (rolloutplugin/apicalls.go) that the harness answers from what it holds
+#   (rolloutplugin/harness_test.go). Its methods are those of before: of the 21 tests on the
+#   harness, 18 did not have to change for it; 3 did, where a body called a fake itself
+#   (h.r.Get, h.r.Delete, h.argo.PrependReactor).
+#
+# What the tests lose with the fakes: the fake's JSON round trip of every read (the harness
+# round-trips the objects it patches, and h.now has no fraction of a second), and the code of
+# the twelve closures of clientCalls, which no unit test runs: a mistake there (the wrong
+# namespace, the wrong verb) is the e2e tests' to catch. What they gain: the list of
+# AnalysisRuns returns every run of the namespace, as the manager's cache does, where the fake
+# controller-runtime client returned none (the runs were in the other fake); the generation is
+# bumped by a change of the spec; a finalizer cannot be added to a RolloutPlugin being deleted.
+# No outcome of a test changed with that.
+
+rolloutplugin:TestManualPauseHoldsRollout: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestInvalidSpecReportedOnce: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAbortFailureReported: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAbortIgnoredWhenUpdatedPodsNotReady: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestSetWeightErrorReported: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep: >-
+  The recorder line, as above. And the creation of a run is refused by the harness instead of a
+  reactor of the fake argoproj clientset: h.argo.PrependReactor("create", "analysisruns", ...)
+  became h.state.createAnalysisRunErr = func(*v1alpha1.AnalysisRun) error {...}, with the same
+  error while deny is true. The reactor answered every create of a run in the fake; the harness
+  is asked before every create of a run, which is the one call the reactor stood for. The
+  assertions are as they were.
+rolloutplugin:TestPluginViewFence: >-
+  The resourceVersion of the workload was read from the fake client with
+  h.r.Get(context.Background(), client.ObjectKeyFromObject(workload), workload); it is read
+  from the harness with h.getWorkload(workload), which fills in the resourceVersion the
+  harness gives the StatefulSet (999, as the fake did). The rows and the assertions are as they
+  were; the five outcomes of pluginViewIsBehind are also rows of TestPluginViewIsBehind.
+rolloutplugin:TestDeletionCleanupFinalizer: >-
+  This test goes (ledger: TestRolloutPluginDeletionCleanupFinalizer on a cluster for rows 1, 2,
+  4, 5, 6, 7, TestMetricsRemovedOnceTheRolloutPluginIsGone for row 3); until it is deleted it
+  runs on the harness. The recorder lines, as above (3f27d1dc). The delete and the read of the
+  RolloutPlugin went to the fake client (h.r.Delete(ctx, ...), h.r.Get(ctx, h.key, ...)); they
+  go to the harness (h.delete, h.read), which deletes as the API server does: a RolloutPlugin
+  with finalizers gets a deletionTimestamp and is gone once the last one is removed.

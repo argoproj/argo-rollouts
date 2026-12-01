@@ -5185,3 +5185,154 @@ server:
     unit: server:TestSlashWillBeRedirectedToRootPath
   TestInvalidFilesOrHackingAttemptReturn404:
     unit: server:TestInvalidFilesOrHackingAttemptReturn404
+
+rolloutplugin:
+  # rolloutplugin/controller_test.go
+  TestTimedPauseAdvances:
+    unit: rolloutplugin:TestTimedPauseAdvances
+    covered: test/e2e:TestRolloutPluginTimedPause
+    note: >-
+      The body is as it was; the reconciler's calls to the API server are answered by the
+      harness of the package instead of a fake controller-runtime client and a fake argoproj
+      clientset. The scenario asserts that a timed pause ends without a promote; not the
+      requeue for the remaining time, nor a numeric duration.
+  TestIndefinitePausePromote:
+    unit: rolloutplugin:TestIndefinitePausePromote
+    covered: test/e2e:TestRolloutPluginStepPauseAndPromote
+  TestManualPauseHoldsRollout:
+    unit: rolloutplugin:TestManualPauseHoldsRollout, rolloutplugin:TestPromoteFullClearsSpecPaused
+    covered: test/e2e:TestRolloutPluginManualPause
+    note: >-
+      The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
+      as it was.
+      TestPromoteFullClearsSpecPaused, which is new, asserts that a manual pause is
+      reported once, and what promoteFull does to spec.paused.
+  TestAbortWhileManuallyPaused:
+    unit: rolloutplugin:TestAbortWhileManuallyPaused
+  TestTimeoutAbort:
+    unit: rolloutplugin:TestTimeoutAbort, rolloutplugin:TestPromoteFullOverridesATimeout
+    covered: test/e2e:TestRolloutPluginTimeoutNoAbort, test/e2e:TestRolloutPluginTimeoutAbort
+    note: >-
+      Kept on the harness although the two scenarios assert both subtests: it costs nothing and
+      it counts the calls of Abort.
+      TestPromoteFullOverridesATimeout, which is new, asserts that promoteFull ends a
+      timeout.
+  TestRestartRerunsAnalysis:
+    unit: rolloutplugin:TestRestartRerunsAnalysis
+  TestPluginValidationRejectsSpec:
+    unit: rolloutplugin:TestPluginValidationRejectsSpec
+    covered: test/e2e:TestRolloutPluginInvalidSpecRejectedByPlugin
+  TestInvalidSpecReportedOnce:
+    unit: rolloutplugin:TestInvalidSpecReportedOnce, rolloutplugin:TestTemplateReadErrorIsAnInvalidSpec, rolloutplugin:TestEventMessageIsUsedAsAFormat, rolloutplugin:TestEmptyStepIsAnInvalidSpec
+    note: >-
+      The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
+      as it was.
+      New next to it: a failed read of a template that is there is an invalid spec too,
+      and nothing asks for a retry (B1, pinned); the event of an invalid spec is formatted
+      from its message (B3, pinned); an empty step is an invalid spec.
+  TestAbortFailureReported:
+    unit: rolloutplugin:TestAbortFailureReported, rolloutplugin:TestErrorsAreReportedThreeWays
+    note: >-
+      The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
+      as it was.
+  TestPluginViewFence:
+    unit: rolloutplugin:TestPluginViewFence, rolloutplugin:TestPluginViewIsBehind, rolloutplugin:TestReconcileWaitsForTheCache, rolloutplugin:TestReconcileWaitsForTheCacheAfterItsFinalizer
+    note: >-
+      The resourceVersion of the workload is read from the harness (h.getWorkload) instead of
+      the fake client; the rows and assertions are as they were. TestPluginViewIsBehind is the
+      table of pluginViewIsBehind (G-FENCE): the five rows of this test and nine more.
+      The other fence of the reconciler, the requeue when the cache has not seen the
+      controller's own last write to the RolloutPlugin, is in the two tests of the cache,
+      which are new.
+  TestWorkloadRef:
+    scenario: test/e2e:TestRolloutPluginBeforeItsStatefulSet
+    unit: rolloutplugin:TestWorkloadKindFor, rolloutplugin:TestWorkloadReadErrorRetried
+    note: >-
+      Row 1 (a workloadRef to a StatefulSet that is not there) is the scenario: the status says
+      it cannot read the workload, with the text of the manager's cache (StatefulSet.apps, where
+      the fake client said statefulsets.apps), and the RolloutPlugin becomes Healthy once the
+      StatefulSet is created. The requeue of 1 s and that the plugin is not asked without a
+      workload, which a cluster cannot show, are asserted on the harness by
+      TestWorkloadReadErrorRetried. Row 2 (a workloadRef of another kind than the plugin
+      manages) is a row of the table of workloadKindFor, with eleven more. Until it is deleted
+      the test runs unchanged on the harness.
+  TestDeletionCleanupFinalizer:
+    scenario: test/e2e:TestRolloutPluginDeletionCleanupFinalizer
+    unit: rolloutplugin:TestMetricsRemovedOnceTheRolloutPluginIsGone, rolloutplugin:TestDeletedEventWhileAnotherFinalizerRemains, rolloutplugin:TestDeletionSkipsAPluginThatIsNotEnabled, rolloutplugin:TestFinalizerPatchFromAStaleReadIsRefused, rolloutplugin:TestErrorsAreReportedThreeWays
+    covered: test/e2e:TestRolloutPluginDeletionReleasesPartition
+    note: >-
+      Rows 1, 2, 4, 5, 6 and 7 are the component test: the reconciler built with clients of the
+      test's namespace, a stand-in plugin and a stand-in plugin manager, Reconcile called for
+      RolloutPlugins that no controller reconciles; the finalizers, the deletion and the
+      writes are the API server's. It also asserts that the API server refuses a new finalizer
+      on a RolloutPlugin being deleted, which row 7 relied on the fake not to do. Row 3 (the
+      metrics removed once the object is gone) is TestMetricsRemovedOnceTheRolloutPluginIsGone,
+      on the harness: its cleanup delay is process-wide. Also on the harness, for the
+      mutation check: the event of row 2 and no second cleanup, row 5, the finalizer added
+      once (row 1), the retry after 30 s and the event on every failed cleanup (row 4). Until
+      it is deleted the test runs on the harness (h.delete and h.read in place of the fake
+      client's Delete and Get).
+  TestPromoteFullCancelsInconclusiveAnalysis:
+    unit: rolloutplugin:TestPromoteFullCancelsInconclusiveAnalysis, rolloutplugin:TestPromoteFullCancelsTheRunsAtOnce, rolloutplugin:TestInconclusiveStepRunWhilePaused
+    covered: test/e2e:TestRolloutPluginInlineAnalysisInconclusive, test/e2e:TestRolloutPluginPromoteFull
+    note: >-
+      With the list of runs the harness gives (every run of the namespace, as the
+      manager's cache does), a promoteFull that did not cancel the current runs would have
+      them cancelled one reconcile later as runs no longer named in status, which this
+      test allows; TestPromoteFullCancelsTheRunsAtOnce, which is new, asserts the cancel
+      in the same reconcile.
+  TestAnalysisRunCreateErrorResumesAtStep:
+    unit: rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep, rolloutplugin:TestAnalysisRunsOfARolloutPlugin
+    note: >-
+      The reactor of the fake argoproj clientset that refused the create of a run is the
+      harness's createAnalysisRunErr, with the same error; the recorder line is newEventLog()
+      (since the merge of c31a846d). The assertions are as they were.
+      TestAnalysisRunsOfARolloutPlugin, which is new, asserts the name, labels,
+      annotations and owner of the runs created and the events of their phases.
+  TestTimeoutCancelsAnalysisRuns:
+    unit: rolloutplugin:TestTimeoutCancelsAnalysisRuns, rolloutplugin:TestRunsNoLongerInStatus
+  TestPodProgressRefreshesTimeout:
+    unit: rolloutplugin:TestPodProgressRefreshesTimeout, rolloutplugin:TestRequeueWhileTheWorkloadConverges
+  TestTransientPluginErrorRetries:
+    unit: rolloutplugin:TestTransientPluginErrorRetries, rolloutplugin:TestResourceStatusErrorRetried
+    note: >-
+      TestResourceStatusErrorRetried, which is new, does the same for GetResourceStatus.
+  TestPromoteFullClearedOnNewRevision:
+    unit: rolloutplugin:TestPromoteFullClearedOnNewRevision, rolloutplugin:TestPromoteFullWithNothingToPromote
+  TestAbortIgnoredWhenUpdatedPodsNotReady:
+    unit: rolloutplugin:TestAbortIgnoredWhenUpdatedPodsNotReady
+    covered: test/e2e:TestRolloutPluginAbortIgnoredWhenFullyUpdated
+    note: >-
+      The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
+      as it was. The scenario has the pods Ready; this test the case where they are not.
+  TestShouldReconcileOnDeletion:
+    unit: rolloutplugin:TestShouldReconcileOnDeletion, rolloutplugin:TestShouldReconcileRolloutPluginUpdate
+    note: >-
+      It used no fake and stays as it is. The table has the outcomes of the predicate it does
+      not assert.
+  TestSetWeightErrorReported:
+    unit: rolloutplugin:TestSetWeightErrorReported, rolloutplugin:TestStartEventRecordedAgainAfterAConflict, rolloutplugin:TestSetWeightErrorAtAPauseOrAnalysisStep, rolloutplugin:TestPromoteFullErrorReported, rolloutplugin:TestStatusPatchConflict
+    note: >-
+      The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
+      as it was. Its count of start events passes with and without the second start event that
+      a conflict brings; TestStartEventRecordedAgainAfterAConflict pins the events as they are.
+  TestBackgroundAnalysisCancelledWhenNotNeeded:
+    unit: rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded, rolloutplugin:TestRunsNoLongerInStatus
+    note: >-
+      TestRunsNoLongerInStatus, which is new, has the runs a RolloutPlugin no longer names
+      in its status (B5): cancelled, kept and deleted by the history limits, another
+      owner's left alone.
+  # rolloutplugin/plugin_manager_test.go
+  TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName:
+    unit: rolloutplugin:TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName
+  TestRegisterBuiltinPlugins_ErrorsOnUnknownBuiltinID:
+    unit: rolloutplugin:TestRegisterBuiltinPlugins_ErrorsOnUnknownBuiltinID
+  TestStart_InitializesPlugins:
+    unit: rolloutplugin:TestStart_InitializesPlugins
+  TestGetPlugin_ExternalUsesManagerNamespace:
+    unit: rolloutplugin:TestGetPlugin_ExternalUsesManagerNamespace
+  # rolloutplugin/rpc_wrapper_test.go
+  TestAsError:
+    unit: rolloutplugin:TestAsError
+  TestRpcPluginWrapper_PropagatesErrors:
+    unit: rolloutplugin:TestRpcPluginWrapper_PropagatesErrors

@@ -205,6 +205,13 @@ jobs:
           -exceptions test/migration-reports/metricproviders/body-exceptions.yaml
       - name: No unit test body of server/ changed
         run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir server -renames "" -exceptions ""
+      # The unit tests of the RolloutPlugin controller and of its built-in
+      # StatefulSet plugin that stay: those whose body had to change when the
+      # fake clients went are listed.
+      - name: No unit test body under rolloutplugin/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir rolloutplugin -renames ""
+          -exceptions test/migration-reports/rolloutplugin/body-exceptions.yaml
       # For the packages whose unit tests are being replaced: every test the
       # package had has a row in test/migration-ledger.yaml that says what
       # asserts its behaviour now, or why nothing does, and the tests the rows
