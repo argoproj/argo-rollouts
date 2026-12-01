@@ -4817,3 +4817,292 @@ metricproviders/wavefront:
       the real read of the Secret is run by no test.
   TestFindDataPointValue:
     unit: metricproviders/wavefront:TestFindDataPointValue
+
+utils/record:
+  # utils/record/record_test.go
+  TestRecordLog:
+    unit: utils/record:TestRecordLog
+    note: >-
+      The body is as it was but for the line that makes the recorder:
+      newTestEventRecorder(nil, false), the adapter as a literal with
+      client-go's FakeRecorder, in place of NewFakeEventRecorder, whose fake
+      clientset received no event and whose notification factory read a
+      ConfigMap of a fake clientset that the Rollout did not subscribe to.
+  TestIncCounter:
+    unit: utils/record:TestIncCounter, utils/record:TestEventfRecordsNotifiesAndCounts
+    scenario: test/e2e:TestRecorderStoresTheEventAndPostsTheNotification
+    note: >-
+      The body is as it was but for the line that makes the recorder and the
+      last assertion, which read the fake's own list of reasons and now reads
+      what the product handed to client-go's recorder: type, reason and
+      message. The table counts rollout_events_total with the product's labels
+      for a Rollout, a warning, an event without a reason (not counted) and an
+      event of an AnalysisRun (not counted). On a cluster: the Event that the
+      API server stores for each event of a Rollout, with its object, type,
+      reason, message and source, and rollout_events_total.
+  TestEventRecorderNotificationAPIScope:
+    unit: utils/record:TestEventRecorderNotificationAPIScope, utils/record:TestEventfRecordsNotifiesAndCounts
+    scenario: test/e2e:TestRecorderStoresTheEventAndPostsTheNotification
+    note: >-
+      The body is as it was. Its helper newTestEventRecorder makes the
+      adapter as a literal instead of with NewEventRecorder on a fake
+      clientset that it never used. The table also has what is sent through
+      the APIs the factory gives in each mode, and what is counted when the
+      factory fails. The scenario has the factory of the notifications engine
+      reading its ConfigMap and Secret from an API server.
+  TestEventRecorderNotificationAPIScopeError:
+    unit: utils/record:TestEventRecorderNotificationAPIScopeError
+  TestSendNotifications:
+    unit: utils/record:TestSendNotifications, utils/record:TestSendNotificationsSendsAndCounts
+    scenario: test/e2e:TestRecorderStoresTheEventAndPostsTheNotification
+    note: >-
+      The body is as it was but for the recorder, which comes from
+      newTestEventRecorder in one line. The old test passed with Send not
+      called at all (Send was expected any number of times and only the
+      error was asserted). The table asserts which notifications are sent,
+      once each, to which destination, and notification_send_success,
+      notification_send_error and notification_send after the call. On a
+      cluster, the notification is posted once, rendered from the ConfigMap,
+      the context and the Secret.
+  TestSendNotificationsTriggerNotConfigured:
+    unit: utils/record:TestSendNotificationsTriggerNotConfigured, utils/record:TestSendNotificationsSendsAndCounts
+    note: >-
+      The body is as it was but for the recorder of its helper newRec, made
+      by newTestEventRecorder with the factory, and the two reads of the API
+      from it.
+  TestSendNotificationsWhenCondition:
+    dropped: >-
+      The same code and the same assertions as TestSendNotifications: its
+      when-condition is in the configuration of a mock that never evaluates
+      it, and the test executes exactly the blocks TestSendNotifications
+      executes. The maintainer accepted the drop on 2026-12-01.
+    note: >-
+      A condition with a when, sent when it triggered and not sent when it
+      did not, with the counters, is in utils/record:TestSendNotificationsSendsAndCounts.
+      A when evaluated by the notifications engine with the product's
+      variables is in utils/record:TestSendNotificationsWhenConditionTime and
+      utils/record:TestNotificationSettingsReadTheirConfigMapAndSecret, and on
+      a cluster in test/e2e:TestRecorderStoresTheEventAndPostsTheNotification.
+  TestSendNotificationsWhenConditionTime:
+    unit: utils/record:TestSendNotificationsWhenConditionTime, utils/record:TestNotificationSettingsReadTheirConfigMapAndSecret
+    scenario: test/e2e:TestRecorderStoresTheEventAndPostsTheNotification
+    note: >-
+      The body is as it was but for the informer factories, which have no
+      client: the informers are never started, and the test puts the
+      ConfigMap and the Secret into their indexers as it did. The new test
+      has the settings read the ConfigMap and the Secret of their names, and
+      not those of another name.
+  TestNotificationFailedCounter:
+    dropped: >-
+      It incremented notification_send_error of the fake recorder itself and
+      read it back, with label names in another order than the product's: a
+      test of the Prometheus client. The maintainer accepted the drop on
+      2026-12-01.
+    note: >-
+      notification_send_error after a send that fails, and after a factory
+      that fails in Eventf, with the product's labels, is in
+      utils/record:TestSendNotificationsSendsAndCounts and
+      utils/record:TestEventfRecordsNotifiesAndCounts; that nothing is counted
+      as failed on a cluster in test/e2e:TestRecorderStoresTheEventAndPostsTheNotification.
+  TestNotificationSuccessCounter:
+    dropped: >-
+      It incremented notification_send_success of the fake recorder itself
+      and read it back, with label names in another order than the product's:
+      a test of the Prometheus client. The maintainer accepted the drop on
+      2026-12-01.
+    note: >-
+      notification_send_success after a send, with the product's labels, is
+      in utils/record:TestSendNotificationsSendsAndCounts and
+      utils/record:TestEventfRecordsNotifiesAndCounts, and after a
+      notification posted on a cluster in
+      test/e2e:TestRecorderStoresTheEventAndPostsTheNotification.
+  TestNotificationSendPerformance:
+    dropped: >-
+      It observed eleven values in the histogram of the fake recorder itself
+      and compared the exposition text: a test of the Prometheus client, on a
+      histogram whose name (notification_send_performance) is not the
+      product's (notification_send). The maintainer accepted the drop on
+      2026-12-01.
+    note: >-
+      That every call of sendNotifications observes its duration once in
+      notification_send, labelled with the namespace and the name of the
+      object, is in utils/record:TestSendNotificationsSendsAndCounts and
+      utils/record:TestSendNotificationsWithoutAnAPI.
+  TestSendNotificationsFails:
+    unit: utils/record:TestSendNotificationsFails, utils/record:TestSendNotificationsSendsAndCounts, utils/record:TestSendNotificationsWithoutAnAPI, utils/record:TestEventfRecordsNotifiesAndCounts
+    note: >-
+      The body is as it was but for the recorder of each subtest. The subtest
+      GetAPIError calls sendNotifications with no API; the factory it sets is
+      never asked. A factory that fails in Eventf, counted and logged, is in
+      TestEventfRecordsNotifiesAndCounts; a failed send, counted and returned,
+      in TestSendNotificationsSendsAndCounts.
+  TestSendNotificationsFailsWithRunTriggerError:
+    unit: utils/record:TestSendNotificationsFailsWithRunTriggerError, utils/record:TestSendNotificationsSendsAndCounts
+    note: >-
+      The body is as it was but for the recorder of each subtest. The table
+      adds that the results that come with the error of the trigger are not
+      sent, and pins that the error is not counted in notification_send_error.
+  TestSendNotificationsNoTrigger:
+    unit: utils/record:TestSendNotificationsNoTrigger, utils/record:TestSendNotificationsSendsAndCounts, utils/record:TestTheTriggerOfAReason
+    note: >-
+      The body is as it was but for the recorder. TestTheTriggerOfAReason has
+      the trigger each reason runs.
+  TestNewAPIFactorySettings:
+    unit: utils/record:TestNewAPIFactorySettings, utils/record:TestGetVarsAnalysisRunsOfTheRollout
+    note: >-
+      The body is as it was. Its helper createAnalysisRunInformer makes the
+      informer from a factory without a client instead of a fake clientset;
+      the test fills its store as it did. The old test could not fail on the
+      order of the runs: it gave them in the order the product sorts them
+      into. TestGetVarsAnalysisRunsOfTheRollout gives them oldest first, and
+      has the runs of another namespace, pod hash and revision.
+  TestGetNotificationContext:
+    unit: utils/record:TestGetNotificationContext
+  TestInitGetVarsInvalidNotificationContext:
+    unit: utils/record:TestInitGetVarsInvalidNotificationContext
+  TestWorkloadRefObjectMap:
+    unit: utils/record:TestWorkloadRefObjectMap
+
+utils/aws:
+  # utils/aws/aws_test.go
+  TestGetTargetGroupBindingsGVR:
+    unit: utils/aws:TestGetTargetGroupBindingsGVR
+  TestFindLoadBalancerByDNSName:
+    unit: utils/aws:TestFindLoadBalancerByDNSName
+  TestGetNumericTargetPort:
+    unit: utils/aws:TestGetNumericTargetPort
+  TestGetTargetGroupMetadata:
+    unit: utils/aws:TestGetTargetGroupMetadata
+  TestBuildTargetGroupResourceID:
+    unit: utils/aws:TestBuildTargetGroupResourceID
+  TestGetTargetGroupHealth:
+    unit: utils/aws:TestGetTargetGroupHealth
+  TestGetTargetGroupBindingsByService:
+    unit: utils/aws:TestTargetGroupBindingsOfAService
+    covered: rollout:TestTargetGroupReadsAskTheCluster
+    note: >-
+      Which of the listed TargetGroupBindings are those of the Service is now
+      targetGroupBindingsOfService, a function of the items and the Service,
+      extracted from GetTargetGroupBindingsByService with no change of
+      behaviour. Its table has the old test's two cases (a port by number, a
+      port by name), whole, and what the old test did not assert: a binding
+      of another Service, of another port number or name, by number to a
+      port that has only a name, a port number written as text, two ports of
+      the same number, the order, none, and a binding that does not decode,
+      which fails the call for every Service of the namespace (pinned). The
+      LIST in the namespace of the Service at the configured API version is
+      asserted by the covered test. Not asserted any more: the decoding of
+      what an API server answers to the LIST; CI has no TargetGroupBinding
+      CRD.
+  TestVerifyTargetGroupBindingIgnoreInstanceMode:
+    unit: utils/aws:TestVerifyTargetGroupBindingIgnoreInstanceMode
+  TestVerifyTargetGroupBinding:
+    unit: utils/aws:TestVerifyTargetGroupBinding
+
+utils/tolerantinformer:
+  # utils/tolerantinformer/tolerantinformer_test.go
+  # The benchmark of bench_test.go, BenchmarkAnalysisRunListerList, has no row
+  # (it is no test); its helper fills the store as newFakeDynamicInformer does.
+  TestMalformedRollout:
+    unit: utils/tolerantinformer:TestMalformedRollout, utils/tolerantinformer:TestWhatTheTolerantDecodeKeepsOfAMalformedObject, utils/tolerantinformer:TestTolerantListersSelectByLabels
+    note: >-
+      The body is as it was. Its helper newFakeDynamicInformer has no client
+      any more: it makes the five tolerant informers on a dynamic factory
+      without one and puts the objects into the store of the tolerant
+      informer of their kind, which converts them as the informer's own
+      transform does when it lists them from an API server. What no unit test
+      runs any more is that path itself: the LIST, the reflector and the
+      transform set with SetTransform. The controller's informers are these,
+      and every e2e test runs it. The new table pins what the tolerant decode
+      keeps of a malformed Rollout: everything that sorts before the bad
+      value; its workloadRef and its whole status are lost.
+  TestMalformedRolloutEphemeralCtr:
+    unit: utils/tolerantinformer:TestMalformedRolloutEphemeralCtr
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. Its
+      comment says that the ephemeral containers are dropped because one of
+      them fails to decode; the decode stops before them, at the first
+      container, which sorts before ephemeralContainers. Not changed.
+  TestMalformedAnalysisRun:
+    unit: utils/tolerantinformer:TestMalformedAnalysisRun, utils/tolerantinformer:TestWhatTheTolerantDecodeKeepsOfAMalformedObject
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. The new
+      table pins what the decode keeps of a malformed AnalysisRun: its
+      arguments; spec.terminate comes back false and the status empty.
+  TestMalformedAnalysisTemplate:
+    unit: utils/tolerantinformer:TestMalformedAnalysisTemplate
+    note: The body is as it was, its helper as for TestMalformedRollout.
+  TestMalformedClusterAnalysisTemplate:
+    unit: utils/tolerantinformer:TestMalformedClusterAnalysisTemplate, utils/tolerantinformer:TestTolerantGetOfANameThatIsNotThere
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. The new
+      test has what Get of each kind says of a name that is not there.
+  TestMalformedExperiment:
+    unit: utils/tolerantinformer:TestMalformedExperiment
+    note: The body is as it was, its helper as for TestMalformedRollout.
+  TestStoreUpdateWithUnstructuredDoesNotPanicList:
+    unit: utils/tolerantinformer:TestStoreUpdateWithUnstructuredDoesNotPanicList, utils/tolerantinformer:TestTheStoreOfATolerantInformerConvertsWhatItIsGiven
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. The new
+      table has Add and Replace through GetStore and GetIndexer, and a write
+      of an object of another type, which is refused.
+  TestPoisonedCacheListRecovers:
+    unit: utils/tolerantinformer:TestPoisonedCacheListRecovers, utils/tolerantinformer:TestTolerantListersSkipWhatTheyCannotConvert
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. The new
+      test has an object in the cache of no kind the lister knows: left out
+      of List with a warning, an error for Get.
+  TestListerReturnsIsolatedCopies:
+    unit: utils/tolerantinformer:TestListerReturnsIsolatedCopies, utils/tolerantinformer:TestTolerantListReturnsIsolatedCopies
+    note: >-
+      The body is as it was, its helper as for TestMalformedRollout. The new
+      test has the same for List.
+
+server:
+  # server/server_test.go
+  TestGetRollout:
+    scenario: test/e2e:TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored, test/e2e:TestDashboardActionsPatchTheRolloutTheyName
+    note: >-
+      The old test asserted that a GET through the fake returned the object
+      given to the fake, equal only because the fake had set its TypeMeta in
+      place. getRollout is the answer of set image and undo; the scenarios
+      compare every answer of the dashboard with a GET of the Rollout as the
+      API server stored it. The file of the scenarios also has the list of
+      the Rollouts of a namespace (TestDashboardListsTheRolloutsOfANamespace)
+      and the namespaces offered (TestDashboardOffersTheNamespacesThatHaveRollouts),
+      which no test had.
+  TestSetRolloutImageReturnsRollout:
+    scenario: test/e2e:TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored, test/e2e:TestDashboardSetImageAndUndoReportWhatIsNotThere
+    covered: test/e2e:TestPluginSetImageWritesTheImageWhereTheTemplateIs
+    note: >-
+      The old test asserted that the answer equals the Rollout before the
+      change: the write went to the dynamic fake and the read came from the
+      typed fake, which do not share objects. On a cluster the answer has the
+      new image, and the scenario asserts it, with the one update sent, the
+      image and the tag joined, and the stored Rollout. The test was written
+      for #4956, an answer that never came; the scenario's call returns. The
+      covered test has where set image writes the image.
+  TestUndoRolloutReturnsRollout:
+    scenario: test/e2e:TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored, test/e2e:TestDashboardSetImageAndUndoReportWhatIsNotThere
+    covered: test/e2e:TestPluginUndoRestoresTheTemplateOfARevision
+    note: >-
+      As for TestSetRolloutImageReturnsRollout: the answer is the Rollout with
+      the template of the revision, as stored, after one patch. The scenario
+      pins that an undo to the revision the Rollout is at sends nothing and
+      is answered like an undo that was done, without the "skipped" the
+      plugin prints.
+  TestNewHTTPServer:
+    unit: server:TestNewHTTPServer
+    note: >-
+      No fake; the test stays as it is. It passes with the route of the API
+      removed, because the static handler answers every path under the root
+      path; not changed.
+  # server/server_static_test.go
+  TestIndexHtmlIsServed:
+    unit: server:TestIndexHtmlIsServed
+  TestWhenFileNotFoundSendIndexPageForUiReactRouter:
+    unit: server:TestWhenFileNotFoundSendIndexPageForUiReactRouter
+  TestSlashWillBeRedirectedToRootPath:
+    unit: server:TestSlashWillBeRedirectedToRootPath
+  TestInvalidFilesOrHackingAttemptReturn404:
+    unit: server:TestInvalidFilesOrHackingAttemptReturn404

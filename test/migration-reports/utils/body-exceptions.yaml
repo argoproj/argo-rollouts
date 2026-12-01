@@ -13,7 +13,14 @@
 # called. utils/plugin: two held a ConfigMap (and once a Secret) in a fake
 # clientset for code that now takes the ConfigMap as a value and the read of
 # the Secret as a function.
-
+#
+# utils/record: 8 tests were built on record.NewFakeEventRecorder, which wraps
+# a fake clientset that never received an event, or on fake clientsets given
+# to informer factories that were never started. They build the recorder as a
+# literal with client-go's FakeRecorder and the product's metric names now, or
+# give the informer factories no client. The tests of utils/aws,
+# utils/tolerantinformer (only their helper changed) and server keep their
+# bodies.
 
 utils/controller:TestEnqueueParentObjectEnqueueExperiment: >-
   The three lines that built a fake argoproj clientset with the Experiment, an
@@ -67,4 +74,53 @@ utils/plugin:TestGetPluginInfo: >-
   the same ConfigMap. One line is added at the top,
   t.Cleanup(config.UnInitializeConfig), so that the test does not leave the
   config of the process to the tests after it. The assertions are as they
+  were.
+
+utils/record:TestRecordLog: >-
+  The line that made the recorder, NewFakeEventRecorder(), is
+  newTestEventRecorder(nil, false). The recorder has no notification factory:
+  the old one had the factory of NewFakeApiFactory, which read a ConfigMap of a
+  fake clientset to which the Rollout of the test did not subscribe, so nothing
+  was sent and nothing about it was asserted. The three log lines are asserted
+  as they were.
+utils/record:TestIncCounter: >-
+  The line that made the recorder is newTestEventRecorder(nil, false), as in
+  TestRecordLog. The last assertion read the fake's own list of reasons,
+  which the fake's wrapper of eventf appended to whatever the product did
+  with the event; it reads the channel of client-go's FakeRecorder now, the
+  recorder the product hands the event to, and so asserts type, reason and
+  message ("Normal FooReason something happened", three times) where it
+  asserted the reason. The counter is asserted as it was, on a vector with
+  the product's labels (namespace, name, type, reason).
+utils/record:TestSendNotifications: >-
+  NewFakeEventRecorder() and the next line, which set the factory on the
+  fake's copy of the adapter, are one line: newTestEventRecorder(apiFactory,
+  false). The factory is not reached: the test calls sendNotifications with
+  the API itself. The assertion is as it was.
+utils/record:TestSendNotificationsTriggerNotConfigured: >-
+  The helper newRec in the body returns the adapter that newTestEventRecorder
+  makes, with the factory given to it, instead of a FakeEventRecorder whose
+  factory was set after it was made; the two calls of sendNotifications read
+  the API back from rec.apiFactory instead of rec.EventRecorderAdapter.apiFactory.
+  The assertions are as they were.
+utils/record:TestSendNotificationsWhenConditionTime: >-
+  In both subtests the informer factories of the ConfigMap, the Secret and the
+  AnalysisRuns are made without a client (nil) instead of with a fake
+  clientset each (fake.NewSimpleClientset, argofake.NewSimpleClientset): the
+  informers are never started and the test puts the ConfigMap and the Secret
+  into their indexers itself, as it did. Two lines fewer per subtest; the
+  assertions are as they were.
+utils/record:TestSendNotificationsFails: >-
+  In both subtests NewFakeEventRecorder() and the line that set the factory on
+  the fake's copy of the adapter are one line, newTestEventRecorder(apiFactory,
+  false). The factory is not reached: the subtests call sendNotifications
+  directly, the second with no API. The assertions are as they were.
+utils/record:TestSendNotificationsFailsWithRunTriggerError: >-
+  As TestSendNotificationsFails: in both subtests the recorder comes from
+  newTestEventRecorder(apiFactory, false) in one line instead of two. The
+  assertions are as they were.
+utils/record:TestSendNotificationsNoTrigger: >-
+  NewFakeEventRecorder() and the line that set the factory are one line,
+  newTestEventRecorder(apiFactory, false); the factory is not reached. The
+  assertion and the mock's expectation that Send is not called are as they
   were.
