@@ -4520,3 +4520,300 @@ utils/apisix:
       the LIST counts as "not installed") and with one that may do nothing
       (false). "True" is also what the e2e harness sets ApisixEnabled from,
       without which the APISIX e2e tests skip (a skip CI does not allow).
+
+metricproviders/datadog:
+  # metricproviders/datadog/datadog_test.go
+  TestExtractValues:
+    unit: metricproviders/datadog:TestExtractValues
+  TestGroupNameAt:
+    unit: metricproviders/datadog:TestGroupNameAt
+  TestGroupsMetadata:
+    unit: metricproviders/datadog:TestGroupsMetadata
+  TestParseResponseV2TruncatesHighCardinalityGroups:
+    unit: metricproviders/datadog:TestParseResponseV2TruncatesHighCardinalityGroups
+  TestParseResponseV2BodyReadError:
+    unit: metricproviders/datadog:TestParseResponseV2BodyReadError
+  TestDatadogSpecDefaults:
+    unit: metricproviders/datadog:TestDatadogSpecDefaults
+  TestValidateIncomingProps:
+    unit: metricproviders/datadog:TestValidateIncomingProps
+  TestFindCredentials:
+    unit: metricproviders/datadog:TestFindCredentials, metricproviders/datadog:TestWhichSecretTheCredentialsComeFrom
+    scenario: test/e2e:TestAnalysisRunDatadogMetric
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret, with the case's Secret
+      whatever is asked for, as the reactor did. Its case "secret not found"
+      is a Secret without keys. Which Secret is read, in which namespace, and
+      the order of the environment and the default Secret are in
+      TestWhichSecretTheCredentialsComeFrom (13 rows), which no test asserted
+      before; two of its rows pin what the code does where the docs say
+      otherwise or nothing (survey B7, B8).
+  TestRequestTimeout:
+    unit: metricproviders/datadog:TestRequestTimeout
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret.
+  # metricproviders/datadog/datadogV1_test.go
+  TestRunSuite:
+    unit: metricproviders/datadog:TestRunSuite, metricproviders/datadog:TestWhichSecretTheCredentialsComeFrom
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret. The test still sets the
+      package's clock and the DD_ variables without putting them back
+      (survey C9). The namespaced case is now also a row of
+      TestWhichSecretTheCredentialsComeFrom, which asserts the namespace.
+  # metricproviders/datadog/datadogV2_test.go
+  TestRunSuiteV2:
+    unit: metricproviders/datadog:TestRunSuiteV2
+    scenario: test/e2e:TestAnalysisRunDatadogMetric
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret. The scenario has a v2
+      request sent by the controller, with the keys of a Secret it read in
+      the run's namespace.
+  # metricproviders/datadog/finders_test.go
+  TestRunSuit:
+    unit: metricproviders/datadog:TestRunSuit, metricproviders/datadog:TestSecretFinderWantsBothKeys
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret, with the case's Secret
+      or the error "api error". TestSecretFinderWantsBothKeys, which is new,
+      has a Secret with one of the two keys, which gives nothing.
+
+metricproviders/influxdb:
+  # metricproviders/influxdb/influxdb_test.go
+  TestType:
+    unit: metricproviders/influxdb:TestType
+  TestRunSuccessfully:
+    unit: metricproviders/influxdb:TestRunSuccessfully
+  TestRunWithTimeseries:
+    unit: metricproviders/influxdb:TestRunWithTimeseries
+  TestRunWithEmptyResult:
+    unit: metricproviders/influxdb:TestRunWithEmptyResult
+  TestRunWithEvaluationError:
+    unit: metricproviders/influxdb:TestRunWithEvaluationError
+  TestResume:
+    unit: metricproviders/influxdb:TestResume
+  TestTerminate:
+    unit: metricproviders/influxdb:TestTerminate
+  TestGarbageCollect:
+    unit: metricproviders/influxdb:TestGarbageCollect
+  TestNewInfluxdbAPI:
+    unit: metricproviders/influxdb:TestNewInfluxdbAPI, metricproviders/influxdb:TestWhichSecretTheProfileIs, metricproviders/influxdb:TestTheReadErrorIsReturned, metricproviders/influxdb:TestTheClientAsksTheAddressOfTheSecret
+    scenario: test/e2e:TestAnalysisRunInfluxdbMetric
+    note: >-
+      The body is as it was but for the fake clientset and its two
+      reactors: the read of the Secret is answered through the seam
+      getSecret. Which Secret is read (the profile's, or influxdb, in the
+      controller's namespace), each of the three keys missing, the read
+      error as it is, and that the client asks the Secret's address with its
+      token and for its org are in the new tests; none was asserted before.
+
+metricproviders/job:
+  # metricproviders/job/job_test.go
+  TestType:
+    unit: metricproviders/job:TestType
+    note: >-
+      The body is as it was but for the provider, which comes from
+      newListerJobProvider and has no client. The old test built a fake
+      clientset and never used it.
+  TestRun:
+    unit: metricproviders/job:TestTheJobOfAMeasurement, metricproviders/job:TestTheNameOfTheJob, metricproviders/job:TestNewMetricJobWritesIntoTheMetric
+    scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
+    covered: test/e2e:TestRolloutWithExperimentAndAnalysis
+    note: >-
+      The Job it read back from the fake clientset is the result of
+      newMetricJob, which TestTheJobOfAMeasurement compares whole: name,
+      namespace, controller owner reference, UID label, the labels and
+      annotations of job.metadata, the three annotations, the template
+      label; and the second Job after a result with Count 1. The create
+      itself, and the Job as the API server stores it, are in the component
+      test. The covered test finds a run's Job by its controller owner and
+      reads a label and an annotation of job.metadata.
+      TestNewMetricJobWritesIntoTheMetric pins that the metric passed in
+      gets the UID label in its own maps (survey B6).
+  TestRunCreateFail:
+    scenario: test/e2e:TestJobProviderCallsThatAreRefused
+    note: >-
+      The injected error on every create became a create that the API
+      server refuses for real (403, as a user who may do nothing): Error,
+      with the refusal as the message, and FinishedAt. The old test's check
+      of the message had its arguments the wrong way round (survey C1); the
+      component test reads the message.
+  TestRunCreateCollision:
+    scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
+    note: >-
+      A second Run for the same measurement gets 409 from the API server and
+      takes the run's own Job: Running, FinishedAt nil, and now also its
+      metadata and that there is still one Job. The component test also has
+      a Job of that name that another run controls, which is an Error; no
+      test had that.
+  TestResumeRunningJob:
+    unit: metricproviders/job:TestResumeRunningJob, metricproviders/job:TestWhatResumeMakesOfTheJob
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+      The delay before the next look (√(2·elapsed)), which the old test did
+      not read, is a row of TestWhatResumeMakesOfTheJob.
+  TestResumeRunningJobWithFailedPods:
+    unit: metricproviders/job:TestResumeRunningJobWithFailedPods, metricproviders/job:TestWhatResumeMakesOfTheJob
+    covered: test/e2e:TestCanaryInlineAnalysisInvalidImageJob, test/e2e:TestCanaryBackgroundAnalysisInvalidImageJob
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+      The message, and Pods that are not the Job's, are rows of
+      TestWhatResumeMakesOfTheJob.
+  TestResumeRunningJobWithFailedInitContainer:
+    unit: metricproviders/job:TestResumeRunningJobWithFailedInitContainer
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+  TestResumeCompletedJob:
+    unit: metricproviders/job:TestResumeCompletedJob, metricproviders/job:TestWhatResumeMakesOfTheJob
+    covered: test/e2e:TestExperimentAnalysisRun
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+  TestResumeFailedJob:
+    unit: metricproviders/job:TestResumeFailedJob, metricproviders/job:TestWhatResumeMakesOfTheJob
+    covered: test/e2e:TestAnalysisRunFailedMetricEndsTheOther, test/e2e:TestExperimentFailedAnalysis
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+  TestResumeErrorJob:
+    unit: metricproviders/job:TestResumeErrorJob, metricproviders/job:TestWhatResumeMakesOfTheJob
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+      The lister of an informer is the same lister over the informer's
+      store, so the not-found text is the same.
+  TestResumeMeasurementNoMetadata:
+    unit: metricproviders/job:TestResumeMeasurementNoMetadata, metricproviders/job:TestWhatResumeMakesOfTheJob
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider.
+      The old test built a fake clientset and never used it. Metadata without
+      a job-name is a row of TestWhatResumeMakesOfTheJob.
+  TestTerminateMeasurement:
+    scenario: test/e2e:TestJobProviderTerminatesTheJobOfAMeasurement
+    covered: test/e2e:TestAnalysisRunFailedMetricEndsTheOther
+    note: >-
+      Inconclusive with FinishedAt, with the Job there and with the Job
+      gone, as before; the component test also asserts the delete (and the
+      404 the second time) and that the Job is gone, which the old test did
+      not: it passed with the delete taken out (survey C2).
+  TestTerminateError:
+    scenario: test/e2e:TestJobProviderCallsThatAreRefused
+    note: >-
+      The injected error on every delete became a delete that the API server
+      refuses for real (403): Error with the refusal as the message, and the
+      Job still there.
+  TestTerminateMeasurementNoMetadata:
+    unit: metricproviders/job:TestTerminateMeasurementNoMetadata
+    note: >-
+      The body is as it was but for the provider, from newListerJobProvider,
+      which has no client. The old test built a fake clientset and never used
+      it.
+  TestGarbageCollect:
+    unit: metricproviders/job:TestWhichJobsGarbageCollectionDeletes, metricproviders/job:TestGarbageCollectionOfJobsCreatedInTheSameSecond
+    scenario: test/e2e:TestJobProviderGarbageCollectsTheOldestJobs
+    covered: test/e2e:TestExperimentWithMeasurementRetentionMetrics
+    note: >-
+      Which Jobs are deleted is jobsToDelete now, a function of values
+      extracted from GarbageCollect with no change of behaviour; its table
+      has the old test's 12 Jobs and limit 10, and the edges. The deletes,
+      in order, and the Jobs left are in the component test, with
+      creationTimestamps that the API server sets. A row of the table and
+      the known failure test/e2e:TestJobProviderGarbageCollectsTheJobsOfItsMetricOnly
+      are about the Jobs of another metric of the run, which are deleted
+      too (survey B1).
+  TestJobNameWithin63characters:
+    unit: metricproviders/job:TestTheNameOfTheJob
+    note: >-
+      Its name, as text, is a row of the table.
+  TestJobNameWithTruncation:
+    unit: metricproviders/job:TestTheNameOfTheJob
+    scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
+    covered: test/e2e:TestCanaryInlineAnalysisLongRunningJobWithDeadline
+    note: >-
+      The old test asserted the length only (survey C4); the row has the
+      name as text. That the API server takes a cut name is in the component
+      test (a metric name of 40 characters), and the covered test has a Job
+      of a cut name run to its deadline.
+  TestLongJobName:
+    unit: metricproviders/job:TestTheNameOfTheJob
+    scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
+    note: >-
+      The old test asserted the length only; the row has the name as text.
+      The metric name has 71 characters, not 70 as its comment said.
+
+metricproviders/newrelic:
+  # metricproviders/newrelic/newrelic_test.go
+  TestType:
+    unit: metricproviders/newrelic:TestType
+  TestRunSuccessfully:
+    unit: metricproviders/newrelic:TestRunSuccessfully
+  TestRunWithTimeseries:
+    unit: metricproviders/newrelic:TestRunWithTimeseries
+  TestRunWithFacet:
+    unit: metricproviders/newrelic:TestRunWithFacet
+  TestRunWithMultipleSelectTerms:
+    unit: metricproviders/newrelic:TestRunWithMultipleSelectTerms
+  TestRunWithEmptyResult:
+    unit: metricproviders/newrelic:TestRunWithEmptyResult, metricproviders/newrelic:TestNoResultsIsFailedThenError
+  TestRunWithQueryError:
+    unit: metricproviders/newrelic:TestRunWithQueryError
+  TestRunWithResolveArgsError:
+    unit: metricproviders/newrelic:TestRunWithResolveArgsError
+  TestRunWithEvaluationError:
+    unit: metricproviders/newrelic:TestRunWithEvaluationError, metricproviders/newrelic:TestNoResultsIsFailedThenError
+  TestRunWithInvalidJSON:
+    unit: metricproviders/newrelic:TestRunWithInvalidJSON
+  TestResume:
+    unit: metricproviders/newrelic:TestResume
+  TestTerminate:
+    unit: metricproviders/newrelic:TestTerminate
+  TestGarbageCollect:
+    unit: metricproviders/newrelic:TestGarbageCollect
+  TestNewNewRelicAPIClient:
+    unit: metricproviders/newrelic:TestNewNewRelicAPIClient, metricproviders/newrelic:TestWhichSecretTheProfileIs, metricproviders/newrelic:TestTheReadErrorIsReturned, metricproviders/newrelic:TestTheClientAsksNerdGraphWithTheKeyOfTheSecret
+    scenario: test/e2e:TestAnalysisRunNewRelicMetric
+    note: >-
+      The body is as it was but for the fake clientset and its two
+      reactors: the read of the Secret is answered through the seam
+      getSecret. Which Secret is read (the profile's, or newrelic, in the
+      controller's namespace), the read error as it is, and that the client
+      asks the NerdGraph URL of the Secret with its key and account are in
+      the new tests; none was asserted before.
+  TestNewRelicClient_Query:
+    unit: metricproviders/newrelic:TestNewRelicClient_Query
+  TestAccountIDOverrideReachesQuery:
+    unit: metricproviders/newrelic:TestAccountIDOverrideReachesQuery
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret.
+
+metricproviders/wavefront:
+  # metricproviders/wavefront/wavefront_test.go
+  TestType:
+    unit: metricproviders/wavefront:TestType
+  TestRunSuccessfully:
+    unit: metricproviders/wavefront:TestRunSuccessfully
+  TestRunWithQueryError:
+    unit: metricproviders/wavefront:TestRunWithQueryError
+  TestRunWithEvaluationError:
+    unit: metricproviders/wavefront:TestRunWithEvaluationError, metricproviders/wavefront:TestWhatAnAnswerWithoutPointsGives
+  TestResume:
+    unit: metricproviders/wavefront:TestResume
+  TestTerminate:
+    unit: metricproviders/wavefront:TestTerminate
+  TestGarbageCollect:
+    unit: metricproviders/wavefront:TestGarbageCollect
+  TestProcessMultipleTimeseriesResponse:
+    unit: metricproviders/wavefront:TestProcessMultipleTimeseriesResponse
+  TestNewWavefrontAPI:
+    unit: metricproviders/wavefront:TestNewWavefrontAPI, metricproviders/wavefront:TestWhichSecretHasTheTokens, metricproviders/wavefront:TestTheReadErrorIsReturned
+    note: >-
+      The body is as it was but for the fake clientset: the read of the
+      Secret is answered through the seam getSecret. Which Secret is read
+      (wavefront-api-tokens in the controller's namespace), the token of the
+      address, the URL the client asks and the read error are in the new
+      tests. No scenario: the client always asks https://<address>/api/v2/,
+      and the address is a key of the Secret, which cannot hold a port, so
+      the real read of the Secret is run by no test.
+  TestFindDataPointValue:
+    unit: metricproviders/wavefront:TestFindDataPointValue

@@ -25,6 +25,9 @@ TestNginxRouterKeepsTheLabelsOfItsCanaryIngress
 TestPluginUndoRestoresAPodTemplate
 TestPluginCreateAClusterAnalysisTemplateFromAFile
 TestPluginViewOfARolloutWhoseWorkloadIsAReplicaSet
+TestJobProviderGarbageCollectsTheJobsOfItsMetricOnly
+TestJobProviderRunNextToAJobOfItsNameWithoutAController
+TestJobProviderInAJobNamespaceTakesNoJobOfAnotherRun
 
 # Tests of a defect that ends the controller's process, and with it every
 # other test. They run only when asked for by name.
