@@ -696,7 +696,7 @@ func Test_IngressWrapGetCached(t *testing.T) {
 	t.Run("will get cached network ingress successfully", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeNetworking)
 
 		// when
 		i, err := iw.GetCached("some-namespace", "networking-ingress")
@@ -710,7 +710,7 @@ func Test_IngressWrapGetCached(t *testing.T) {
 	t.Run("will return error if fails to get cached networking ingress", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeNetworking)
 
 		// when
 		i, err := iw.GetCached("not_found", "not_found")
@@ -722,7 +722,7 @@ func Test_IngressWrapGetCached(t *testing.T) {
 	t.Run("will get cached extensions ingress successfully", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeExtensions)
 
 		// when
 		i, err := iw.GetCached("some-namespace", "extensions-ingress")
@@ -736,7 +736,7 @@ func Test_IngressWrapGetCached(t *testing.T) {
 	t.Run("will return error if fails to get extensions ingress", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeExtensions)
 
 		// when
 		i, err := iw.GetCached("not_found", "not_found")
@@ -844,7 +844,7 @@ func Test_IngressWrapHasSynced(t *testing.T) {
 	t.Run("will check networking ingress HasSynced", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeNetworking)
 
 		// when
 		synced := iw.HasSynced()
@@ -855,7 +855,7 @@ func Test_IngressWrapHasSynced(t *testing.T) {
 	t.Run("will check extensions ingress HasSynced", func(t *testing.T) {
 		// given
 		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
+		iw := newCachedIngressWrapper(t, ingress.IngressModeExtensions)
 
 		// when
 		synced := iw.HasSynced()
@@ -884,6 +884,22 @@ func newMockedIngressWrapper(t *testing.T, mode ingress.IngressMode) *ingress.In
 	informer.Networking().V1().Ingresses().Informer().GetIndexer().Add(getNetworkingIngress())
 
 	i, err := ingress.NewIngressWrapper(mode, kubeclient, informer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return i
+}
+
+// newCachedIngressWrapper is a wrapper whose informers have the two Ingresses of
+// newMockedIngressWrapper in their caches and have never been started, and
+// that has no client: what GetCached and HasSynced read is all there is.
+func newCachedIngressWrapper(t *testing.T, mode ingress.IngressMode) *ingress.IngressWrap {
+	t.Helper()
+	informer := kubeinformers.NewSharedInformerFactory(nil, 0)
+	informer.Extensions().V1beta1().Ingresses().Informer().GetIndexer().Add(getExtensionsIngress())
+	informer.Networking().V1().Ingresses().Informer().GetIndexer().Add(getNetworkingIngress())
+
+	i, err := ingress.NewIngressWrapper(mode, nil, informer)
 	if err != nil {
 		t.Fatal(err)
 	}
