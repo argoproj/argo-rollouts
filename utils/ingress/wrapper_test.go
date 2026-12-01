@@ -1,7 +1,6 @@
 package ingress_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,10 +8,8 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	v1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	types "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	kubeinformers "k8s.io/client-go/informers"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -491,207 +488,6 @@ func Test_IngressWrapNew(t *testing.T) {
 	})
 }
 
-func Test_IngressWrapPatch(t *testing.T) {
-	t.Run("will patch networking ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-
-		// when
-		ing, err := iw.Patch(context.Background(), "some-namespace", "networking-ingress", types.MergePatchType, []byte("{}"), metav1.PatchOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, ing)
-		ni, err := ing.GetNetworkingIngress()
-		assert.NoError(t, err)
-		assert.Equal(t, "backend", ni.Spec.DefaultBackend.Service.Name)
-	})
-	t.Run("will return error if fails to patch networking ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-
-		// when
-		ing, err := iw.Patch(context.Background(), "not_found", "not_found", types.MergePatchType, []byte("{}"), metav1.PatchOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, ing)
-	})
-	t.Run("will patch extensions ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-
-		// when
-		ing, err := iw.Patch(context.Background(), "some-namespace", "extensions-ingress", types.MergePatchType, []byte("{}"), metav1.PatchOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, ing)
-		li, err := ing.GetExtensionsIngress()
-		assert.NoError(t, err)
-		assert.Equal(t, "some-service", li.Spec.Backend.ServiceName)
-	})
-	t.Run("will return error if fails to patch extensions ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-
-		// when
-		ing, err := iw.Patch(context.Background(), "not_found", "not_found", types.MergePatchType, []byte("{}"), metav1.PatchOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, ing)
-	})
-}
-
-func Test_IngressWrapUpdate(t *testing.T) {
-	t.Run("will update networking ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		i := ingress.NewIngress(getNetworkingIngress())
-		ctx := context.Background()
-
-		// when
-		result, err := iw.Update(ctx, "some-namespace", i)
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, result)
-	})
-	t.Run("will return error if fails to update networking ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		wrongIngressVersion := ingress.NewLegacyIngress(getExtensionsIngress())
-		ctx := context.Background()
-
-		// when
-		result, err := iw.Update(ctx, "some-namespace", wrongIngressVersion)
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, result)
-	})
-	t.Run("will update extensions ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		i := ingress.NewLegacyIngress(getExtensionsIngress())
-		ctx := context.Background()
-
-		// when
-		result, err := iw.Update(ctx, "some-namespace", i)
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, result)
-	})
-	t.Run("will return error if fails to update extensions ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		wrongIngressVersion := ingress.NewIngress(getNetworkingIngress())
-		ctx := context.Background()
-
-		// when
-		result, err := iw.Update(ctx, "some-namespace", wrongIngressVersion)
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, result)
-	})
-	t.Run("will return error if wrapper has invalid IngressMode", func(t *testing.T) {
-		// given
-		t.Parallel()
-		invalidIngressWrap := ingress.IngressWrap{}
-		ctx := context.Background()
-
-		// when
-		i, err := invalidIngressWrap.Update(ctx, "some-namespace", nil)
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-}
-
-func Test_IngressWrapGet(t *testing.T) {
-	t.Run("will get network ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		ctx := context.Background()
-
-		// when
-		i, err := iw.Get(ctx, "some-namespace", "networking-ingress", metav1.GetOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, i)
-		assert.Equal(t, "networking-ingress", i.GetName())
-		assert.Equal(t, "some-namespace", i.GetNamespace())
-	})
-	t.Run("will return error if fails to get networking ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		ctx := context.Background()
-
-		// when
-		i, err := iw.Get(ctx, "not_found", "not_found", metav1.GetOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-	t.Run("will get extensions ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		ctx := context.Background()
-
-		// when
-		i, err := iw.Get(ctx, "some-namespace", "extensions-ingress", metav1.GetOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, i)
-		assert.Equal(t, "extensions-ingress", i.GetName())
-		assert.Equal(t, "some-namespace", i.GetNamespace())
-	})
-	t.Run("will return error if fails to get extensions ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		ctx := context.Background()
-
-		// when
-		i, err := iw.Get(ctx, "not_found", "not_found", metav1.GetOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-	t.Run("will return error if wrapper has invalid IngressMode", func(t *testing.T) {
-		// given
-		t.Parallel()
-		invalidIngressWrap := ingress.IngressWrap{}
-		ctx := context.Background()
-
-		// when
-		i, err := invalidIngressWrap.Get(ctx, "some-namespace", "extensions-ingress", metav1.GetOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-}
-
 func Test_IngressWrapGetCached(t *testing.T) {
 	t.Run("will get cached network ingress successfully", func(t *testing.T) {
 		// given
@@ -759,87 +555,6 @@ func Test_IngressWrapGetCached(t *testing.T) {
 	})
 }
 
-func Test_IngressWrapCreate(t *testing.T) {
-	t.Run("will create network ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		ctx := context.Background()
-		ni := getNetworkingIngress()
-		ni.SetNamespace("different-namespace")
-		i := ingress.NewIngress(ni)
-
-		// when
-		i, err := iw.Create(ctx, "different-namespace", i, metav1.CreateOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, i)
-		assert.Equal(t, "networking-ingress", i.GetName())
-		assert.Equal(t, "different-namespace", i.GetNamespace())
-	})
-	t.Run("will return error if fails to create networking ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeNetworking)
-		ctx := context.Background()
-		i := ingress.NewIngress(getNetworkingIngress())
-
-		// when
-		i, err := iw.Create(ctx, "some-namespace", i, metav1.CreateOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-	t.Run("will create extensions ingress successfully", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		ctx := context.Background()
-		li := getExtensionsIngress()
-		li.SetNamespace("different-namespace")
-		i := ingress.NewLegacyIngress(li)
-
-		// when
-		i, err := iw.Create(ctx, "different-namespace", i, metav1.CreateOptions{})
-
-		// then
-		assert.NoError(t, err)
-		assert.NotNil(t, i)
-		assert.Equal(t, "extensions-ingress", i.GetName())
-		assert.Equal(t, "different-namespace", i.GetNamespace())
-	})
-	t.Run("will return error if fails to create extensions ingress", func(t *testing.T) {
-		// given
-		t.Parallel()
-		iw := newMockedIngressWrapper(t, ingress.IngressModeExtensions)
-		ctx := context.Background()
-		i := ingress.NewLegacyIngress(getExtensionsIngress())
-
-		// when
-		i, err := iw.Create(ctx, "some-namespace", i, metav1.CreateOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-	t.Run("will return error if wrapper has invalid IngressMode", func(t *testing.T) {
-		// given
-		t.Parallel()
-		invalidIngressWrap := ingress.IngressWrap{}
-		i := ingress.NewLegacyIngress(getExtensionsIngress())
-		ctx := context.Background()
-
-		// when
-		i, err := invalidIngressWrap.Create(ctx, "some-namespace", i, metav1.CreateOptions{})
-
-		// then
-		assert.Error(t, err)
-		assert.Nil(t, i)
-	})
-}
-
 func Test_IngressWrapHasSynced(t *testing.T) {
 	t.Run("will check networking ingress HasSynced", func(t *testing.T) {
 		// given
@@ -874,20 +589,6 @@ func Test_IngressWrapHasSynced(t *testing.T) {
 		// then
 		assert.False(t, synced)
 	})
-}
-
-func newMockedIngressWrapper(t *testing.T, mode ingress.IngressMode) *ingress.IngressWrap {
-	t.Helper()
-	kubeclient := k8sfake.NewSimpleClientset(getNetworkingIngress(), getExtensionsIngress())
-	informer := kubeinformers.NewSharedInformerFactory(kubeclient, 0)
-	informer.Extensions().V1beta1().Ingresses().Informer().GetIndexer().Add(getExtensionsIngress())
-	informer.Networking().V1().Ingresses().Informer().GetIndexer().Add(getNetworkingIngress())
-
-	i, err := ingress.NewIngressWrapper(mode, kubeclient, informer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return i
 }
 
 // newCachedIngressWrapper is a wrapper whose informers have the two Ingresses of

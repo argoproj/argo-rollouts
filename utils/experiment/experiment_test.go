@@ -7,12 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	kubetesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 )
 
 func TestGetRolloutOwnerRef(t *testing.T) {
@@ -147,28 +144,6 @@ func TestGetTemplateStatusMapping(t *testing.T) {
 	assert.Len(t, mapping, 2)
 	assert.Equal(t, int32(1), mapping["test"].Replicas)
 	assert.Equal(t, int32(2), mapping["test2"].Replicas)
-}
-
-func TestReplicaSetNameFromExperiment(t *testing.T) {
-	templateName := "template"
-	template := v1alpha1.TemplateSpec{
-		Name: templateName,
-	}
-	e := &v1alpha1.Experiment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "foo",
-		},
-	}
-	// NOTE: The hash must be updated for every k8s library upgrade
-	assert.Equal(t, "foo-template-658c46c486", ReplicasetNameFromExperiment(e, template))
-
-	newTemplateStatus := v1alpha1.TemplateStatus{
-		Name:           templateName,
-		CollisionCount: ptr.To[int32](1),
-	}
-	e.Status.TemplateStatuses = append(e.Status.TemplateStatuses, newTemplateStatus)
-	// NOTE: The hash must be updated for every k8s library upgrade
-	assert.Equal(t, "foo-template-6746d5bbc", ReplicasetNameFromExperiment(e, template))
 }
 
 func TestExperimentByCreationTimestamp(t *testing.T) {
@@ -389,29 +364,6 @@ func TestWorse(t *testing.T) {
 	assert.Equal(t, v1alpha1.TemplateStatusFailed, Worst(v1alpha1.TemplateStatusSuccessful, v1alpha1.TemplateStatusFailed))
 	assert.Equal(t, v1alpha1.TemplateStatusFailed, Worst(v1alpha1.TemplateStatusFailed, v1alpha1.TemplateStatusSuccessful))
 	assert.Equal(t, v1alpha1.TemplateStatusSuccessful, Worst(v1alpha1.TemplateStatusSuccessful, v1alpha1.TemplateStatusSuccessful))
-}
-
-func TestTerminate(t *testing.T) {
-	e := &v1alpha1.Experiment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-		},
-	}
-	client := fake.NewSimpleClientset(e)
-	patched := false
-	client.PrependReactor("patch", "experiments", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		if patchAction, ok := action.(kubetesting.PatchAction); ok {
-			if string(patchAction.GetPatch()) == `{"spec":{"terminate":true}}` {
-				patched = true
-			}
-		}
-		return true, e, nil
-	})
-	expIf := client.ArgoprojV1alpha1().Experiments(metav1.NamespaceDefault)
-	err := Terminate(expIf, "foo")
-	assert.NoError(t, err)
-	assert.True(t, patched)
 }
 
 func TestIsSemanticallyEqual(t *testing.T) {

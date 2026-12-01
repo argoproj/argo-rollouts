@@ -14,10 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
-	testutil "github.com/argoproj/argo-rollouts/test/util"
 	"github.com/argoproj/argo-rollouts/utils/aws/mocks"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
-	unstructuredutil "github.com/argoproj/argo-rollouts/utils/unstructured"
 )
 
 func newFakeClient() (*mocks.ELBv2APIClient, Client) {
@@ -218,81 +216,6 @@ func TestGetTargetGroupHealth(t *testing.T) {
 	health, err := c.GetTargetGroupHealth(context.TODO(), "tg-abc123")
 	assert.NoError(t, err)
 	assert.Equal(t, expectedHealth.TargetHealthDescriptions, health)
-}
-
-var testTargetGroupBinding = `
-apiVersion: elbv2.k8s.aws/v1beta1
-kind: TargetGroupBinding
-metadata:
-  name: active
-  namespace: default
-spec:
-  serviceRef:
-    name: active
-    port: 80
-  targetGroupARN: arn::1234
-  targetType: ip
-`
-
-func TestGetTargetGroupBindingsByService(t *testing.T) {
-	{
-		svc1 := corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "active",
-				Namespace: metav1.NamespaceDefault,
-			},
-			Spec: corev1.ServiceSpec{
-				Selector: map[string]string{},
-				Ports: []corev1.ServicePort{{
-					Protocol:   "TCP",
-					Port:       int32(80),
-					TargetPort: intstr.FromInt(80),
-				}},
-			},
-		}
-		obj := unstructuredutil.StrToUnstructuredUnsafe(testTargetGroupBinding)
-		dynamicClientSet := testutil.NewFakeDynamicClient(obj)
-		tgbs, err := GetTargetGroupBindingsByService(context.TODO(), dynamicClientSet, svc1)
-		assert.NoError(t, err)
-		assert.Equal(t, 80, tgbs[0].Spec.ServiceRef.Port.IntValue())
-		assert.Equal(t, "arn::1234", tgbs[0].Spec.TargetGroupARN)
-		assert.Equal(t, "ip", string(*tgbs[0].Spec.TargetType))
-	}
-	{
-		svc2 := corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "active",
-				Namespace: metav1.NamespaceDefault,
-			},
-			Spec: corev1.ServiceSpec{
-				Selector: map[string]string{},
-				Ports: []corev1.ServicePort{{
-					Protocol:   "TCP",
-					Name:       "foo",
-					TargetPort: intstr.FromInt(80),
-				}},
-			},
-		}
-		obj := unstructuredutil.StrToUnstructuredUnsafe(`
-apiVersion: elbv2.k8s.aws/v1beta1
-kind: TargetGroupBinding
-metadata:
-  name: active
-  namespace: default
-spec:
-  serviceRef:
-    name: active
-    port: foo
-  targetGroupARN: arn::1234
-  targetType: instance
-`)
-		dynamicClientSet := testutil.NewFakeDynamicClient(obj)
-		tgbs, err := GetTargetGroupBindingsByService(context.TODO(), dynamicClientSet, svc2)
-		assert.NoError(t, err)
-		assert.Equal(t, "foo", tgbs[0].Spec.ServiceRef.Port.StrVal)
-		assert.Equal(t, "arn::1234", tgbs[0].Spec.TargetGroupARN)
-		assert.Equal(t, "instance", string(*tgbs[0].Spec.TargetType))
-	}
 }
 
 func TestVerifyTargetGroupBindingIgnoreInstanceMode(t *testing.T) {

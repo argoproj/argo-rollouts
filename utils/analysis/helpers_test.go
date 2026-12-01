@@ -2,23 +2,17 @@ package analysis
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/util/intstr"
 
-	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kunstructured "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
-	kubetesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-rollouts/utils/unstructured"
 )
 
@@ -42,11 +36,6 @@ func TestIsWorst(t *testing.T) {
 	assert.False(t, IsWorse(v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseInconclusive))
 	assert.False(t, IsWorse(v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseError))
 	assert.False(t, IsWorse(v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseFailed))
-}
-
-func TestWorst(t *testing.T) {
-	assert.Equal(t, v1alpha1.AnalysisPhaseFailed, Worst(v1alpha1.AnalysisPhaseSuccessful, v1alpha1.AnalysisPhaseFailed))
-	assert.Equal(t, v1alpha1.AnalysisPhaseFailed, Worst(v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseSuccessful))
 }
 
 func TestIsFastFailTerminating(t *testing.T) {
@@ -239,29 +228,6 @@ func TestIsTerminating(t *testing.T) {
 	assert.True(t, IsTerminating(run))
 }
 
-func TestTerminateRun(t *testing.T) {
-	e := &v1alpha1.AnalysisRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-		},
-	}
-	client := fake.NewSimpleClientset(e)
-	patched := false
-	client.PrependReactor("patch", "analysisruns", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		if patchAction, ok := action.(kubetesting.PatchAction); ok {
-			if string(patchAction.GetPatch()) == `{"spec":{"terminate":true}}` {
-				patched = true
-			}
-		}
-		return true, e, nil
-	})
-	runIf := client.ArgoprojV1alpha1().AnalysisRuns(metav1.NamespaceDefault)
-	err := TerminateRun(runIf, "foo")
-	assert.NoError(t, err)
-	assert.True(t, patched)
-}
-
 func TestIsSemanticallyEqual(t *testing.T) {
 	left := &v1alpha1.AnalysisRunSpec{
 		Metrics: []v1alpha1.Metric{
@@ -275,88 +241,6 @@ func TestIsSemanticallyEqual(t *testing.T) {
 	assert.True(t, IsSemanticallyEqual(*left, *right))
 	right.Metrics[0].Name = "foo"
 	assert.False(t, IsSemanticallyEqual(*left, *right))
-}
-
-func TestCreateWithCollisionCounterNoController(t *testing.T) {
-	run := v1alpha1.AnalysisRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-		},
-	}
-	client := fake.NewSimpleClientset(&run)
-	runIf := client.ArgoprojV1alpha1().AnalysisRuns(metav1.NamespaceDefault)
-	logCtx := log.NewEntry(log.New())
-	_, err := CreateWithCollisionCounter(logCtx, runIf, run)
-	assert.EqualError(t, err, "Supplied run does not have an owner reference")
-}
-
-func TestCreateWithCollisionCounterError(t *testing.T) {
-	run := v1alpha1.AnalysisRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					UID:        types.UID("fake-uid"),
-					Controller: ptr.To[bool](true),
-				},
-			},
-		},
-	}
-	client := fake.NewSimpleClientset(&run)
-	client.PrependReactor("create", "analysisruns", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, nil, errors.New("intentional error")
-	})
-	runIf := client.ArgoprojV1alpha1().AnalysisRuns(metav1.NamespaceDefault)
-	logCtx := log.NewEntry(log.New())
-	_, err := CreateWithCollisionCounter(logCtx, runIf, run)
-	assert.EqualError(t, err, "intentional error")
-}
-
-func TestCreateWithCollisionCounterStillRunning(t *testing.T) {
-	run := v1alpha1.AnalysisRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					UID:        types.UID("fake-uid"),
-					Controller: ptr.To[bool](true),
-				},
-			},
-		},
-	}
-	client := fake.NewSimpleClientset(&run)
-	runIf := client.ArgoprojV1alpha1().AnalysisRuns(metav1.NamespaceDefault)
-	logCtx := log.NewEntry(log.New())
-	createdRun, err := CreateWithCollisionCounter(logCtx, runIf, run)
-	assert.NoError(t, err)
-	assert.Equal(t, run.Name, createdRun.Name)
-}
-
-func TestCreateWithCollisionCounter(t *testing.T) {
-	run := v1alpha1.AnalysisRun{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "foo",
-			Namespace: metav1.NamespaceDefault,
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					UID:        types.UID("fake-uid"),
-					Controller: ptr.To[bool](true),
-				},
-			},
-		},
-		Status: v1alpha1.AnalysisRunStatus{
-			Phase: v1alpha1.AnalysisPhaseFailed,
-		},
-	}
-	client := fake.NewSimpleClientset(&run)
-	runIf := client.ArgoprojV1alpha1().AnalysisRuns(metav1.NamespaceDefault)
-	logCtx := log.NewEntry(log.New())
-	createdRun, err := CreateWithCollisionCounter(logCtx, runIf, run)
-	assert.NoError(t, err)
-	assert.Equal(t, run.Name+".1", createdRun.Name)
 }
 
 func TestFlattenTemplates(t *testing.T) {

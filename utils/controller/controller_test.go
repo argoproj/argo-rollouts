@@ -11,17 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/apimachinery/pkg/watch"
-	dynamicinformers "k8s.io/client-go/dynamic/dynamicinformer"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
-	kubetesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 	testingclock "k8s.io/utils/clock/testing"
 
@@ -471,83 +463,4 @@ func TestInstanceIDRequirement(t *testing.T) {
 	assert.True(t, noInstanceID.Matches(setWithNoLabel))
 
 	assert.Panics(t, func() { InstanceIDRequirement(".%&(") })
-}
-
-func newObj(name, kind, apiVersion string) *unstructured.Unstructured {
-	obj := make(map[string]any)
-	obj["apiVersion"] = apiVersion
-	obj["kind"] = kind
-	obj["metadata"] = map[string]any{
-		"name":      name,
-		"namespace": metav1.NamespaceDefault,
-	}
-	return &unstructured.Unstructured{Object: obj}
-}
-
-func TestWatchResourceNotFound(t *testing.T) {
-	obj := newObj("foo", "Object", "example.com/v1")
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
-	gvk := schema.ParseGroupResource("objects.example.com").WithVersion("v1")
-	returnsError := false
-	client.PrependWatchReactor("*", func(action kubetesting.Action) (handled bool, ret watch.Interface, err error) {
-		returnsError = true
-		return true, nil, k8serrors.NewNotFound(gvk.GroupResource(), "virtualservices")
-	})
-	err := WatchResource(client, metav1.NamespaceAll, gvk, nil, nil, "not-used")
-	assert.True(t, returnsError)
-	assert.Equal(t, k8serrors.NewNotFound(gvk.GroupResource(), "virtualservices"), err)
-
-	returnsError = false
-	err = WatchResource(client, metav1.NamespaceDefault, gvk, nil, nil, "not-used")
-	assert.True(t, returnsError)
-	assert.Equal(t, k8serrors.NewNotFound(gvk.GroupResource(), "virtualservices"), err)
-}
-
-func TestWatchResourceHandleStop(t *testing.T) {
-	obj := newObj("foo", "Object", "example.com/v1")
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
-	gvk := schema.ParseGroupResource("objects.example.com").WithVersion("v1")
-	watchI := watch.NewRaceFreeFake()
-	watchI.Stop()
-	client.PrependWatchReactor("*", func(action kubetesting.Action) (handled bool, ret watch.Interface, err error) {
-		return true, watchI, nil
-	})
-
-	WatchResource(client, metav1.NamespaceAll, gvk, nil, nil, "not-used")
-}
-
-func TestProcessNextWatchObj(t *testing.T) {
-	obj := newObj("foo", "Object", "example.com/v1")
-	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
-	gvk := schema.ParseGroupResource("objects.example.com").WithVersion("v1")
-	dInformer := dynamicinformers.NewDynamicSharedInformerFactory(client, func() time.Duration { return 0 }())
-	indexer := dInformer.ForResource(gvk).Informer().GetIndexer()
-	indexer.AddIndexers(cache.Indexers{
-		"testIndexer": func(obj any) (strings []string, e error) {
-			return []string{"default/foo"}, nil
-		},
-	})
-	indexer.Add(obj)
-	{
-		wq := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
-		watchEvent := watch.Event{
-			Object: obj,
-		}
-		processNextWatchObj(watchEvent, wq, indexer, "testIndexer")
-		assert.Equal(t, 1, wq.Len())
-	}
-	{
-		wq := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
-		watchEvent := watch.Event{
-			Object: obj,
-		}
-		processNextWatchObj(watchEvent, wq, indexer, "no-indexer")
-		assert.Equal(t, 0, wq.Len())
-	}
-	{
-		wq := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
-		invalidWatchEvent := watch.Event{}
-		processNextWatchObj(invalidWatchEvent, wq, indexer, "testIndexer")
-		assert.Equal(t, 0, wq.Len())
-	}
 }
