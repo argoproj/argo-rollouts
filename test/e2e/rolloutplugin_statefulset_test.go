@@ -163,3 +163,53 @@ func TestRolloutPluginStatefulSetPartitionOverridden(t *testing.T) {
 	w.PromoteRolloutPlugin().
 		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseHealthy, 300*time.Second)
 }
+
+// TestRolloutPluginAbortRollsBackOnePodAtATime: an abort with three canary pods. The plugin blocks
+// the partition first, so that a pod it deletes comes back on the current revision, and then
+// deletes the canary pods one after the other, the highest first; the pod that was on the current
+// revision all along is left alone. Every abort of rolloutplugin_test.go has one canary pod.
+func TestRolloutPluginAbortRollsBackOnePodAtATime(t *testing.T) {
+	fixtures.RequireInProcessController(t)
+	s := fixtures.New(t)
+	w := s.Given().
+		HealthyRolloutPlugin(rpCanary4Replicas, `
+- setWeight: 75
+- pause: {}`).
+		When().
+		UpdateStatefulSetImage("quay.io/prometheus/busybox:glibc").
+		WaitForRolloutPluginCanaryStepIndex(1, 300*time.Second).
+		// 75% of 4: pods 1, 2 and 3 on the update revision.
+		WaitForStatefulSetPartition(1)
+	name := w.GetStatefulSet().Name
+	before := len(s.ControllerWrites())
+
+	w.AbortRolloutPlugin().
+		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseDegraded, 300*time.Second)
+
+	writes := s.ControllerWrites()[before:]
+	accepted := rpAcceptedWrites(writes, name)
+	// A pass that read the StatefulSet from before the first apply sends the same apply again;
+	// that is why more than one is allowed. A delete repeated from a stale cache is refused (the
+	// pod is gone, or it is another pod under the same name), so only accepted writes are looked at.
+	applies := 0
+	for applies < len(accepted) && accepted[applies] == "patch statefulsets/"+name {
+		applies++
+	}
+	assert.Positive(t, applies, "the partition must be blocked before any pod is deleted: %v", accepted)
+	assert.Equal(t, []string{"delete pods/" + name + "-3", "delete pods/" + name + "-2", "delete pods/" + name + "-1"}, accepted[applies:])
+	for _, write := range writes {
+		assert.NotEqual(t, name+"-0", write.Name, "pod 0 was on the current revision: %s", write)
+	}
+
+	rp := w.GetRolloutPlugin()
+	assert.True(t, rp.Status.Aborted)
+	assert.Equal(t, rov1.RolloutPluginPhaseDegraded, rp.Status.Phase)
+	w.Then().ExpectStatefulSetPartition(rpBlockedPartition)
+	sts := w.GetStatefulSet()
+	pods, err := s.KubeClient().CoreV1().Pods(s.Namespace()).List(w.Context, metav1.ListOptions{LabelSelector: "app=" + name})
+	require.NoError(t, err)
+	require.Len(t, pods.Items, 4)
+	for _, pod := range pods.Items {
+		assert.Equal(t, sts.Status.CurrentRevision, pod.Labels[appsv1.StatefulSetRevisionLabel], "pod %s", pod.Name)
+	}
+}
