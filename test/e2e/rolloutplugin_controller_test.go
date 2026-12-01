@@ -380,7 +380,7 @@ spec:
 // happen: the failed read is retried, the RolloutPlugin is not left InvalidSpec, and it goes on
 // to the analysis step once the pause is over.
 func TestRolloutPluginAnalysisTemplateReadFailsOnce(t *testing.T) {
-	fixtures.KnownFailure(t, "B1: a failed read of an AnalysisTemplate is reported as InvalidSpec and not retried (plan to be written)")
+	fixtures.KnownFailure(t, "a failed read of an AnalysisTemplate is reported as InvalidSpec and not retried: test/migration-reports/fix-plans/rolloutplugin-template-read-error-is-invalid-spec.md")
 	fixtures.RequireInProcessController(t)
 	s := newRolloutPluginTest(t)
 	when := s.Given().
