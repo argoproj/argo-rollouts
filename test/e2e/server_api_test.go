@@ -67,7 +67,14 @@ func TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored(t *testing.T) {
 	// The Rollout has the image of its second revision; its first had another.
 	s.ApplyManifests(pluginRevision(owner, 1, "inline", "nginx:1.18-alpine") + pluginRevision(owner, 2, "inline", "nginx:1.19-alpine"))
 	clients, writes := s.RecordingClients()
-	dashboard := newDashboard(s, clients)
+	// The dashboard's own namespace is another one than the namespace the requests name: the
+	// Rollout of a request is the one in the namespace of the request.
+	dashboard := server.NewServer(server.ServerOptions{
+		KubeClientset:     clients.Kube,
+		RolloutsClientset: clients.Rollouts,
+		DynamicClientset:  clients.Dynamic,
+		Namespace:         s.SecondNamespace(),
+	})
 	inline := pluginGetRollout(s, "inline")
 	require.Equal(t, "labels map[app:inline], containers main=nginx:1.19-alpine", pluginTemplate(inline.Spec.Template))
 	// Once the dashboard waited for an informer that nobody started, and its answer never came

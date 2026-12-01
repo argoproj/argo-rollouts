@@ -4619,7 +4619,7 @@ metricproviders/job:
       newListerJobProvider and has no client. The old test built a fake
       clientset and never used it.
   TestRun:
-    unit: metricproviders/job:TestTheJobOfAMeasurement, metricproviders/job:TestTheNameOfTheJob, metricproviders/job:TestNewMetricJobWritesIntoTheMetric
+    unit: metricproviders/job:TestTheJobOfAMeasurement, metricproviders/job:TestTheNameOfTheJob, metricproviders/job:TestNewMetricJobWritesIntoTheMetric, metricproviders/job:TestJobProviderHasNoMetadata
     scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
     covered: test/e2e:TestRolloutWithExperimentAndAnalysis
     note: >-
@@ -4632,15 +4632,19 @@ metricproviders/job:
       test. The covered test finds a run's Job by its controller owner and
       reads a label and an annotation of job.metadata.
       TestNewMetricJobWritesIntoTheMetric pins that the metric passed in
-      gets the UID label in its own maps (survey B6).
+      gets the UID label in its own maps (survey B6). That GetMetadata gives
+      nothing, which the old test asserted in passing, is
+      TestJobProviderHasNoMetadata (independent review B, gap 1).
   TestRunCreateFail:
+    unit: metricproviders/job:TestJobProviderHasNoMetadata
     scenario: test/e2e:TestJobProviderCallsThatAreRefused
     note: >-
       The injected error on every create became a create that the API
       server refuses for real (403, as a user who may do nothing): Error,
       with the refusal as the message, and FinishedAt. The old test's check
       of the message had its arguments the wrong way round (survey C1); the
-      component test reads the message.
+      component test reads the message. It also asserted in passing that
+      GetMetadata gives nothing: the unit test.
   TestRunCreateCollision:
     scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
     note: >-
@@ -4711,7 +4715,6 @@ metricproviders/job:
   TestGarbageCollect:
     unit: metricproviders/job:TestWhichJobsGarbageCollectionDeletes, metricproviders/job:TestGarbageCollectionOfJobsCreatedInTheSameSecond
     scenario: test/e2e:TestJobProviderGarbageCollectsTheOldestJobs
-    covered: test/e2e:TestExperimentWithMeasurementRetentionMetrics
     note: >-
       Which Jobs are deleted is jobsToDelete now, a function of values
       extracted from GarbageCollect with no change of behaviour; its table
@@ -4722,9 +4725,12 @@ metricproviders/job:
       are about the Jobs of another metric of the run, which are deleted
       too (survey B1).
   TestJobNameWithin63characters:
-    unit: metricproviders/job:TestTheNameOfTheJob
+    unit: metricproviders/job:TestTheNameOfTheJob, metricproviders/job:TestTheJobOfAMeasurement
+    scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
     note: >-
-      Its name, as text, is a row of the table.
+      Its name, as text, is a row of the table. That the Job and the
+      measurement get that name is TestTheJobOfAMeasurement and the
+      component test (independent review B: the row named too little).
   TestJobNameWithTruncation:
     unit: metricproviders/job:TestTheNameOfTheJob
     scenario: test/e2e:TestJobProviderCreatesTheJobOfAMeasurement
@@ -5061,13 +5067,16 @@ utils/tolerantinformer:
 server:
   # server/server_test.go
   TestGetRollout:
-    scenario: test/e2e:TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored, test/e2e:TestDashboardActionsPatchTheRolloutTheyName
+    scenario: test/e2e:TestDashboardSetImageAndUndoAnswerWithTheRolloutAsStored
     note: >-
       The old test asserted that a GET through the fake returned the object
       given to the fake, equal only because the fake had set its TypeMeta in
-      place. getRollout is the answer of set image and undo; the scenarios
-      compare every answer of the dashboard with a GET of the Rollout as the
-      API server stored it. The file of the scenarios also has the list of
+      place. getRollout is the answer of set image and undo; the scenario
+      compares every answer of the dashboard with a GET of the Rollout as the
+      API server stored it. The dashboard of the scenario has another
+      namespace as its own than the one its requests name, so a getRollout
+      that read its own namespace fails it, as it failed the old test
+      (independent review B). The file of the scenarios also has the list of
       the Rollouts of a namespace (TestDashboardListsTheRolloutsOfANamespace)
       and the namespaces offered (TestDashboardOffersTheNamespacesThatHaveRollouts),
       which no test had.

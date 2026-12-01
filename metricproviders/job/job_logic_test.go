@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -408,4 +409,11 @@ func TestGarbageCollectionOfJobsCreatedInTheSameSecond(t *testing.T) {
 	assert.Equal(t, "w", jobs[0].Name)
 	assert.ElementsMatch(t, []string{"x", "y"}, jobNames(jobs[1:3]))
 	assert.Equal(t, "z", jobs[3].Name)
+}
+
+// TestJobProviderHasNoMetadata: the provider adds nothing to the metadata of a
+// metric's result.
+func TestJobProviderHasNoMetadata(t *testing.T) {
+	p := NewJobProvider(*log.NewEntry(log.New()), nil, nil, nil, "", false)
+	assert.Nil(t, p.GetMetadata(v1alpha1.Metric{Name: someMetricName, Provider: v1alpha1.MetricProvider{Job: &v1alpha1.JobMetric{}}}))
 }
