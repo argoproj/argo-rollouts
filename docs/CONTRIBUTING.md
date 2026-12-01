@@ -132,8 +132,10 @@ kubectl apply --server-side -f test/e2e/crds
 The tests run several at a time, each in a namespace of its own. A node takes 110 pods by default,
 which is not enough for that; the `max-pods` setting raises the limit.
 
-Build the step plugin the tests use and point the controller at it. Without this the step plugin
-tests skip themselves:
+Build the e2e plugins the tests use (a step plugin and a resource plugin of RolloutPlugins) and
+register them, and the built-in StatefulSet plugin, in the `argo-rollouts-config` ConfigMap; it also
+installs the RolloutPlugin CRD. Without this the step plugin tests skip themselves and the
+RolloutPlugin tests fail:
 
 ```
 make setup-e2e E2E_K8S_CONTEXT=$(kubectl config current-context)

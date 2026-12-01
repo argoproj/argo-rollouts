@@ -24,6 +24,7 @@ pkg/kubectl-argo-rollouts/cmd/get:TestGetRolloutUsage: the options have no clien
 pkg/kubectl-argo-rollouts/cmd/get:TestGetUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
 pkg/kubectl-argo-rollouts/cmd/lint:TestLintInvalidRollout: the options have no client (optionstest.New) instead of the fake clientsets it never used
 pkg/kubectl-argo-rollouts/cmd/lint:TestLintValidRollout: the options have no client (optionstest.New) instead of the fake clientsets it never used
+pkg/kubectl-argo-rollouts/cmd/lint:TestLintRolloutWithEphemeralMetadataOverrideWarning: added by upstream (#5223); the options have no client (optionstest.New) instead of the fake clientsets it never used
 pkg/kubectl-argo-rollouts/cmd/list:TestListCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
 pkg/kubectl-argo-rollouts/cmd/list:TestListExperimentsCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used
 pkg/kubectl-argo-rollouts/cmd/list:TestListRolloutsCmdUsage: the options have no client (optionstest.New) instead of the fake clientsets it never used

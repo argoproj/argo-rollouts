@@ -656,6 +656,11 @@ controller:
 # in the package uses a fake clientset. (bodydiff -dir controller compares
 # these bodies too.)
 controller/metrics:
+  # Added by upstream with the RolloutPlugin controller (#4580), on no fake: they stay.
+  TestControllerRuntimeMetricsExposed:
+    unit: controller/metrics:TestControllerRuntimeMetricsExposed
+  TestMetricsEndpointNoDuplicateCollectorError:
+    unit: controller/metrics:TestMetricsEndpointNoDuplicateCollectorError
   # controller/metrics/analysis_test.go
   TestCollectAnalysisRuns:
     unit: controller/metrics:TestCollectAnalysisRuns
@@ -705,6 +710,20 @@ controller/metrics:
     unit: controller/metrics:TestIncRolloutEvents
 
 rollout:
+  # Added by upstream (#5223) on the fixture of fake clientsets, which this
+  # branch deleted: not taken in the merge.
+  TestDuplicateEphemeralMetadataWarningEvent:
+    scenario: test/e2e:TestRolloutWarnsOnceOfEphemeralMetadataThatOverridesTheTemplate
+    note: >-
+      Upstream's test ran two syncs of a canary Rollout whose canary metadata
+      sets a label of the pod template, and counted the events of reason
+      DuplicateEphemeralMetadata: one, not one per sync; none for a label the
+      template does not set. The scenario does that on a cluster, through the
+      controller: one Warning event for the first version, one more for a
+      second version of the spec after the controller has gone quiet, none
+      for a label the template does not set. The text of the warnings is in
+      pkg/apis/rollouts/validation's TestGetRolloutWarnings, which is not a
+      section of this ledger.
   # rollout/analysis_test.go
   TestCreateBackgroundAnalysisRun:
     scenario: test/e2e:TestRolloutAnalysisFromClusterAndNestedTemplates, test/e2e:TestRolloutAnalysisRunsFollowTheCanary
@@ -3046,6 +3065,13 @@ pkg/kubectl-argo-rollouts/cmd/get:
       command is the test of the plugin's binary, with a run that succeeded.
 
 pkg/kubectl-argo-rollouts/cmd/lint:
+  # Added by upstream (#5223).
+  TestLintRolloutWithEphemeralMetadataOverrideWarning:
+    unit: pkg/kubectl-argo-rollouts/cmd/lint:TestLintRolloutWithEphemeralMetadataOverrideWarning
+    note: >-
+      The body is as upstream wrote it but for the options, which come from
+      options/optionstest and have no client, as for the other tests of the
+      file: upstream's options/fake is deleted on this branch.
   # pkg/kubectl-argo-rollouts/cmd/lint/lint_test.go
   TestLintValidRollout:
     unit: pkg/kubectl-argo-rollouts/cmd/lint:TestLintValidRollout
@@ -3821,8 +3847,14 @@ utils/analysis:
     unit: utils/analysis:TestResolveMetricArgs
   TestResolveMetricArgsWithQuotes:
     unit: utils/analysis:TestResolveMetricArgsWithQuotes
-  Test_extractValueFromRollout:
-    unit: utils/analysis:Test_extractValueFromRollout
+  Test_ExtractValueFromObject:
+    unit: utils/analysis:Test_ExtractValueFromObject
+    note: >-
+      Upstream's name since #4580 for Test_extractValueFromRollout, which it
+      replaces; on no fake, it stays.
+  TestFilterAnalysisRunsToDeleteByRevision:
+    unit: utils/analysis:TestFilterAnalysisRunsToDeleteByRevision
+    note: Added by upstream with the RolloutPlugin controller (#4580), on no fake; it stays.
   # utils/analysis/filter_test.go
   TestGetCurrentAnalysisRunByKind:
     unit: utils/analysis:TestGetCurrentAnalysisRunByKind
@@ -4853,6 +4885,9 @@ metricproviders/wavefront:
     unit: metricproviders/wavefront:TestFindDataPointValue
 
 utils/record:
+  # Added by upstream with the RolloutPlugin controller (#4580), on no fake: it stays.
+  TestNewAPIFactorySettingsForRolloutPlugin:
+    unit: utils/record:TestNewAPIFactorySettingsForRolloutPlugin
   # utils/record/record_test.go
   TestRecordLog:
     unit: utils/record:TestRecordLog

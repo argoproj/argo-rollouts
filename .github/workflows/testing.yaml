@@ -99,7 +99,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: ${{ env.GOLANG_VERSION }}
         id: go
@@ -151,10 +151,10 @@ jobs:
       # The upstream commit the tests of this branch are compared with: the
       # tip of upstream master that was last merged into it. The conversion
       # started from b8d4cc3e.
-      BASELINE: 62d3a0a7d1f9cdfe86b7644b7da5a571254e94f4
+      BASELINE: c31a846d748f5fe9d933ab5cf753aa21817b56a0
     steps:
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: ${{ env.GOLANG_VERSION }}
       - uses: actions/checkout@v7
@@ -283,7 +283,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: '1.26.10'
       - uses: actions/checkout@v7
@@ -338,10 +338,12 @@ jobs:
           for image in nginx:1.19-alpine alpine:3.8 argoproj/rollouts-demo:blue argoproj/rollouts-demo:green argoproj/rollouts-demo:red argoproj/rollouts-demo:yellow; do
             sudo k3s crictl pull "$image" || echo "::warning::could not pre-pull $image"
           done
-      - name: Set up the step plugin
+      - name: Set up the e2e plugins
         run: |
-          # Builds the e2e step plugin and applies the controller ConfigMap that
-          # points at it. The controller reads both when it starts.
+          # Builds the e2e step plugin and the e2e resource plugin, installs the
+          # RolloutPlugin CRD and applies the controller ConfigMap that points at
+          # the plugins (and enables the built-in StatefulSet plugin). The
+          # controller reads them when it starts.
           make setup-e2e E2E_K8S_CONTEXT="$(kubectl config current-context)"
       - name: Start controller
         if: ${{ matrix.kubernetes.controller == 'external' }}
@@ -442,7 +444,7 @@ jobs:
     if: needs.changes.outputs.backend == 'true' && github.event_name != 'workflow_dispatch'
     steps:
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version: ${{ env.GOLANG_VERSION }}
         id: go

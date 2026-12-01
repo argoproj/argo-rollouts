@@ -32,10 +32,14 @@ const (
 	jsonFormat = "json"
 	textFormat = "text"
 
-	controllerAnalysis = "analysis"
+	controllerAnalysis      = "analysis"
+	controllerRolloutPlugin = "rolloutplugin"
 )
 
-var supportedControllers = map[string]bool{controllerAnalysis: true}
+var supportedControllers = map[string]bool{
+	controllerAnalysis:      true,
+	controllerRolloutPlugin: true,
+}
 
 func newCommand() *cobra.Command {
 	var (
@@ -162,6 +166,7 @@ func newCommand() *cobra.Command {
 				AnalysisSharedSecretNamespace:  analysisSharedSecretNamespace,
 				AnalysisSharedSecretMode:       analysis.SharedSecretMode(analysisSharedSecretMode),
 				AnalysisOnly:                   enabledControllers[controllerAnalysis],
+				RolloutPlugin:                  enabledControllers[controllerRolloutPlugin],
 				LeaderElection:                 *electOpts,
 			}
 			cm, err := controller.NewManagerFromOptions(opts)
@@ -216,7 +221,7 @@ func newCommand() *cobra.Command {
 	command.Flags().DurationVar(&electOpts.LeaderElectionRenewDeadline, "leader-election-renew-deadline", controller.DefaultLeaderElectionRenewDeadline, "The interval between attempts by the acting master to renew a leadership slot before it stops leading. This must be less than or equal to the lease duration. This is only applicable if leader election is enabled.")
 	command.Flags().DurationVar(&electOpts.LeaderElectionRetryPeriod, "leader-election-retry-period", controller.DefaultLeaderElectionRetryPeriod, "The duration the clients should wait between attempting acquisition and renewal of a leadership. This is only applicable if leader election is enabled.")
 	command.Flags().BoolVar(&selfServiceNotificationEnabled, "self-service-notification-enabled", false, "Allows rollouts controller to pull notification config from the namespace that the rollout resource is in. This is useful for self-service notification.")
-	command.Flags().StringSliceVar(&controllersEnabled, "controllers", nil, "Explicitly specify the list of controllers to run, currently only supports 'analysis', eg. --controller=analysis. Default: all controllers are enabled")
+	command.Flags().StringSliceVar(&controllersEnabled, "controllers", nil, "Explicitly specify the list of controllers to run. Supported values: 'analysis', 'rolloutplugin'. Examples: --controllers=analysis (analysis only), --controllers=rolloutplugin (default controllers + rolloutplugin), --controllers=analysis,rolloutplugin (analysis + rolloutplugin). Default: analysis + rollout/experiment/service/ingress controllers (no rolloutplugin)")
 	command.Flags().StringVar(&pprofAddress, "enable-pprof-address", "", "Enable pprof profiling on controller by providing a server address.")
 	command.Flags().StringVar(&analysisSharedSecretNamespace, "analysis-shared-secret-namespace", "", "Namespace containing secrets that may be referenced by AnalysisRuns")
 	command.Flags().StringVar(&analysisSharedSecretMode, "analysis-shared-secret-mode", string(analysis.DefaultSharedSecretMode), "Controls which secrets in the shared-secret namespace AnalysisRuns may read: 'LabelFilter' (default, only labeled secrets) or 'AllSecrets' (any secret in the namespace)")

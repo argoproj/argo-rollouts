@@ -66,7 +66,9 @@ utils/plugin:TestPlugin: >-
   longer run by it. One line is added at the top, t.Cleanup(config.
   UnInitializeConfig): the first subtest expects no config, and failed when
   TestGetPluginInfo had run first and left one (go test -shuffle 1, 4 and
-  5). The assertions are as they were.
+  5). The assertions are as they were. The subtest upstream added with the
+  RolloutPlugin controller (#4580), "test builtin scheme is skipped and does
+  not touch disk", is written the same way.
 utils/plugin:TestGetPluginInfo: >-
   In each of its five subtests, the two lines that made a fake clientset
   with the ConfigMap and passed it to config.InitializeConfig, and the blank

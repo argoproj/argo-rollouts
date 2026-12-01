@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/argoproj/pkg/kubeclientmetrics"
@@ -123,6 +124,10 @@ type Options struct {
 	// AnalysisOnly runs only the analysis controller instead of all the controllers
 	// (--controllers=analysis).
 	AnalysisOnly bool
+
+	// RolloutPlugin runs the RolloutPlugin controller as well (--controllers=rolloutplugin). It is
+	// started on the leader only, once the other controllers are.
+	RolloutPlugin bool
 
 	// LeaderElection are the leader election options (the --leader-elect and --leader-election-*
 	// flags). The binary has no flag for LeaderElectionNamespace: it is defaults.Namespace().
@@ -278,10 +283,29 @@ func NewManagerFromOptions(opts Options) (*Manager, error) {
 		return nil, err
 	}
 
+	// Create shared MetricsServer that will be used by all controllers
+	log.Info("Creating shared metrics server")
+	metricsServerConfig := metrics.ServerConfig{
+		Addr:                          fmt.Sprintf(listenAddr, opts.MetricsPort),
+		AnalysisRunLister:             tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory).Lister(),
+		AnalysisTemplateLister:        tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory).Lister(),
+		ClusterAnalysisTemplateLister: tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory).Lister(),
+		K8SRequestProvider:            k8sRequestProvider,
+	}
+	if !opts.AnalysisOnly {
+		metricsServerConfig.RolloutLister = tolerantinformer.NewTolerantRolloutInformer(dynamicInformerFactory).Lister()
+		metricsServerConfig.ExperimentLister = tolerantinformer.NewTolerantExperimentInformer(dynamicInformerFactory).Lister()
+	}
+	if opts.RolloutPlugin {
+		metricsServerConfig.RolloutPluginLister = tolerantinformer.NewTolerantRolloutPluginInformer(dynamicInformerFactory).Lister()
+	}
+	metricsServer := metrics.NewMetricsServer(metricsServerConfig)
+
+	var cm *Manager
 	// currently only supports running analysis controller independently
 	if opts.AnalysisOnly {
 		log.Info("Running only analysis controller")
-		return newAnalysisManager(
+		cm, err = newAnalysisManager(
 			namespace,
 			kubeClient,
 			argoprojClient,
@@ -291,9 +315,8 @@ func NewManagerFromOptions(opts Options) (*Manager, error) {
 			tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory),
 			tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory),
 			resyncDuration,
-			opts.MetricsPort,
+			metricsServer,
 			opts.HealthzPort,
-			k8sRequestProvider,
 			dynamicInformerFactory,
 			clusterDynamicInformerFactory,
 			opts.Namespaced,
@@ -302,52 +325,163 @@ func NewManagerFromOptions(opts Options) (*Manager, error) {
 			opts.AnalysisSharedSecretNamespace,
 			opts.AnalysisSharedSecretMode,
 		)
+	} else {
+		cm, err = newManager(
+			namespace,
+			kubeClient,
+			argoprojClient,
+			dynamicClient,
+			smiClient,
+			discoveryClient,
+			replicaSetInformerFactory.Apps().V1().ReplicaSets(),
+			kubeInformerFactory.Core().V1().Services(),
+			ingressWrapper,
+			jobInformerFactory.Batch().V1().Jobs(),
+			jobInformerFactory.Core().V1().Pods(),
+			tolerantinformer.NewTolerantRolloutInformer(dynamicInformerFactory),
+			tolerantinformer.NewTolerantExperimentInformer(dynamicInformerFactory),
+			tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory),
+			tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory),
+			tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory),
+			istioPrimaryDynamicClient,
+			istioDynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer(),
+			istioDynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer(),
+			notificationConfigMapInformerFactory,
+			notificationSecretInformerFactory,
+			resyncDuration,
+			opts.InstanceID,
+			metricsServer,
+			opts.HealthzPort,
+			opts.NginxIngressClasses,
+			opts.ALBIngressClasses,
+			dynamicInformerFactory,
+			clusterDynamicInformerFactory,
+			istioDynamicInformerFactory,
+			opts.Namespaced,
+			kubeInformerFactory,
+			replicaSetInformerFactory,
+			jobInformerFactory,
+			opts.EphemeralMetadataThreads,
+			opts.EphemeralMetadataPodRetries,
+			opts.SelfServiceNotificationEnabled,
+			opts.AnalysisSharedSecretNamespace,
+			opts.AnalysisSharedSecretMode)
 	}
-	return newManager(
-		namespace,
-		kubeClient,
-		argoprojClient,
-		dynamicClient,
-		smiClient,
-		discoveryClient,
-		replicaSetInformerFactory.Apps().V1().ReplicaSets(),
-		kubeInformerFactory.Core().V1().Services(),
-		ingressWrapper,
-		jobInformerFactory.Batch().V1().Jobs(),
-		jobInformerFactory.Core().V1().Pods(),
-		tolerantinformer.NewTolerantRolloutInformer(dynamicInformerFactory),
-		tolerantinformer.NewTolerantExperimentInformer(dynamicInformerFactory),
-		tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory),
-		tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory),
-		tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory),
-		istioPrimaryDynamicClient,
-		istioDynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer(),
-		istioDynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer(),
-		notificationConfigMapInformerFactory,
-		notificationSecretInformerFactory,
-		resyncDuration,
-		opts.InstanceID,
-		opts.MetricsPort,
-		opts.HealthzPort,
-		k8sRequestProvider,
-		opts.NginxIngressClasses,
-		opts.ALBIngressClasses,
-		dynamicInformerFactory,
-		clusterDynamicInformerFactory,
-		istioDynamicInformerFactory,
-		opts.Namespaced,
-		kubeInformerFactory,
-		replicaSetInformerFactory,
-		jobInformerFactory,
-		opts.EphemeralMetadataThreads,
-		opts.EphemeralMetadataPodRetries,
-		opts.SelfServiceNotificationEnabled,
-		opts.AnalysisSharedSecretNamespace,
-		opts.AnalysisSharedSecretMode)
+	if err != nil {
+		return nil, err
+	}
+
+	// Setup RolloutPlugin Controller if enabled (uses controller-runtime). It reads the config
+	// that the manager initialized.
+	if opts.RolloutPlugin {
+		cm.rolloutPlugin, err = newRolloutPluginController(
+			config,
+			namespace,
+			opts.Namespaced,
+			opts.InstanceID,
+			instanceIDSelector,
+			opts.SelfServiceNotificationEnabled,
+			kubeClient,
+			argoprojClient,
+			dynamicClient,
+			dynamicInformerFactory,
+			notificationConfigMapInformerFactory,
+			notificationSecretInformerFactory,
+			metricsServer,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return cm, nil
 }
 
 // RunWithOptions runs the manager with the worker thread counts and the leader election options
-// of opts. See Run.
+// of opts. See Run. With the RolloutPlugin controller, it runs the standard controllers and,
+// once this instance leads, the RolloutPlugin controllers too; it returns when both have stopped,
+// with the error of either.
 func (c *Manager) RunWithOptions(ctx context.Context, opts Options) error {
-	return c.Run(ctx, opts.RolloutThreads, opts.ServiceThreads, opts.IngressThreads, opts.ExperimentThreads, opts.AnalysisThreads, &opts.LeaderElection)
+	if c.rolloutPlugin == nil {
+		// RolloutPlugin controller is disabled, run only standard controllers
+		log.Info("RolloutPlugin controller disabled, running only standard controllers")
+		log.Info("Starting standard controllers")
+		if err := c.Run(ctx, opts.RolloutThreads, opts.ServiceThreads, opts.IngressThreads, opts.ExperimentThreads, opts.AnalysisThreads, &opts.LeaderElection, nil); err != nil {
+			log.WithError(err).Error("Error running standard controllers")
+			return err
+		}
+		log.Info("Standard controllers stopped gracefully")
+		return nil
+	}
+
+	electOpts := opts.LeaderElection
+	if electOpts.LeaderElectionNamespace == "" {
+		// Determine leader election namespace
+		if opts.Namespaced && opts.Namespace != metav1.NamespaceAll {
+			electOpts.LeaderElectionNamespace = opts.Namespace
+		} else {
+			electOpts.LeaderElectionNamespace = defaults.Namespace()
+		}
+	}
+
+	// Upstream's binary ends the process when either set of controllers fails. Here the failure
+	// stops the other set too, and is returned.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+
+	// Run the standard controllers and the RolloutPlugin controller concurrently.
+	var (
+		wg        sync.WaitGroup
+		runErr    error
+		pluginErr error
+	)
+
+	// leadingCh receives the leader context once the standard controllers win leadership
+	// (or immediately, in single-instance mode). The RolloutPlugin controller-runtime
+	// manager and notifications controller are started only after this fires, so they run
+	// exclusively on the leader pod and share the standard controllers' lease instead of
+	// running on every replica.
+	leadingCh := make(chan context.Context, 1)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		log.Info("Starting standard controllers")
+		onStartedLeading := func(leaderCtx context.Context) {
+			leadingCh <- leaderCtx
+		}
+		if err := c.Run(ctx, opts.RolloutThreads, opts.ServiceThreads, opts.IngressThreads, opts.ExperimentThreads, opts.AnalysisThreads, &electOpts, onStartedLeading); err != nil {
+			log.WithError(err).Error("Error running standard controllers")
+			runErr = err
+			stop()
+			return
+		}
+		log.Info("Standard controllers stopped")
+	}()
+
+	// Wait until this instance becomes leader, then start the RolloutPlugin controllers
+	// using the leader context so they shut down if leadership is lost.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var leaderCtx context.Context
+		select {
+		case leaderCtx = <-leadingCh:
+			log.Info("Became leader, starting RolloutPlugin controllers")
+		case <-ctx.Done():
+			return // shutting down before we ever led
+		}
+		if err := c.rolloutPlugin.run(leaderCtx, opts.RolloutThreads); err != nil {
+			log.WithError(err).Error("Error running RolloutPlugin controllers")
+			pluginErr = err
+			stop()
+		}
+	}()
+
+	log.Info("All controllers started successfully")
+
+	// wg unblocks both on graceful shutdown (ctx cancelled) and on losing
+	// leadership.
+	wg.Wait()
+	log.Info("All controllers stopped")
+	return errors.Join(runErr, pluginErr)
 }

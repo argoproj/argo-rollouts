@@ -330,7 +330,7 @@ func SweepTestNamespaces(ctx context.Context) error {
 }
 
 // releaseHeldObjects removes the finalizers of the Experiments, AnalysisRuns,
-// ReplicaSets and Rollouts in the given namespaces. It lists each kind once,
+// ReplicaSets, Rollouts and RolloutPlugins in the given namespaces. It lists each kind once,
 // in all namespaces. A list per namespace is a thousand calls when a run of
 // the whole suite has just ended and its namespaces are still being deleted,
 // which is when a rerun of a failed test starts: that took longer than the
@@ -387,6 +387,23 @@ func releaseHeldObjects(ctx context.Context, sh *sharedEnv, namespaces map[strin
 		for _, ro := range rollouts.Items {
 			if held(ro.ObjectMeta) {
 				_, err := argo.Rollouts(ro.Namespace).Patch(ctx, ro.Name, types.MergePatchType, release, metav1.PatchOptions{})
+				if gone(err) != nil {
+					return err
+				}
+			}
+		}
+	}
+	// A deleted RolloutPlugin keeps the controller's finalizer until its plugin has cleaned up,
+	// which no controller does once the test process is gone. Not served on a cluster without
+	// the RolloutPlugin CRD.
+	plugins, err := argo.RolloutPlugins(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if gone(err) != nil {
+		return err
+	}
+	if err == nil {
+		for _, rp := range plugins.Items {
+			if held(rp.ObjectMeta) {
+				_, err := argo.RolloutPlugins(rp.Namespace).Patch(ctx, rp.Name, types.MergePatchType, release, metav1.PatchOptions{})
 				if gone(err) != nil {
 					return err
 				}

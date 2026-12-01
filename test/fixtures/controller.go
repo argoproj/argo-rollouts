@@ -95,8 +95,9 @@ type InProcessController struct {
 // StartController starts the controller in this process and returns once its
 // workers are running. It is configured as `make start-e2e` configures the
 // binary by default: the e2e instance ID, debug logging, klog level 6 (or
-// E2E_KLOG_LEVEL) and the shared analysis secrets in the argo-rollouts
-// namespace. It has no counterpart of E2E_CONTROLLER_FLAGS. Leader election is
+// E2E_KLOG_LEVEL), the RolloutPlugin controller (--controllers=rolloutplugin)
+// and the shared analysis secrets in the argo-rollouts namespace. It has no
+// counterpart of E2E_CONTROLLER_FLAGS. Leader election is
 // off: the lease of an earlier test process would only make this one wait.
 //
 // The controller looks for its plugins relative to the working directory, so
@@ -132,6 +133,7 @@ func StartController() (*InProcessController, error) {
 	opts.RESTConfig = restConfig
 	opts.InstanceID = E2ELabelValueInstanceID
 	opts.AnalysisSharedSecretNamespace = "argo-rollouts"
+	opts.RolloutPlugin = true
 	opts.LeaderElection.LeaderElect = false
 
 	// A second controller with the same instance ID would work on the same

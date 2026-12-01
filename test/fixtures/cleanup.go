@@ -21,6 +21,12 @@ var (
 		Resource: "deployments",
 	}
 
+	statefulSetGVR = schema.GroupVersionResource{
+		Group:    "apps",
+		Version:  "v1",
+		Resource: "statefulsets",
+	}
+
 	serviceGVR = schema.GroupVersionResource{
 		Version:  "v1",
 		Resource: "services",
@@ -50,11 +56,13 @@ func (c *Common) deleteResources(req *labels.Requirement, propagationPolicy meta
 	ctx := context.TODO()
 	resources := []schema.GroupVersionResource{
 		rov1.RolloutGVR,
+		rov1.RolloutPluginGVR,
 		rov1.AnalysisRunGVR,
 		rov1.AnalysisTemplateGVR,
 		rov1.ClusterAnalysisTemplateGVR,
 		rov1.ExperimentGVR,
 		deploymentGVR,
+		statefulSetGVR,
 		serviceGVR,
 		ingressGVR,
 		pdbGVR,

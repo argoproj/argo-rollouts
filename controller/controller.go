@@ -133,6 +133,10 @@ func NewLeaderElectionOptions() *LeaderElectionOptions {
 
 // Manager is the controller implementation for Argo-Rollout resources
 type Manager struct {
+	// rolloutPlugin is the RolloutPlugin controller, when it is enabled (Options.RolloutPlugin).
+	// RunWithOptions starts it on the leader.
+	rolloutPlugin *rolloutPluginController
+
 	wg                      *sync.WaitGroup
 	metricsServer           *metrics.MetricsServer
 	healthzServer           *http.Server
@@ -216,9 +220,8 @@ func newAnalysisManager(
 	analysisTemplateInformer informers.AnalysisTemplateInformer,
 	clusterAnalysisTemplateInformer informers.ClusterAnalysisTemplateInformer,
 	resyncPeriod time.Duration,
-	metricsPort int,
+	metricsServer *metrics.MetricsServer,
 	healthzPort int,
-	k8sRequestProvider *metrics.K8sRequestsCountProvider,
 	dynamicInformerFactory dynamicinformer.DynamicSharedInformerFactory,
 	clusterDynamicInformerFactory dynamicinformer.DynamicSharedInformerFactory,
 	namespaced bool,
@@ -231,17 +234,6 @@ func newAnalysisManager(
 		return nil, err
 	}
 	log.Info("Creating event broadcaster")
-
-	metricsAddr := fmt.Sprintf(listenAddr, metricsPort)
-	metricsServer := metrics.NewMetricsServer(metrics.ServerConfig{
-		Addr:                          metricsAddr,
-		RolloutLister:                 nil,
-		AnalysisRunLister:             analysisRunInformer.Lister(),
-		AnalysisTemplateLister:        analysisTemplateInformer.Lister(),
-		ClusterAnalysisTemplateLister: clusterAnalysisTemplateInformer.Lister(),
-		ExperimentLister:              nil,
-		K8SRequestProvider:            k8sRequestProvider,
-	})
 
 	healthzServer := NewHealthzServer(fmt.Sprintf(listenAddr, healthzPort))
 	analysisRunWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "AnalysisRuns")
@@ -320,9 +312,8 @@ func newManager(
 	notificationSecretInformerFactory kubeinformers.SharedInformerFactory,
 	resyncPeriod time.Duration,
 	instanceID string,
-	metricsPort int,
+	metricsServer *metrics.MetricsServer,
 	healthzPort int,
-	k8sRequestProvider *metrics.K8sRequestsCountProvider,
 	nginxIngressClasses []string,
 	albIngressClasses []string,
 	dynamicInformerFactory dynamicinformer.DynamicSharedInformerFactory,
@@ -342,17 +333,6 @@ func newManager(
 		return nil, err
 	}
 	log.Info("Creating event broadcaster")
-
-	metricsAddr := fmt.Sprintf(listenAddr, metricsPort)
-	metricsServer := metrics.NewMetricsServer(metrics.ServerConfig{
-		Addr:                          metricsAddr,
-		RolloutLister:                 rolloutsInformer.Lister(),
-		AnalysisRunLister:             analysisRunInformer.Lister(),
-		AnalysisTemplateLister:        analysisTemplateInformer.Lister(),
-		ClusterAnalysisTemplateLister: clusterAnalysisTemplateInformer.Lister(),
-		ExperimentLister:              experimentsInformer.Lister(),
-		K8SRequestProvider:            k8sRequestProvider,
-	})
 
 	healthzServer := NewHealthzServer(fmt.Sprintf(listenAddr, healthzPort))
 	rolloutWorkqueue := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
@@ -537,7 +517,13 @@ func objectToUnstructured(obj metav1.Object) (*unstructured.Unstructured, error)
 // Run does not exit the process. When it cannot lead, because leader election cannot be set up or
 // because the informer caches do not sync, it shuts down what it started and returns the error.
 // It returns nil when ctx is done and, with leader election, when the lease is lost.
-func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, electOpts *LeaderElectionOptions) error {
+//
+// The optional onStartedLeading hook is invoked with
+// the leader context once this instance becomes the leader (or immediately, in single-instance
+// mode). It lets callers start auxiliary controllers — e.g. the RolloutPlugin controller-runtime
+// manager — only on the pod that won leadership, so they share the same lease rather than running
+// on every replica. The hook may be nil.
+func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, electOpts *LeaderElectionOptions, onStartedLeading func(leaderCtx context.Context)) error {
 	defer runtime.HandleCrash()
 	defer func() {
 		log.Infof("Exiting Main Run function")
@@ -558,7 +544,7 @@ func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadines
 		}
 	}()
 
-	runErr := c.lead(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, electOpts)
+	runErr := c.lead(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, electOpts, onStartedLeading)
 
 	log.Info("Shutting down workers")
 	goPlugin.CleanupClients()
@@ -585,7 +571,7 @@ func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadines
 // lead calls startLeading, either directly or once leader election made this instance the leader,
 // and then blocks until ctx is done or the leader election lease is lost. It returns the error
 // that kept it from leading, if any. What it started is stopped when it returns.
-func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, electOpts *LeaderElectionOptions) error {
+func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, electOpts *LeaderElectionOptions, onStartedLeading func(leaderCtx context.Context)) error {
 	// startLeading and the leader election run under leadCtx, so that nothing they started is
 	// left running when lead returns, whatever made it return.
 	leadCtx, stopLeading := context.WithCancel(ctx)
@@ -593,7 +579,7 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
 
 	if !electOpts.LeaderElect {
 		log.Info("Leader election is turned off. Running in single-instance mode")
-		if err := c.startLeading(leadCtx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness); err != nil {
+		if err := c.startLeading(leadCtx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading); err != nil {
 			return err
 		}
 		<-ctx.Done()
@@ -634,7 +620,7 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
 			OnStartedLeading: func(ctx context.Context) {
 				log.Infof("I am the new leader: %s", id)
 				leadOnce.Do(func() {
-					leadErr = c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness)
+					leadErr = c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading)
 					if leadErr != nil {
 						// A leader that runs no controllers must not keep renewing the lease.
 						stopLeading()
@@ -662,7 +648,8 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
 
 // startLeading starts the informers and, once their caches are synced, the controllers. It
 // returns an error, without starting any controller, when ctx is done before the caches are synced.
-func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int) error {
+// Once the controllers are started it calls onStartedLeading, if it is not nil, with ctx.
+func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, onStartedLeading func(leaderCtx context.Context)) error {
 	defer runtime.HandleCrash()
 	// Start the informer factories to begin populating the informer caches
 	log.Info("Starting Controllers")
@@ -754,5 +741,12 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
 
 	}
 	log.Info("Started controller")
+
+	// Now that this instance is leading, start any auxiliary controllers (e.g. the
+	// RolloutPlugin controller-runtime manager) so they run only on the leader. ctx is the
+	// leader context, so they shut down when leadership is lost along with the controllers above.
+	if onStartedLeading != nil {
+		onStartedLeading(ctx)
+	}
 	return nil
 }
