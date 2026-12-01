@@ -268,6 +268,18 @@ func MergeArgs(incomingArgs, templateArgs []v1alpha1.Argument) ([]v1alpha1.Argum
 // is encountered, and the existing run is semantically equal and running, returns the exiting run.
 func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.AnalysisRunInterface, run v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
 	ctx := context.TODO()
+	create := func(run *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
+		return analysisRunIf.Create(ctx, run, metav1.CreateOptions{})
+	}
+	get := func(name string) (*v1alpha1.AnalysisRun, error) {
+		return analysisRunIf.Get(ctx, name, metav1.GetOptions{})
+	}
+	return createWithCollisionCounter(logCtx, create, get, run)
+}
+
+// createWithCollisionCounter is CreateWithCollisionCounter with the two calls it makes to the API
+// server, the create of a run and the get of the run that has its name, given as functions.
+func createWithCollisionCounter(logCtx *log.Entry, create func(run *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error), get func(name string) (*v1alpha1.AnalysisRun, error), run v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
 	newControllerRef := metav1.GetControllerOf(&run)
 	if newControllerRef == nil {
 		return nil, errors.New("Supplied run does not have an owner reference")
@@ -275,7 +287,7 @@ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.
 	collisionCount := 1
 	baseName := run.Name
 	for {
-		createdRun, err := analysisRunIf.Create(ctx, &run, metav1.CreateOptions{})
+		createdRun, err := create(&run)
 		if err == nil {
 			return createdRun, nil
 		}
@@ -283,7 +295,7 @@ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.
 			return nil, err
 		}
 		// TODO(jessesuen): switch from Get to List so that there's no guessing about which collision counter to use.
-		existingRun, err := analysisRunIf.Get(ctx, run.Name, metav1.GetOptions{})
+		existingRun, err := get(run.Name)
 		if err != nil {
 			return nil, err
 		}
