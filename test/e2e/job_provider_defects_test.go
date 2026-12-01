@@ -82,9 +82,10 @@ func TestJobProviderRunNextToAJobOfItsNameWithoutAController(t *testing.T) {
 // in the namespace can. The controller should end the measurement in Error and
 // go on. Today Run panics in a goroutine of the controller that recovers
 // nothing, so the process ends: with the controller in the test binary, the
-// test binary ends too. Hence only by name.
+// test binary ends too (fork run 46601069642 has the stack). Hence only by
+// name.
 func TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController(t *testing.T) {
-	fixtures.OnlyByName(t, "a Job of the measurement's name without a controller owner may end the controller's process, and every other test with it (test/migration-reports/fix-plans/job-metric-without-controller-owner-panics.md)")
+	fixtures.OnlyByName(t, "a Job of the measurement's name without a controller owner ends the controller's process, and every other test with it (test/migration-reports/fix-plans/job-metric-without-controller-owner-panics.md)")
 	s := fixtures.New(t)
 	const name = "next-to-an-ownerless-job"
 	metric := strings.Replace(jobMetric("check", "exit 0"), "\n  provider:", "\n  initialDelay: 30s\n  provider:", 1)

@@ -8,8 +8,9 @@
   name.
 - `TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController` in the
   same file does the same through the controller. It runs only when it is
-  asked for by name (`fixtures.OnlyByName`), because, if the controller's
-  process ends, the process the other tests need ends with it.
+  asked for by name (`fixtures.OnlyByName`): it ends the controller's
+  process, and with the controller in the test binary, the process the
+  other tests need.
 
 ## The defect
 
@@ -29,11 +30,11 @@ The provider's `Run` is called by the analysis controller in a goroutine of
 its own for each metric (`runMeasurements` in `analysis/analysis.go`), and
 nothing in that goroutine recovers a panic. A panic that nothing recovers
 ends the Go process, so the controller's process ends, with every
-controller in it. The run is still there when it starts again, its
-measurement is still due, and the Job is still there: by reading, it ends
-again in its first pass over that run, and goes on doing so until someone
-deletes the Job or the run. No Rollout of the cluster is reconciled in the
-meantime.
+controller in it; a run on the fork shows it (below). The run is still
+there when it starts again, its measurement is still due, and the Job is
+still there: by reading, it ends again in its first pass over that run, and
+goes on doing so until someone deletes the Job or the run. No Rollout of
+the cluster is reconciled in the meantime.
 
 Who can do this: anyone who may create Jobs in the run's namespace and read
 its AnalysisRuns. The run's UID is in the run; the number of the next
@@ -62,9 +63,35 @@ component.go:157: the component panicked: runtime error: invalid memory address 
         test/e2e/job_provider_defects_test.go:70
 ```
 
-That the panic ends the controller's process is read from the code above;
-`TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController` is there to
-show it on a cluster (results below once it has run).
+Through the controller: fork run 46601069642 (commit `eb91bf34`, Kubernetes
+1.37, the controller inside the test binary, one pass, reruns off).
+`TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController` creates an
+AnalysisRun whose Job metric `check` waits 30 seconds before its first
+measurement, and in those seconds a Job named `<uid of the run>.check.1`
+with the run's label and no owner. When the delay was over, the process
+ended:
+
+```
+07:49:33 analysisrun.argoproj.io/next-to-an-ownerless-job created
+07:49:33 Waiting for: AnalysisRun next-to-an-ownerless-job: a measurement of the metric
+panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x1 addr=0x30 pc=0x433c55b]
+
+goroutine 497 [running]:
+github.com/argoproj/argo-rollouts/metricproviders/job.(*JobProvider).Run(...)
+	metricproviders/job/job.go:184 +0x4fb
+github.com/argoproj/argo-rollouts/analysis.(*Controller).runMeasurements.func1(...)
+	analysis/analysis.go:446 +0x86e
+created by github.com/argoproj/argo-rollouts/analysis.(*Controller).runMeasurements in goroutine 369
+	analysis/analysis.go:427 +0x19d
+```
+
+`go test` reports the package as failed after 30.3 s: the panic is not the
+test's, it is in a goroutine of the analysis controller, and it ended the
+process with the controller and the test in it. A controller in its own
+Deployment ends the same way and is started again by its Deployment; by
+reading, it then ends again in the first pass over the run, as long as the
+Job and the run are there. That restart loop was not run.
 
 ## The cause
 
