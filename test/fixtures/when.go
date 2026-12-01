@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"time"
 
@@ -1180,9 +1181,14 @@ func (w *When) WaitForRolloutPluginCanaryStepIndex(index int32, timeouts ...time
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// As in WaitForRolloutCondition: when the watch has been silent for a
+	// while, look at the RolloutPlugin itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			rp, ok := event.Object.(*rov1.RolloutPlugin)
 			if ok {
 				actualIndex = rp.Status.CurrentStepIndex
@@ -1192,6 +1198,11 @@ func (w *When) WaitForRolloutPluginCanaryStepIndex(index int32, timeouts ...time
 				}
 			} else {
 				w.t.Fatal("not ok")
+			}
+		case <-quiet.C:
+			if w.rolloutPluginConditionHolds(checkStatus) {
+				w.log.Warnf("RolloutPlugin condition 'status.currentStepIndex=%d' holds, and the watch has not reported it: nothing came from the watch for %v", index, waitQuietCheck)
+				return w
 			}
 		case <-timeoutCh:
 			if actualIndex != nil {
@@ -1235,9 +1246,14 @@ func (w *When) WaitForRolloutPluginCondition(test func(rp *rov1.RolloutPlugin) b
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// As in WaitForRolloutCondition: when the watch has been silent for a
+	// while, look at the RolloutPlugin itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			rp, ok := event.Object.(*rov1.RolloutPlugin)
 			if ok {
 				if test(rp) {
@@ -1247,9 +1263,49 @@ func (w *When) WaitForRolloutPluginCondition(test func(rp *rov1.RolloutPlugin) b
 			} else {
 				w.t.Fatal("not ok")
 			}
+		case <-quiet.C:
+			if w.rolloutPluginConditionHolds(test) {
+				w.log.Warnf("RolloutPlugin condition '%s' holds, and the watch has not reported it: nothing came from the watch for %v", condition, waitQuietCheck)
+				return w
+			}
 		case <-timeoutCh:
 			w.t.Fatalf("timeout after %v waiting for RolloutPlugin condition %s", timeout, condition)
 		}
+	}
+}
+
+// rolloutPluginConditionHolds reports whether the condition holds for the
+// RolloutPlugin as it is now. It does not hold for one whose controller has
+// not yet seen its latest spec: that status is about the spec before.
+func (w *When) rolloutPluginConditionHolds(test func(rp *rov1.RolloutPlugin) bool) bool {
+	rp, err := w.rolloutClient.ArgoprojV1alpha1().RolloutPlugins(w.namespace).Get(w.Context, w.rolloutPlugin.GetName(), metav1.GetOptions{})
+	if err != nil {
+		w.log.Warnf("could not look at the RolloutPlugin: %v", err)
+		return false
+	}
+	if rp.Status.ObservedGeneration != rp.Generation {
+		return false
+	}
+	return test(rp)
+}
+
+// WaitForRolloutPluginEvent waits until the event watch of the test
+// (StartEventWatch) has an event of this reason about the RolloutPlugin. The
+// controller records an event after the status write it goes with, and the
+// event reaches the API server later still: a status seen by a wait does not
+// mean its event is there to be read.
+func (w *When) WaitForRolloutPluginEvent(reason string) *When {
+	w.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		reasons := w.GetRolloutPluginEventReasons()
+		if slices.Contains(reasons, reason) {
+			return w
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("no event %s about the RolloutPlugin after 10s; events: %v", reason, reasons)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

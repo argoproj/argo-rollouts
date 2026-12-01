@@ -167,3 +167,22 @@ TestCanaryScaleDownDelay: >-
   attempt found one replica and the annotation. The sleep and the
   assertions are unchanged; gofmt respaced `Sleep(2*time.Second)` earlier in
   the chain, which is longer now.
+# Upstream's RolloutPlugin tests (#4580) that read the events of the
+# RolloutPlugin right after a wait for its status. The controller records an
+# event after the status write it goes with, and the event reaches the API
+# server later: the first fork run of these tests (46621893636, Kubernetes
+# 1.34, controller outside the test binary) read the events of
+# TestRolloutPluginEvents in the second the RolloutPlugin became Healthy and
+# found no RolloutPluginCompleted, which the controller had recorded in that
+# same second. Each test now waits, before its assertions, for the event it
+# asserts (WaitForRolloutPluginEvent, at most 10 s). The assertions are as they
+# were.
+TestRolloutPluginEvents: >-
+  One line added after the wait for Healthy:
+  WaitForRolloutPluginEvent(conditions.RolloutPluginCompletedReason).
+TestRolloutPluginAbortEvent: >-
+  One line added after the wait for Degraded:
+  WaitForRolloutPluginEvent(conditions.RolloutPluginAbortedReason).
+TestRolloutPluginAbortIgnoredWhenFullyUpdated: >-
+  One line added after the Sleep(2s):
+  WaitForRolloutPluginEvent(conditions.RolloutPluginAbortIgnoredReason).

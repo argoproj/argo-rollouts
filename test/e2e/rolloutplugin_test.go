@@ -1726,6 +1726,7 @@ func TestRolloutPluginEvents(t *testing.T) {
 		WaitForRolloutPluginCanaryStepIndex(1, 300*time.Second).
 		PromoteRolloutPlugin().
 		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseHealthy, 300*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginCompletedReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			reasons := t.GetRolloutPluginEventReasons()
@@ -1762,6 +1763,7 @@ func TestRolloutPluginAbortEvent(t *testing.T) {
 		WaitForRolloutPluginCanaryStepIndex(1, 300*time.Second).
 		AbortRolloutPlugin().
 		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseDegraded, 300*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginAbortedReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			reasons := t.GetRolloutPluginEventReasons()
@@ -2080,6 +2082,7 @@ func TestRolloutPluginAbortIgnoredWhenFullyUpdated(t *testing.T) {
 			return !rp.Status.Abort
 		}, "status.abort=false", 60*time.Second).
 		Sleep(2*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginAbortIgnoredReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			rp := t.GetRolloutPlugin()
