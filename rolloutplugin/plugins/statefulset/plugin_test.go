@@ -8,7 +8,6 @@ import (
 	"time"
 
 	log "github.com/sirupsen/logrus"
-	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -16,12 +15,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -337,57 +334,6 @@ func terminating(pod client.Object) client.Object {
 	p.DeletionTimestamp = &now
 	p.Finalizers = []string{"test/keep"}
 	return p
-}
-
-// TestSetWeight_WarnsWhenPartitionOverridden verifies SetWeight logs a warning naming the other
-// field manager once when the partition it applied was changed, and restores the partition. The
-// applied partition is read from the StatefulSet, so another Plugin instance (e.g. after a
-// controller restart) detects the change too.
-func TestSetWeight_WarnsWhenPartitionOverridden(t *testing.T) {
-	c := fake.NewClientBuilder().
-		WithScheme(testScheme(t)).
-		WithObjects(newSts(withReplicas(4))).
-		WithReturnManagedFields().
-		Build()
-	logger, hook := logtest.NewNullLogger()
-	p := &Plugin{logCtx: log.NewEntry(logger), api: clients{client: c, apiReader: c}}
-	ctx := context.Background()
-	warnings := func() []*log.Entry {
-		var entries []*log.Entry
-		for _, e := range hook.AllEntries() {
-			if e.Level == log.WarnLevel {
-				entries = append(entries, e)
-			}
-		}
-		return entries
-	}
-	get := func() *appsv1.StatefulSet {
-		var sts appsv1.StatefulSet
-		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "sts"}, &sts))
-		return &sts
-	}
-
-	require.NoError(t, p.SetWeight(ctx, testRP, 50))
-	require.NoError(t, p.SetWeight(ctx, testRP, 75), "a step change is the plugin's own write")
-	assert.Empty(t, warnings())
-	assert.Equal(t, "1", get().Annotations[PartitionAnnotation])
-
-	override := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "StatefulSet",
-		"metadata":   map[string]any{"name": "sts", "namespace": "default"},
-		"spec":       map[string]any{"updateStrategy": map[string]any{"rollingUpdate": map[string]any{"partition": int64(0)}}},
-	}}
-	require.NoError(t, c.Patch(ctx, override, client.Apply, client.ForceOwnership, client.FieldOwner("argocd-controller")))
-
-	p = &Plugin{logCtx: log.NewEntry(logger), api: clients{client: c, apiReader: c}}
-	require.NoError(t, p.SetWeight(ctx, testRP, 75))
-	require.NoError(t, p.SetWeight(ctx, testRP, 75))
-	require.Len(t, warnings(), 1)
-	assert.Equal(t, []string{"argocd-controller"}, warnings()[0].Data["managers"])
-	assert.Equal(t, int32(1), warnings()[0].Data["appliedPartition"])
-	assert.Equal(t, int32(0), warnings()[0].Data["partition"])
-	assert.Equal(t, int32(1), *get().Spec.UpdateStrategy.RollingUpdate.Partition)
 }
 
 func TestVerifyWeight(t *testing.T) {
@@ -722,14 +668,6 @@ func TestDeletionCleanup(t *testing.T) {
 			}
 		})
 	}
-}
-
-func testScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	require.NoError(t, appsv1.AddToScheme(scheme))
-	require.NoError(t, corev1.AddToScheme(scheme))
-	return scheme
 }
 
 func readyPod(name, namespace, revision string) *corev1.Pod {

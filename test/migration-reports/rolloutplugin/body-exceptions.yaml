@@ -58,14 +58,6 @@ rolloutplugin:TestPluginViewFence: >-
   from the harness with h.getWorkload(workload), which fills in the resourceVersion the
   harness gives the StatefulSet (999, as the fake did). The rows and the assertions are as they
   were; the five outcomes of pluginViewIsBehind are also rows of TestPluginViewIsBehind.
-rolloutplugin:TestDeletionCleanupFinalizer: >-
-  This test goes (ledger: TestRolloutPluginDeletionCleanupFinalizer on a cluster for rows 1, 2,
-  4, 5, 6, 7, TestMetricsRemovedOnceTheRolloutPluginIsGone for row 3); until it is deleted it
-  runs on the harness. The recorder lines, as above (3f27d1dc). The delete and the read of the
-  RolloutPlugin went to the fake client (h.r.Delete(ctx, ...), h.r.Get(ctx, h.key, ...)); they
-  go to the harness (h.delete, h.read), which deletes as the API server does: a RolloutPlugin
-  with finalizers gets a deletionTimestamp and is gone once the last one is removed.
-
 rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded: >-
   In both subtests the reconcile that ends the background analysis is one
   reconcile, h.reconcileN(1), where it was two. On the fakes the second could
@@ -106,13 +98,6 @@ rolloutplugin/plugins/statefulset:TestSetWeight: >-
   StatefulSet without it; the row is kept for replicasOf's default. The lead
   decided to keep the row (the survey suggested dropping it). Nothing else
   changed.
-rolloutplugin/plugins/statefulset:TestSetWeight_WarnsWhenPartitionOverridden: >-
-  The test goes (delete.txt): it is replaced by the scenario
-  test/e2e:TestRolloutPluginStatefulSetPartitionOverridden and the rows of
-  TestPartitionOverrideWarning. Until it is deleted it still runs on the fake
-  client, which the two Plugin literals now hand in wrapped in the plugin's
-  clients struct (api: clients{client: c, apiReader: c}) instead of the two
-  fields the seam removed. Nothing else changed.
 rolloutplugin/plugins/statefulset:TestVerifyWeight: >-
   The row "canary pod created but not ready is not counted" has
   CurrentRevision "stable" in its status. Without it the pods below the

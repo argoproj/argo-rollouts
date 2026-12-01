@@ -25,7 +25,6 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	controllerutil "github.com/argoproj/argo-rollouts/utils/controller"
-	"github.com/argoproj/argo-rollouts/utils/defaults"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
 
@@ -318,16 +317,6 @@ func (h *reconcileHarness) delete(_ context.Context, rp *v1alpha1.RolloutPlugin)
 	now := metav1.NewTime(h.now)
 	deleting.DeletionTimestamp = &now
 	h.state.storeRolloutPlugin(deleting, true)
-	return nil
-}
-
-// read is a read of the RolloutPlugin by the test, NotFound once it is gone.
-func (h *reconcileHarness) read(_ context.Context, key types.NamespacedName, rp *v1alpha1.RolloutPlugin) error {
-	h.t.Helper()
-	if h.state.rp == nil || key != h.key {
-		return apierrors.NewNotFound(rolloutPluginResource, key.Name)
-	}
-	*rp = *h.get()
 	return nil
 }
 
@@ -845,143 +834,6 @@ func hasReconcileMetric(t *testing.T, name string) bool {
 		}
 	}
 	return false
-}
-
-// TestDeletionCleanupFinalizer verifies the deletion-cleanup finalizer: it is added once, a
-// deleted RolloutPlugin runs the plugin's DeletionCleanup before only that finalizer is removed,
-// a failed cleanup keeps the finalizer and retries, a plugin that isn't enabled is skipped, and
-// the RolloutPlugin's metrics are removed once it is gone.
-func TestDeletionCleanupFinalizer(t *testing.T) {
-	const foreignFinalizer = "example.com/keep"
-	ctx := context.Background()
-
-	setup := func(t *testing.T, name string, finalizers ...string) (*reconcileHarness, *eventLog) {
-		rp := canaryRolloutPlugin(name, v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(50)})
-		rp.Finalizers = finalizers
-		h := newReconcileHarness(t, rp)
-		recorder := newEventLog()
-		h.r.Recorder = recorder
-		return h, recorder
-	}
-	deleteRP := func(h *reconcileHarness) {
-		require.NoError(h.t, h.delete(ctx, h.get()))
-	}
-	isGone := func(h *reconcileHarness) bool {
-		err := h.read(ctx, h.key, &v1alpha1.RolloutPlugin{})
-		if err == nil {
-			return false
-		}
-		require.True(h.t, apierrors.IsNotFound(err), err)
-		return true
-	}
-
-	t.Run("finalizer added once, other finalizers kept", func(t *testing.T) {
-		h, _ := setup(t, "add", foreignFinalizer)
-		for i := 0; i < 2; i++ {
-			_, err := h.reconcileRequest()
-			require.NoError(t, err)
-		}
-		assert.Equal(t, []string{foreignFinalizer, DeletionCleanupFinalizer}, h.get().Finalizers)
-	})
-
-	t.Run("cleanup runs, then only its finalizer is removed", func(t *testing.T) {
-		h, recorder := setup(t, "cleanup", foreignFinalizer)
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls)
-		cur := h.get()
-		assert.NotNil(t, cur.DeletionTimestamp)
-		assert.Equal(t, []string{foreignFinalizer}, cur.Finalizers, "another controller's finalizer must be kept")
-		assert.Contains(t, recorder.Events(), "RolloutPluginDeleted")
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls, "cleanup runs once")
-	})
-
-	t.Run("deleted once cleaned up, then its metrics are removed", func(t *testing.T) {
-		defaults.SetMetricCleanupDelaySeconds(0)
-		t.Cleanup(func() { defaults.SetMetricCleanupDelaySeconds(defaults.DefaultMetricCleanupDelay) })
-		h, _ := setup(t, "metrics-removed")
-		h.r.MetricsServer = metrics.NewMetricsServer(metrics.ServerConfig{K8SRequestProvider: &metrics.K8sRequestsCountProvider{}})
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		require.True(t, hasReconcileMetric(t, "metrics-removed"))
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Eventually(t, func() bool { return !hasReconcileMetric(t, "metrics-removed") }, 5*time.Second, 10*time.Millisecond)
-	})
-
-	t.Run("failed cleanup keeps the finalizer and is retried", func(t *testing.T) {
-		h, recorder := setup(t, "cleanup-fails")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.plugin.deletionCleanupErr = errors.New("conflict patching the workload")
-		deleteRP(h)
-
-		for i := 0; i < 2; i++ {
-			result, err := h.reconcileRequest()
-			require.NoError(t, err)
-			assert.Equal(t, errorRetryDelay, result.RequeueAfter)
-		}
-		assert.Equal(t, []string{DeletionCleanupFinalizer}, h.get().Finalizers)
-		assert.Equal(t, 2, countEvents(recorder.Events(), "RolloutPluginDeletionCleanupFailed"), "reported on every attempt")
-
-		h.plugin.deletionCleanupErr = nil
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 3, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-	})
-
-	t.Run("plugin not enabled skips cleanup", func(t *testing.T) {
-		h, _ := setup(t, "not-enabled")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.r.PluginManager.(*stubPluginManager).err = fmt.Errorf("plugin %q is %w", "argoproj/statefulset", ErrPluginNotEnabled)
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-	})
-
-	t.Run("plugin unavailable keeps the finalizer", func(t *testing.T) {
-		h, recorder := setup(t, "unavailable")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.r.PluginManager.(*stubPluginManager).err = errors.New("plugin process exited")
-		deleteRP(h)
-
-		result, err := h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, errorRetryDelay, result.RequeueAfter)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.Equal(t, []string{DeletionCleanupFinalizer}, h.get().Finalizers)
-		assert.Contains(t, recorder.Events(), "RolloutPluginDeletionCleanupFailed")
-	})
-
-	t.Run("deleted before the finalizer was added", func(t *testing.T) {
-		h, _ := setup(t, "never-reconciled", foreignFinalizer)
-		deleteRP(h)
-
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.Equal(t, []string{foreignFinalizer}, h.get().Finalizers, "a deleted RolloutPlugin must not get the finalizer")
-	})
 }
 
 // TestPromoteFullCancelsInconclusiveAnalysis verifies promoteFull on a rollout paused by an
