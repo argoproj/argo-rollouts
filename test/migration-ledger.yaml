@@ -5200,15 +5200,21 @@ rolloutplugin:
     unit: rolloutplugin:TestIndefinitePausePromote
     covered: test/e2e:TestRolloutPluginStepPauseAndPromote
   TestManualPauseHoldsRollout:
-    unit: rolloutplugin:TestManualPauseHoldsRollout, rolloutplugin:TestPromoteFullClearsSpecPaused
+    unit: rolloutplugin:TestManualPauseHoldsRollout, rolloutplugin:TestPromoteFullClearsSpecPaused, rolloutplugin:TestManualPauseReportedWhenTheRolloutPauses
     covered: test/e2e:TestRolloutPluginManualPause
     note: >-
       The recorder line is newEventLog() (since the merge of c31a846d); the rest of the body is
       as it was.
       TestPromoteFullClearsSpecPaused, which is new, asserts that a manual pause is
       reported once, and what promoteFull does to spec.paused.
+      TestManualPauseReportedWhenTheRolloutPauses, which is new, has seeded bug rpl-13, which nothing
+      caught: one RolloutPluginPaused event in the reconcile that pauses, none while it stays paused.
   TestAbortWhileManuallyPaused:
-    unit: rolloutplugin:TestAbortWhileManuallyPaused
+    unit: rolloutplugin:TestAbortWhileManuallyPaused, rolloutplugin:TestHealthyOnlyWhileConvergedAndNotPaused
+    note: >-
+      TestHealthyOnlyWhileConvergedAndNotPaused, which is new, has seeded bug rpl-22, which nothing
+      caught: the Healthy condition is False while a rollout is in progress, aborted, paused or has
+      pods that are not available.
   TestTimeoutAbort:
     unit: rolloutplugin:TestTimeoutAbort, rolloutplugin:TestPromoteFullOverridesATimeout
     covered: test/e2e:TestRolloutPluginTimeoutNoAbort, test/e2e:TestRolloutPluginTimeoutAbort
@@ -5292,7 +5298,7 @@ rolloutplugin:
       from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
       ("a run the cache has not seen").
   TestAnalysisRunCreateErrorResumesAtStep:
-    unit: rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep, rolloutplugin:TestAnalysisRunsOfARolloutPlugin, rolloutplugin:TestRunsNoLongerInStatus
+    unit: rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep, rolloutplugin:TestAnalysisRunsOfARolloutPlugin, rolloutplugin:TestRunsNoLongerInStatus, rolloutplugin:TestBackgroundRunThatCannotBeCreatedHoldsTheRollout
     note: >-
       The reactor of the fake argoproj clientset that refused the create of a run is the
       harness's createAnalysisRunErr, with the same error; the recorder line is newEventLog()
@@ -5303,13 +5309,19 @@ rolloutplugin:
       the manager's cache does) this test no longer fails when a run named in status but missing
       from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
       ("a run the cache has not seen").
+      TestBackgroundRunThatCannotBeCreatedHoldsTheRollout, which is new, has seeded bug rpl-03, which
+      nothing caught: a background run that the API server refuses holds the rollout with a
+      reconciliation error, as a step run does here, and the rollout goes on once it is created.
   TestTimeoutCancelsAnalysisRuns:
-    unit: rolloutplugin:TestTimeoutCancelsAnalysisRuns, rolloutplugin:TestRunsNoLongerInStatus
+    unit: rolloutplugin:TestTimeoutCancelsAnalysisRuns, rolloutplugin:TestRunsNoLongerInStatus, rolloutplugin:TestRunReferencesFollowTheRunsWhileNoRolloutIsInProgress
     note: >-
       The independent review: with the harness's list of runs (every run of the namespace, as
       the manager's cache does) this test no longer fails when a run named in status but missing
       from the list is not read from the API server; TestRunsNoLongerInStatus has a row for that
       ("a run the cache has not seen").
+      TestRunReferencesFollowTheRunsWhileNoRolloutIsInProgress, which is new, has seeded bug rpl-01,
+      which neither the old tests nor the others caught: once no rollout is in progress the references
+      to the runs in status still follow how the runs end, and go when a run is deleted.
   TestPodProgressRefreshesTimeout:
     unit: rolloutplugin:TestPodProgressRefreshesTimeout, rolloutplugin:TestRequeueWhileTheWorkloadConverges
   TestTransientPluginErrorRetries:
@@ -5336,7 +5348,7 @@ rolloutplugin:
       as it was. Its count of start events passes with and without the second start event that
       a conflict brings; TestStartEventRecordedAgainAfterAConflict pins the events as they are.
   TestBackgroundAnalysisCancelledWhenNotNeeded:
-    unit: rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded, rolloutplugin:TestRunsNoLongerInStatus
+    unit: rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded, rolloutplugin:TestRunsNoLongerInStatus, rolloutplugin:TestFiveSuccessfulRunsAreKeptByDefault
     note: >-
       TestRunsNoLongerInStatus, which is new, has the runs a RolloutPlugin no longer names
       in its status (B5): cancelled, kept and deleted by the history limits, another
@@ -5348,6 +5360,8 @@ rolloutplugin:
       The body reconciles once where upstream reconciled twice: with the harness's list of runs
       the second reconcile cancelled a run that the first had dropped without cancelling, and the
       test no longer failed for that mistake (independent review, M3); body exception recorded.
+      TestFiveSuccessfulRunsAreKeptByDefault, which is new, has seeded bug rpl-02, which nothing
+      caught: without a successfulRunHistoryLimit, five successful runs of an old revision are kept.
   # rolloutplugin/plugin_manager_test.go
   TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName:
     unit: rolloutplugin:TestRegisterBuiltinPlugins_RegistersBuiltinUnderConfigMapName
