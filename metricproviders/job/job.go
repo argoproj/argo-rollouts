@@ -340,18 +340,27 @@ func (p *JobProvider) GarbageCollect(run *v1alpha1.AnalysisRun, metric v1alpha1.
 	if err != nil {
 		return err
 	}
+	deletions := jobsToDelete(jobs, limit)
+	for i := 0; i < deletions; i++ {
+		err = p.deleteJob(jobs[i].Namespace, jobs[i].Name)
+		if err != nil {
+			return err
+		}
+		p.logCtx.Infof("job %s/%s garbage collected", jobs[i].Namespace, jobs[i].Name)
+	}
+	return nil
+}
+
+// jobsToDelete sorts the Jobs by creationTimestamp, oldest first, and
+// returns how many of them, from the first, garbage collection deletes so
+// that limit of them remain.
+func jobsToDelete(jobs []*batchv1.Job, limit int) int {
 	sort.Slice(jobs[:], func(i, j int) bool {
 		return jobs[i].CreationTimestamp.Before(&jobs[j].CreationTimestamp)
 	})
 	totalJobs := len(jobs)
 	if totalJobs > limit {
-		for i := 0; i < totalJobs-limit; i++ {
-			err = p.deleteJob(jobs[i].Namespace, jobs[i].Name)
-			if err != nil {
-				return err
-			}
-			p.logCtx.Infof("job %s/%s garbage collected", jobs[i].Namespace, jobs[i].Name)
-		}
+		return totalJobs - limit
 	}
-	return nil
+	return 0
 }

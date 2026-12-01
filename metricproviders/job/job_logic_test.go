@@ -1,7 +1,9 @@
 package job
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -287,4 +289,123 @@ func TestTheNameOfTheJob(t *testing.T) {
 			assert.Equal(t, test.valid, len(validation.IsDNS1123Subdomain(name)) == 0, "%v", validation.IsDNS1123Subdomain(name))
 		})
 	}
+}
+
+// jobsCreated makes one Job per name, each created the given number of
+// seconds after a fixed time, with the label and annotation of the metric
+// it is for.
+func jobsCreated(at map[string]int, metric map[string]string, order ...string) []*batchv1.Job {
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	var jobs []*batchv1.Job
+	for _, name := range order {
+		jobs = append(jobs, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         someRunNamespace,
+			CreationTimestamp: metav1.NewTime(start.Add(time.Duration(at[name]) * time.Second)),
+			Labels:            map[string]string{uidLabel: someRunUID},
+			Annotations:       map[string]string{metricAnnotation: metric[name]},
+		}})
+	}
+	return jobs
+}
+
+func jobNames(jobs []*batchv1.Job) []string {
+	names := []string{}
+	for _, job := range jobs {
+		names = append(names, job.Name)
+	}
+	return names
+}
+
+// TestWhichJobsGarbageCollectionDeletes: of the Jobs of a run that the
+// lister has, garbage collection deletes the oldest, oldest first, until the
+// limit is left. GarbageCollect deletes jobs[:n] in that order.
+func TestWhichJobsGarbageCollectionDeletes(t *testing.T) {
+	twelve := map[string]int{}
+	var shuffled []string
+	for _, i := range []int{5, 0, 11, 3, 1, 8, 2, 10, 4, 9, 7, 6} {
+		name := fmt.Sprintf("job-%d", i)
+		twelve[name] = i
+		shuffled = append(shuffled, name)
+	}
+	allTwelve := []string{"job-0", "job-1", "job-2", "job-3", "job-4", "job-5", "job-6", "job-7", "job-8", "job-9", "job-10", "job-11"}
+	tests := []struct {
+		name    string
+		jobs    []*batchv1.Job
+		limit   int
+		deleted []string
+		kept    []string
+	}{
+		{
+			name:    "12 Jobs and a limit of 10: the two oldest (TestGarbageCollect)",
+			jobs:    jobsCreated(twelve, nil, shuffled...),
+			limit:   10,
+			deleted: []string{"job-0", "job-1"},
+			kept:    allTwelve[2:],
+		},
+		{
+			name:    "one more than the limit: the oldest",
+			jobs:    jobsCreated(twelve, nil, shuffled...),
+			limit:   11,
+			deleted: []string{"job-0"},
+			kept:    allTwelve[1:],
+		},
+		{
+			name:    "as many as the limit: none",
+			jobs:    jobsCreated(twelve, nil, shuffled...),
+			limit:   12,
+			deleted: []string{},
+			kept:    allTwelve,
+		},
+		{
+			name:    "fewer than the limit: none",
+			jobs:    jobsCreated(twelve, nil, shuffled...),
+			limit:   13,
+			deleted: []string{},
+			kept:    allTwelve,
+		},
+		{
+			name:    "a limit of 0: all, oldest first",
+			jobs:    jobsCreated(twelve, nil, shuffled...),
+			limit:   0,
+			deleted: allTwelve,
+			kept:    []string{},
+		},
+		{
+			name:    "no Jobs",
+			limit:   1,
+			deleted: []string{},
+			kept:    []string{},
+		},
+		{
+			// What the code does. The controller calls GarbageCollect for one metric, with that
+			// metric's limit, and the lister gives every Job of the run: the Job of another metric,
+			// which may still be running, is deleted when it is older (survey B1).
+			name:    "the Jobs of another metric of the run count, and go first when they are older",
+			jobs:    jobsCreated(map[string]int{"a-1": 1, "b-0": 0, "a-2": 2}, map[string]string{"a-1": "a", "b-0": "b", "a-2": "a"}, "a-1", "b-0", "a-2"),
+			limit:   1,
+			deleted: []string{"b-0", "a-1"},
+			kept:    []string{"a-2"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			n := jobsToDelete(test.jobs, test.limit)
+			assert.Equal(t, test.deleted, jobNames(test.jobs[:n]))
+			assert.Equal(t, test.kept, jobNames(test.jobs[n:]))
+		})
+	}
+}
+
+// TestGarbageCollectionOfJobsCreatedInTheSameSecond: What the code does. A
+// creationTimestamp has whole seconds, and the sort is not stable: of Jobs
+// created in the same second, which goes first is not defined. Which ones
+// are deleted is, when the limit does not fall among them.
+func TestGarbageCollectionOfJobsCreatedInTheSameSecond(t *testing.T) {
+	jobs := jobsCreated(map[string]int{"w": 0, "x": 1, "y": 1, "z": 2}, nil, "x", "w", "y", "z")
+	n := jobsToDelete(jobs, 1)
+	assert.Equal(t, 3, n)
+	assert.Equal(t, "w", jobs[0].Name)
+	assert.ElementsMatch(t, []string{"x", "y"}, jobNames(jobs[1:3]))
+	assert.Equal(t, "z", jobs[3].Name)
 }
