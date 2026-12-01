@@ -412,6 +412,13 @@ func TestApisixRouterReturnsWhatTheAPIServerRefuses(t *testing.T) {
 			return err == nil
 		}, 30*time.Second, 250*time.Millisecond, "%s was not allowed to read", user)
 	}
+	// Whether APISIX is installed is asked with a LIST of ApisixRoutes (a6util.DoesApisixExist):
+	// with a client that may list them, it is. A LIST is not a write: none of the writes below is it.
+	assert.True(t, a6util.DoesApisixExist(s.DynamicClient(), s.Namespace()), "APISIX is not installed for a client that may list ApisixRoutes")
+	// What the code does. Any error of that LIST counts as "APISIX is not installed", a refusal too:
+	// for a client that may get ApisixRoutes and may not list them, there is no APISIX.
+	assert.False(t, a6util.DoesApisixExist(clients[reader], s.Namespace()), "APISIX is installed for a client that may not list ApisixRoutes")
+	assert.False(t, a6util.DoesApisixExist(clients[nobody], s.Namespace()), "APISIX is installed for a client that may do nothing")
 	// refused checks one call: it failed with the refusal of the API server for this verb.
 	refused := func(what string, err error, verb string) string {
 		t.Helper()

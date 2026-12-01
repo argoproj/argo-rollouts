@@ -753,6 +753,13 @@ spec:
 		return err == nil
 	}, 30*time.Second, 250*time.Millisecond, "the reader was not allowed to read")
 
+	// Whether Istio is installed, the controller asks with a LIST of VirtualServices
+	// (istioutil.DoesIstioExist): with a client that may list them, it is.
+	assert.True(t, istioutil.DoesIstioExist(s.DynamicClient(), s.Namespace()), "Istio is not installed for a client that may list VirtualServices")
+	// What the code does. Any error of that LIST counts as "Istio is not installed", a refusal too:
+	// for a client that may get VirtualServices and may not list them, there is no Istio.
+	assert.False(t, istioutil.DoesIstioExist(mayRead, s.Namespace()), "Istio is installed for a client that may not list VirtualServices")
+
 	byHost := istioRouterRollout(s, "refused", &rov1.IstioTrafficRouting{VirtualService: &rov1.IstioVirtualService{Name: "vsvc", Routes: []string{"primary"}}}, "by-header", "mirror-1")
 	bySubset := istioRouterRollout(s, "refused", &rov1.IstioTrafficRouting{
 		VirtualService:  &rov1.IstioVirtualService{Name: "vsvc", Routes: []string{"primary"}},
@@ -794,6 +801,7 @@ spec:
 	// Reads are refused. That is not "not found": no Warning says the object is missing, and the
 	// removal of managed routes does not pass over it.
 	mayNothing := s.DynamicClientAs(nobody)
+	assert.False(t, istioutil.DoesIstioExist(mayNothing, s.Namespace()), "Istio is installed for a client that may do nothing")
 	router, events = newIstioRouterWith(mayNothing, byHost)
 	refused("a weight, the read", router.SetWeight(10), "")
 	refused("a header route, the read", router.SetHeaderRoute(headerStep), "[SetHeaderRoute] failed to get istio virtual service: ")
