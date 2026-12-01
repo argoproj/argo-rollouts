@@ -3897,6 +3897,7 @@ utils/analysis:
       with an external controller skips it.
   TestCreateWithCollisionCounterStillRunning:
     unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    scenario: test/e2e:TestCreateWithCollisionCounterNumbersAndTakesBackRuns
     covered: test/e2e:TestExperimentAdoptsAnalysisRun, test/e2e:TestRolloutTakesBackWhatItCreatedWhenItsStatusWriteFailed
     note: >-
       The row "the name is taken by an equal run of the same owner that has no
@@ -3916,6 +3917,7 @@ utils/analysis:
       once; it needs the controller in the test process.
   TestCreateWithCollisionCounter:
     unit: utils/analysis:TestCreateWithCollisionCounterTakesOrNumbersARun
+    scenario: test/e2e:TestCreateWithCollisionCounterNumbersAndTakesBackRuns
     covered: test/e2e:TestRolloutAnalysisRunsFollowTheCanary
     note: >-
       The row "the name is taken by an equal run of the same owner that
