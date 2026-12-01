@@ -70,14 +70,6 @@ func IsWorse(current, new v1alpha1.AnalysisPhase) bool {
 	return newIndex > currentIndex
 }
 
-// Worst returns the worst of the two statuses
-func Worst(left, right v1alpha1.AnalysisPhase) v1alpha1.AnalysisPhase {
-	if IsWorse(left, right) {
-		return right
-	}
-	return left
-}
-
 // IsTerminating returns whether or not the analysis run is terminating, either because a terminate
 // was requested explicitly, or because a metric has already measured Failed, Error, or Inconclusive
 // which causes the run to end prematurely.
