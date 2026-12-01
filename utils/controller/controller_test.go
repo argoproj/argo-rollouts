@@ -30,8 +30,6 @@ import (
 	"github.com/argoproj/argo-rollouts/controller/metrics"
 	register "github.com/argoproj/argo-rollouts/pkg/apis/rollouts"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
-	informers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	"github.com/argoproj/argo-rollouts/utils/log"
 )
 
@@ -387,9 +385,6 @@ func TestEnqueueParentObjectEnqueueExperiment(t *testing.T) {
 	enqueueFunc := func(obj any) {
 		enqueuedObjs = append(enqueuedObjs, obj)
 	}
-	client := fake.NewSimpleClientset(experiment)
-	i := informers.NewSharedInformerFactory(client, 0)
-	i.Argoproj().V1alpha1().Experiments().Informer().GetIndexer().Add(experiment)
 
 	EnqueueParentObject(rs, register.ExperimentKind, enqueueFunc)
 	assert.Len(t, errorMessages, 0)
@@ -420,9 +415,6 @@ func TestEnqueueParentObjectEnqueueRollout(t *testing.T) {
 	enqueueFunc := func(obj any) {
 		enqueuedObjs = append(enqueuedObjs, obj)
 	}
-	client := fake.NewSimpleClientset(rollout)
-	i := informers.NewSharedInformerFactory(client, 0)
-	i.Argoproj().V1alpha1().Rollouts().Informer().GetIndexer().Add(rollout)
 
 	EnqueueParentObject(rs, register.RolloutKind, enqueueFunc)
 	assert.Len(t, errorMessages, 0)
@@ -457,9 +449,6 @@ func TestEnqueueParentObjectRecoverTombstoneObject(t *testing.T) {
 	enqueueFunc := func(obj any) {
 		enqueuedObjs = append(enqueuedObjs, obj)
 	}
-	client := fake.NewSimpleClientset(experiment)
-	i := informers.NewSharedInformerFactory(client, 0)
-	i.Argoproj().V1alpha1().Experiments().Informer().GetIndexer().Add(experiment)
 
 	EnqueueParentObject(invalidObject, register.ExperimentKind, enqueueFunc)
 	assert.Len(t, errorMessages, 0)
