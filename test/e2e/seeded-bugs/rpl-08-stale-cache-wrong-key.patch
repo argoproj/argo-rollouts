@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..e9b64e92 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -291,7 +291,7 @@ func (r *RolloutPluginReconciler) Reconcile(ctx context.Context, req ctrl.Reques
+ 
+ 	// The cache can lag our own writes, and acting on that stale status repeats side effects
+ 	// (e.g. creating a duplicate AnalysisRun), so wait for it to catch up.
+-	if r.getVersionTracker().IsCacheStale(key, rolloutPlugin.ResourceVersion) {
++	if r.getVersionTracker().IsCacheStale(req.Name, rolloutPlugin.ResourceVersion) {
+ 		logCtx.Infof("requeuing RolloutPlugin due to stale cache after %s", controllerutil.StaleCacheRequeueDelay)
+ 		return ctrl.Result{RequeueAfter: controllerutil.StaleCacheRequeueDelay}, nil
+ 	}

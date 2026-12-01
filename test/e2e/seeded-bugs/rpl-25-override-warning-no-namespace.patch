@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..b7c124e0 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -240,7 +240,7 @@ func (p *Plugin) warnIfPartitionOverridden(ctx context.Context, sts *appsv1.Stat
+ 		"appliedPartition": int32(applied),
+ 		"partition":        current,
+ 	})
+-	if live, err := p.api.liveStatefulSet(ctx, client.ObjectKeyFromObject(sts)); err == nil {
++	if live, err := p.api.liveStatefulSet(ctx, client.ObjectKey{Name: sts.Name}); err == nil {
+ 		var managers []string
+ 		for _, e := range live.ManagedFields {
+ 			if e.Manager != FieldManager && e.FieldsV1 != nil && ownsPartition(e.FieldsV1.Raw) {

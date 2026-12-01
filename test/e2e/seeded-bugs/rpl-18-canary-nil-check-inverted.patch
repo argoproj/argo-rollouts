@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..019d1081 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -967,7 +967,7 @@ func (r *RolloutPluginReconciler) processRollout(ctx context.Context, rolloutPlu
+ // processCanaryRollout processes a canary rollout
+ func (r *RolloutPluginReconciler) processCanaryRollout(ctx context.Context, rolloutPlugin *v1alpha1.RolloutPlugin, newStatus *v1alpha1.RolloutPluginStatus, plugin ResourcePlugin, pCtx *pauseContext, logCtx *log.Entry) (ctrl.Result, error) {
+ 	canary := rolloutPlugin.Spec.Strategy.Canary
+-	if canary == nil {
++	if canary != nil {
+ 		logCtx.Info("No canary strategy defined")
+ 		newStatus.Message = "No canary strategy to execute"
+ 		conditions.RemoveRolloutPluginCondition(newStatus, v1alpha1.RolloutPluginConditionProgressing)

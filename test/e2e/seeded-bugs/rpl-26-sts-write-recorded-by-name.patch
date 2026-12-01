@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..dc173783 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -278,7 +278,7 @@ func (p *Plugin) getVersionTracker() *resourceversion.Tracker {
+ // recordWrite remembers the resourceVersion returned by a successful write to sts, so its status
+ // isn't reported Ready until the cache has observed it.
+ func (p *Plugin) recordWrite(sts client.Object) {
+-	p.getVersionTracker().Record(string(sts.GetUID()), sts.GetResourceVersion())
++	p.getVersionTracker().Record(sts.GetName(), sts.GetResourceVersion())
+ }
+ 
+ // getStatefulSet reads the RolloutPlugin's StatefulSet from the plugin's cache.

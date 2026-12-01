@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..13185765 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -358,7 +358,7 @@ func (r *RolloutPluginReconciler) handleDeletion(ctx context.Context, rolloutPlu
+ 	}
+ 
+ 	if r.Recorder != nil {
+-		r.Recorder.Eventf(rolloutPlugin, record.EventOptions{
++		r.Recorder.Warnf(rolloutPlugin, record.EventOptions{
+ 			EventReason: "RolloutPluginDeleted",
+ 		}, "RolloutPlugin '%s' deleted", rolloutPlugin.Name)
+ 	}

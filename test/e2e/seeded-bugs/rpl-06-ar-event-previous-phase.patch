@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/analysis.go b/rolloutplugin/analysis.go
+index 91baf30d..46efe57c 100644
+--- a/rolloutplugin/analysis.go
++++ b/rolloutplugin/analysis.go
+@@ -553,7 +553,7 @@ func (r *RolloutPluginReconciler) emitSingleAnalysisRunStatusChange(rp *v1alpha1
+ 	if prevStatus == nil || (prevStatus.Name == ar.Name && prevStatus.Status != ar.Status.Phase) {
+ 		prevStatusStr := "NoPreviousStatus"
+ 		if prevStatus != nil {
+-			prevStatusStr = string(prevStatus.Status)
++			prevStatusStr = string(ar.Status.Phase)
+ 		}
+ 
+ 		eventType := corev1.EventTypeNormal

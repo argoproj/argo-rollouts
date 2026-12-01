@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..954b32dd 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -310,7 +310,7 @@ func (r *RolloutPluginReconciler) Reconcile(ctx context.Context, req ctrl.Reques
+ 	}
+ 
+ 	if !slices.Contains(rolloutPlugin.Finalizers, DeletionCleanupFinalizer) {
+-		if err := r.setFinalizers(ctx, rolloutPlugin, append(slices.Clone(rolloutPlugin.Finalizers), DeletionCleanupFinalizer)); err != nil {
++		if err := r.setFinalizers(ctx, rolloutPlugin, []string{DeletionCleanupFinalizer}); err != nil {
+ 			logCtx.WithError(err).Error("Failed to add finalizer")
+ 			return ctrl.Result{}, err
+ 		}

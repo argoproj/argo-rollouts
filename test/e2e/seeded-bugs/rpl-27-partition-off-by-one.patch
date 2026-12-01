@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..205f52a7 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -332,7 +332,7 @@ func desiredPartition(replicas, weight int32) int32 {
+ 	if updated <= 0 {
+ 		return blockedPartition
+ 	}
+-	return replicas - updated
++	return replicas - updated - 1
+ }
+ 
+ func partitionOf(sts *appsv1.StatefulSet) int32 {

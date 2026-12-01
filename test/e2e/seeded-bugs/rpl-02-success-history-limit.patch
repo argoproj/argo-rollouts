@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/analysis.go b/rolloutplugin/analysis.go
+index 91baf30d..6ce89ce5 100644
+--- a/rolloutplugin/analysis.go
++++ b/rolloutplugin/analysis.go
+@@ -206,7 +206,7 @@ func (r *RolloutPluginReconciler) reconcileAnalysisRuns(ctx context.Context, rp
+ 	}
+ 
+ 	// Garbage collect old analysis runs
+-	limitSucceedArs := defaults.DefaultAnalysisRunSuccessfulHistoryLimit
++	limitSucceedArs := defaults.DefaultRevisionHistoryLimit
+ 	limitFailedArs := defaults.DefaultAnalysisRunUnsuccessfulHistoryLimit
+ 	if rp.Spec.Analysis != nil {
+ 		if rp.Spec.Analysis.SuccessfulRunHistoryLimit != nil {

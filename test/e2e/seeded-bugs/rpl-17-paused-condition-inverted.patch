@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..a850a15d 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -909,7 +909,7 @@ func checkPausedConditions(rolloutPlugin *v1alpha1.RolloutPlugin, newStatus *v1a
+ 	// isPaused uses PauseConditions (controller step pauses) and spec.Paused (manual)
+ 	if (isPaused != pausedCondTrue) && !abortCondExists {
+ 		condStatus := corev1.ConditionFalse
+-		if isPaused {
++		if !isPaused {
+ 			condStatus = corev1.ConditionTrue
+ 		}
+ 		updatedConditions = append(updatedConditions,

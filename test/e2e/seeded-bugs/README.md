@@ -743,3 +743,55 @@ see (its get asks for the first name and not for the numbered one);
 | `p6-38-primary-secret-default-namespace` | `utils/istio/multicluster.go` | The Istio primary-cluster secret is looked for in the 'default' namespace instead of the controller's, so multicluster Istio falls back to the local cluster. |
 | `p6-39-primary-secret-selector-not-equals` | `utils/istio/multicluster.go` | A secret in the controller's namespace that is not labelled as the Istio primary cluster is taken as the primary-cluster kubeconfig. |
 | `p6-40-rs-pods-field-selector` | `utils/replicaset/replicaset.go` | Listing a ReplicaSet's pods sends its selector as a field selector, which the API server rejects, so ephemeral metadata is no longer applied to the pods of existing ReplicaSets. |
+
+## The patches for the RolloutPlugin controller and its StatefulSet plugin (`rpl-*`)
+
+These were written when the unit tests of the RolloutPlugin controller and
+of its built-in StatefulSet plugin, which upstream brought on fake clients
+(the merge of `c31a846d`), were moved off them. They were drawn as the
+ones before: 30 blocks of code at random from the 565 blocks that the 34
+old tests on fake clients executed at the merge (`3f27d1dc`; seed
+20261201), with one mistake written into each by an agent that was given
+the blocks and not the tests. None was skipped. The same mistake applies to
+the code before the tests moved, where the old tests were run against it.
+
+Each was run against the old tests, against the unit tests that remain and
+on a cluster; the table is in
+`test/migration-reports/rolloutplugin/seeded-bugs.md`. They have no result
+in the `killmatrix` baseline. Two need care: `rpl-10` makes a reconciler
+without an event recorder panic when it deletes a RolloutPlugin, and
+`rpl-24` makes the pause conditions change on every status write, which
+starts a new reconcile each time.
+
+| Patch | File | Behaviour it breaks |
+|---|---|---|
+| `rpl-01-stale-ar-refs-when-idle` | `rolloutplugin/analysis.go` | When no rollout is in progress (completed, aborted or timed out), the step and background AnalysisRun references in status are no longer refreshed, so they keep reporting the old phase (e.g. Running) after the runs are cancelled, and keep naming runs that no longer exist. |
+| `rpl-02-success-history-limit` | `rolloutplugin/analysis.go` | Without spec.analysis.successfulRunHistoryLimit, up to 10 old successful AnalysisRuns are kept instead of the default 5. |
+| `rpl-03-bg-create-error-dropped` | `rolloutplugin/analysis.go` | A background AnalysisRun that cannot be created (missing template, rejected by the API server) is silently not created: the rollout goes on without background analysis and no reconciliation error is reported. |
+| `rpl-04-ar-owner-kind` | `rolloutplugin/analysis.go` | AnalysisRuns created by a RolloutPlugin name a Rollout (not the RolloutPlugin) as their controlling owner, so tools following the owner find nothing and the Kubernetes garbage collector deletes them as orphans. |
+| `rpl-05-gc-skips-last-ar` | `rolloutplugin/analysis.go` | Garbage collection of old AnalysisRuns never deletes the last run it selected, so one more run than the history limit is kept (a single run over the limit is never deleted). |
+| `rpl-06-ar-event-previous-phase` | `rolloutplugin/analysis.go` | The event emitted when an AnalysisRun changes phase reports the new phase as the previous one ("New: 'Successful' Previous: 'Successful'"). |
+| `rpl-07-metrics-remove-args-swapped` | `rolloutplugin/controller.go` | The metrics of a deleted RolloutPlugin are never removed, because the removal looks them up with namespace and name swapped. |
+| `rpl-08-stale-cache-wrong-key` | `rolloutplugin/controller.go` | Reconcile never waits for its cache to catch up with the controller's own last write, so it can act on a stale RolloutPlugin and repeat side effects such as creating a duplicate AnalysisRun or re-running a step. |
+| `rpl-09-finalizer-replaces-others` | `rolloutplugin/controller.go` | When the controller adds its deletion-cleanup finalizer it removes every other finalizer the RolloutPlugin already had. |
+| `rpl-10-deleted-event-nil-check` | `rolloutplugin/controller.go` | The RolloutPluginDeleted event is never emitted when a RolloutPlugin's deletion cleanup completes, and a reconciler without an event recorder panics there. |
+| `rpl-11-deleted-event-warning` | `rolloutplugin/controller.go` | The RolloutPluginDeleted event is emitted as a Warning instead of a Normal event. |
+| `rpl-12-unknown-plugin-not-invalid` | `rolloutplugin/controller.go` | A RolloutPlugin that names a plugin not enabled in the ConfigMap is never marked InvalidSpec; the reconcile fails and is retried with backoff instead, with no status change. |
+| `rpl-13-manual-pause-event-inverted` | `rolloutplugin/controller.go` | Setting spec.paused emits no RolloutPluginPaused event when the rollout pauses; instead the event is emitted again on every later reconcile while it stays paused. |
+| `rpl-14-step-edit-restart-inverted` | `rolloutplugin/controller.go` | Editing the canary steps in the middle of a rollout no longer restarts it from step 0: the step index is kept, so it may point at a different step or past the end and promote fully. |
+| `rpl-15-conflict-check-inverted` | `rolloutplugin/controller.go` | An error while processing the rollout is returned to the work queue without persisting the status, message or warning event, and is retried with fast backoff instead of after 30 seconds; a write conflict is instead handled as a processing error. |
+| `rpl-16-resume-progressing-unknown` | `rolloutplugin/controller.go` | Resuming a paused rollout leaves the Progressing condition Unknown, so the rollout is no longer seen as in progress and is started again from step 0. |
+| `rpl-17-paused-condition-inverted` | `rolloutplugin/controller.go` | The Paused condition never turns True while the rollout is paused (manually or at a pause step), and a Paused=True condition is kept after a resume. |
+| `rpl-18-canary-nil-check-inverted` | `rolloutplugin/controller.go` | Every canary rollout is treated as having no canary strategy: no step is run and the Progressing condition is dropped, so the update never rolls out. |
+| `rpl-19-pause-step-completion-inverted` | `rolloutplugin/controller.go` | Pause steps do not pause: a pause step that has not completed is advanced past at once, while a completed one is not. |
+| `rpl-20-pause-duration-intval` | `rolloutplugin/controller.go` | A pause step whose duration is written as a string such as "30s" or "1m" gets no timed requeue (its remaining time is negative), so the rollout stays paused past the duration until some other event triggers a reconcile. |
+| `rpl-21-restart-checks-abort-flag` | `rolloutplugin/controller.go` | Restarting an aborted rollout is always rejected with "Cannot restart: rollout has not been aborted", since the abort request flag is already cleared once the abort completes. |
+| `rpl-22-healthy-or-instead-of-and` | `rolloutplugin/controller.go` | A RolloutPlugin that is not paused reports Healthy=True even in the middle of a rollout, aborted, or with pods not available, and a paused one whose pods are healthy reports Healthy=True too. |
+| `rpl-23-record-write-uid-key` | `rolloutplugin/controller.go` | After its own writes the controller no longer waits for its cache to catch up, so the next reconcile can act on a stale RolloutPlugin and repeat side effects such as creating a duplicate AnalysisRun. |
+| `rpl-24-pause-conditions-dropped` | `rolloutplugin/pause.go` | Existing pause conditions are dropped on every reconcile, so a pause step or an inconclusive-analysis pause does not stay paused: the condition disappears on the next reconcile, which reads as the user resuming. |
+| `rpl-25-override-warning-no-namespace` | `rolloutplugin/plugins/statefulset/plugin.go` | The warning logged when another field manager changed the partition never names the managers that own it, because the live StatefulSet is read without its namespace. |
+| `rpl-26-sts-write-recorded-by-name` | `rolloutplugin/plugins/statefulset/plugin.go` | Right after a partition patch the plugin can report the StatefulSet Ready from a cached copy that predates the patch, e.g. taking an abort as complete before its rollback has started. |
+| `rpl-27-partition-off-by-one` | `rolloutplugin/plugins/statefulset/plugin.go` | Every setWeight step updates one pod more than its weight asks for, and setWeight: 100 asks for partition -1, which the API server rejects. |
+| `rpl-28-verify-weight-updated-not-available` | `rolloutplugin/plugins/statefulset/plugin.go` | A setWeight step is taken as verified once the StatefulSet reports enough updated pods, even if they are not Ready/Available (e.g. crash-looping), and pods left on the update revision below the partition count towards it. |
+| `rpl-29-restart-error-check-inverted` | `rolloutplugin/plugins/statefulset/plugin.go` | Restarting an aborted rollout fails with "failed to restart StatefulSet" whenever blocking the partition succeeds, so a restart never happens, while a failed partition patch is reported as success. |
+| `rpl-30-release-error-dropped` | `rolloutplugin/plugins/statefulset/plugin.go` | If releasing the partition fails, deletion cleanup still reports success, so the RolloutPlugin is deleted while its blocking partition stays on the StatefulSet. |

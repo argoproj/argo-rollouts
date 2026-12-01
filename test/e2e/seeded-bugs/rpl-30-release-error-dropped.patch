@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..9718ef34 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -845,7 +845,7 @@ func (p *Plugin) DeletionCleanup(ctx context.Context, rolloutPlugin *v1alpha1.Ro
+ 		},
+ 	}
+ 	if err := p.api.apply(ctx, release, false); err != nil {
+-		return fmt.Errorf("failed to release partition: %w", err)
++		return nil
+ 	}
+ 	p.recordWrite(release)
+ 	p.logCtx.WithFields(log.Fields{"name": sts.Name, "namespace": sts.Namespace}).Info("Released partition")
