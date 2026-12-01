@@ -85,6 +85,34 @@ To run unit tests:
 make test
 ```
 
+## Writing Tests
+
+There are two kinds of test, and a change usually wants both:
+
+* **Unit tests of logic.** They call a function with values and look at what it returns. They use
+  no fake of Kubernetes: no fake clientset, fake dynamic or discovery client, or reactor. Where code
+  reads or writes through a client and also decides something, the part that decides is a function
+  of its own, and the unit test calls that; see the `*_logic_test.go` files, for example
+  `rollout/canary_logic_test.go`. Where a test only needs a few objects to read, a lister over an
+  in-memory `cache.Indexer` or a function field set in place of one call does the job. A stand-in
+  for an API that is not Kubernetes (the AWS SDK, an HTTP metrics service in an `httptest.Server`, a
+  plugin's RPC) is fine.
+* **Tests on a cluster**, in [test/e2e](https://github.com/argoproj/argo-rollouts/tree/master/test/e2e).
+  Anything about what the API server does with a call (names that are taken, conflicts, what a patch
+  does, objects that are not there, calls that are refused) is tested against a real one. A
+  *scenario* creates objects and looks at what the controller does with them. A *component test*
+  builds one part of the product, such as a traffic router or a command of the kubectl plugin, with
+  clients for its own namespace and calls it directly (`test/e2e/istio_router_test.go`,
+  `test/e2e/plugin_commands_test.go`); `test/fixtures/component.go` gives it clients that record the
+  writes they send and clients of a user without rights, for calls the API server refuses.
+
+Behaviour that looks wrong is not changed in a test-only change: a test row pins what the code does,
+with a comment that begins `What the code does.`, and a fix comes with its own change.
+
+`test/migration-ledger.yaml` lists, for every unit test that was replaced when the project moved off
+fake clients, where its behaviour is asserted now. CI checks that every test named there exists, so
+renaming or deleting one of those tests means changing its row too.
+
 ## Running E2E tests
 
 The end-to-end tests run against a kubernetes cluster. They run the Argo Rollouts controller
@@ -127,8 +155,8 @@ make test-e2e E2E_CONTROLLER=external
 ```
 
 A few tests make the controller's calls to the API server fail, or look at what it writes
-(`test/e2e/controller_faults_test.go`). They only work with the controller inside the test process
-and skip themselves with `E2E_CONTROLLER=external`.
+(`test/e2e/controller_faults_test.go` and some in the `*_controller_test.go` files). They only work with the
+controller inside the test process and skip themselves with `E2E_CONTROLLER=external`.
 
 Every test creates a namespace named `e2e-<test name>-<random suffix>`, works only in it, and deletes
 it when it is done. `E2E_PARALLEL` is the number of tests that run at the same time (8 unless you
@@ -147,10 +175,11 @@ make test-e2e E2E_TEST_OPTIONS="-run TestCanary"
 
 The tests are plain Go test functions, grouped by file in
 [test/e2e](https://github.com/argoproj/argo-rollouts/tree/master/test/e2e). A test that needs
-something the cluster does not have skips itself: the Istio, APISIX or App Mesh CRDs, a real AWS load
-balancer, or the step plugin. The SMI tests need the TrafficSplit API at `v1alpha1`, which the CRDs
-in `test/e2e/crds` do not serve, so they skip (SMI is
-[deprecated](https://www.cncf.io/blog/2023/10/03/cncf-archives-the-service-mesh-interface-smi-project/)).
+something the cluster does not have skips itself: a CRD from `test/e2e/crds` (Istio, APISIX, SMI,
+App Mesh, Ambassador, Traefik), a real AWS load balancer, or the step plugin. A test that shows a
+known defect is held back with `fixtures.KnownFailure`: it runs when it is named in `-run`, or with
+`E2E_RUN_KNOWN_FAILURES=true`, and its reason names the plan for the fix under
+`test/migration-reports/fix-plans/`.
 CI fails when a test skips that is not listed in `test/e2e/expected-skips.txt`.
 
 When you add an e2e test:
@@ -277,7 +306,7 @@ and without starting a controller of their own):
 make test-e2e E2E_CONTROLLER=external E2E_INSTANCE_ID=''
 ```
 
-6. Two tests run the kubectl plugin as its users do, as a binary (`TestPluginBinary...`). They
+6. Four tests run the kubectl plugin as its users do, as a binary (`TestPluginBinary...`). They
    build it with `go build` the first time one of them runs. To have them run a binary that is
    built already, give its path in `E2E_KUBECTL_PLUGIN`:
 
