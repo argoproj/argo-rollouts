@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -127,11 +128,16 @@ func (p *Provider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1alph
 		scopes[ks.Name] = s
 	}
 
+	pass, marginal, err := thresholds(metric.Provider.Kayenta.Threshold)
+	if err != nil {
+		return metricutil.MarkMeasurementError(newMeasurement, err)
+	}
+
 	req := AnalysisRequest{
 		Scopes: scopes,
 		Thresholds: ThresholdsRequest{
-			Pass:     metric.Provider.Kayenta.Threshold.Pass,
-			Marginal: metric.Provider.Kayenta.Threshold.Marginal,
+			Pass:     int64(pass),
+			Marginal: int64(marginal),
 		},
 	}
 
@@ -217,9 +223,13 @@ func (p *Provider) Resume(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric, mea
 	result, ok, err := unstructured.NestedFloat64(patch, "result", "judgeResult", "score", "score")
 
 	if ok {
+		pass, marginal, err := thresholds(metric.Provider.Kayenta.Threshold)
+		if err != nil {
+			return metricutil.MarkMeasurementError(measurement, err)
+		}
 		score := int(result)
 		measurement.Value = fmt.Sprintf("%v", score)
-		measurement.Phase = evaluateResult(score, int(metric.Provider.Kayenta.Threshold.Pass), int(metric.Provider.Kayenta.Threshold.Marginal))
+		measurement.Phase = evaluateResult(score, pass, marginal)
 	} else {
 		if err == nil {
 			err = errors.New("Missing Score")
@@ -231,6 +241,20 @@ func (p *Provider) Resume(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric, mea
 	measurement.FinishedAt = &finishTime
 
 	return measurement
+}
+
+// thresholds parses strictly because IntValue reads a non-integer string as 0,
+// which would pass every measurement.
+func thresholds(threshold v1alpha1.KayentaThreshold) (int, int, error) {
+	pass, err := strconv.Atoi(threshold.Pass.String())
+	if err != nil {
+		return 0, 0, fmt.Errorf("kayenta threshold pass must be an integer, got %q", threshold.Pass.String())
+	}
+	marginal, err := strconv.Atoi(threshold.Marginal.String())
+	if err != nil {
+		return 0, 0, fmt.Errorf("kayenta threshold marginal must be an integer, got %q", threshold.Marginal.String())
+	}
+	return pass, marginal, nil
 }
 
 func evaluateResult(score int, pass int, marginal int) v1alpha1.AnalysisPhase {

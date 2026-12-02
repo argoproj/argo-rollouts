@@ -1467,12 +1467,12 @@
       "type": "object",
       "properties": {
         "pass": {
-          "type": "string",
-          "format": "int64"
+          "$ref": "#/definitions/k8s.io.apimachinery.pkg.util.intstr.IntOrString",
+          "description": "Pass is the minimum Kayenta score for a measurement to be Successful.\nIt can be an integer or a string resolved from an analysis argument."
         },
         "marginal": {
-          "type": "string",
-          "format": "int64"
+          "$ref": "#/definitions/k8s.io.apimachinery.pkg.util.intstr.IntOrString",
+          "description": "Marginal is the minimum Kayenta score for a measurement to be Inconclusive\nrather than Failed. It can be an integer or a string resolved from an analysis argument."
         }
       }
     },

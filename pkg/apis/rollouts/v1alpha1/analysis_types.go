@@ -579,8 +579,12 @@ type KayentaMetric struct {
 }
 
 type KayentaThreshold struct {
-	Pass     int64 `json:"pass" protobuf:"varint,1,opt,name=pass"`
-	Marginal int64 `json:"marginal" protobuf:"varint,2,opt,name=marginal"`
+	// Pass is the minimum Kayenta score for a measurement to be Successful.
+	// It can be an integer or a string resolved from an analysis argument.
+	Pass intstrutil.IntOrString `json:"pass" protobuf:"bytes,3,opt,name=pass"`
+	// Marginal is the minimum Kayenta score for a measurement to be Inconclusive
+	// rather than Failed. It can be an integer or a string resolved from an analysis argument.
+	Marginal intstrutil.IntOrString `json:"marginal" protobuf:"bytes,4,opt,name=marginal"`
 }
 
 type KayentaScope struct {

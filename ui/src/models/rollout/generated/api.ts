@@ -1401,16 +1401,16 @@ export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaScop
 export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaThreshold {
     /**
      * 
-     * @type {string}
+     * @type {K8sIoApimachineryPkgUtilIntstrIntOrString}
      * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaThreshold
      */
-    pass?: string;
+    pass?: K8sIoApimachineryPkgUtilIntstrIntOrString;
     /**
      * 
-     * @type {string}
+     * @type {K8sIoApimachineryPkgUtilIntstrIntOrString}
      * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaThreshold
      */
-    marginal?: string;
+    marginal?: K8sIoApimachineryPkgUtilIntstrIntOrString;
 }
 /**
  * 

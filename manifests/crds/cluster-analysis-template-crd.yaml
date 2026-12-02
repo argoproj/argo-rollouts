@@ -7590,11 +7590,21 @@ spec:
                             threshold:
                               properties:
                                 marginal:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: |-
+                                    Marginal is the minimum Kayenta score for a measurement to be Inconclusive
+                                    rather than Failed. It can be an integer or a string resolved from an analysis argument.
+                                  x-kubernetes-int-or-string: true
                                 pass:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: |-
+                                    Pass is the minimum Kayenta score for a measurement to be Successful.
+                                    It can be an integer or a string resolved from an analysis argument.
+                                  x-kubernetes-int-or-string: true
                               required:
                               - marginal
                               - pass

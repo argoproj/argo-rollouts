@@ -465,6 +465,31 @@ func TestResolveMetricArgs(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("result < %s", arg2), newMetric2.SuccessCondition)
 }
 
+func TestResolveMetricArgsKayentaThreshold(t *testing.T) {
+	pass, marginal := "95", "80"
+	args := []v1alpha1.Argument{
+		{Name: "pass", Value: &pass},
+		{Name: "marginal", Value: &marginal},
+	}
+	metric := v1alpha1.Metric{
+		Name: "kayenta",
+		Provider: v1alpha1.MetricProvider{
+			Kayenta: &v1alpha1.KayentaMetric{
+				Threshold: v1alpha1.KayentaThreshold{
+					Pass:     intstr.FromString("{{args.pass}}"),
+					Marginal: intstr.FromString("{{args.marginal}}"),
+				},
+			},
+		},
+	}
+
+	resolved, err := ResolveMetricArgs(metric, args)
+
+	assert.NoError(t, err)
+	assert.Equal(t, 95, resolved.Provider.Kayenta.Threshold.Pass.IntValue())
+	assert.Equal(t, 80, resolved.Provider.Kayenta.Threshold.Marginal.IntValue())
+}
+
 // TestResolveMetricArgsWithQuotes verifies that metric arguments with quotes are resolved
 func TestResolveMetricArgsWithQuotes(t *testing.T) {
 	arg := "foo \"bar\" baz"
