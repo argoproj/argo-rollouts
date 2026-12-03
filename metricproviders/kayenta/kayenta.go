@@ -248,11 +248,11 @@ func (p *Provider) Resume(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric, mea
 func thresholds(threshold v1alpha1.KayentaThreshold) (int, int, error) {
 	pass, err := strconv.Atoi(threshold.Pass.String())
 	if err != nil {
-		return 0, 0, fmt.Errorf("kayenta threshold pass must be an integer, got %q", threshold.Pass.String())
+		return 0, 0, errors.New("kayenta threshold pass must be an integer")
 	}
 	marginal, err := strconv.Atoi(threshold.Marginal.String())
 	if err != nil {
-		return 0, 0, fmt.Errorf("kayenta threshold marginal must be an integer, got %q", threshold.Marginal.String())
+		return 0, 0, errors.New("kayenta threshold marginal must be an integer")
 	}
 	return pass, marginal, nil
 }

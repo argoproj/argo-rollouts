@@ -705,7 +705,7 @@ func TestResumeNonIntegerThreshold(t *testing.T) {
 	measurement = p.Resume(newAnalysisRun(), metric, measurement)
 
 	assert.Equal(t, v1alpha1.AnalysisPhaseError, measurement.Phase)
-	assert.Equal(t, `kayenta threshold pass must be an integer, got "ninety"`, measurement.Message)
+	assert.Equal(t, "kayenta threshold pass must be an integer", measurement.Message)
 }
 
 func TestResumeIncompleteStatus(t *testing.T) {
