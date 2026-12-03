@@ -199,44 +199,50 @@ spec:
 }
 
 func (s *AnalysisSuite) testCanaryAnalysisRetry(background bool) {
-	strategy := `
+	// Distinct names keep E2E_DEBUG-preserved resources from leaking between the two variants.
+	name := "canary-step-retry"
+	if background {
+		name = "canary-background-retry"
+	}
+	template := name + "-job"
+	strategy := fmt.Sprintf(`
       steps:
       - setWeight: 50
       - analysis:
           templates:
-          - templateName: canary-retry-job
-      - setWeight: 100`
+          - templateName: %s
+      - setWeight: 100`, template)
 	if background {
-		strategy = `
+		strategy = fmt.Sprintf(`
       analysis:
         templates:
-        - templateName: canary-retry-job
+        - templateName: %s
       steps:
       - setWeight: 50
       - pause: {}
-      - setWeight: 100`
+      - setWeight: 100`, template)
 	}
 	when := s.Given().
-		RolloutObjects(analysisRetryJobTemplate("canary-retry-job", "1")).
+		RolloutObjects(analysisRetryJobTemplate(template, "1")).
 		RolloutObjects(fmt.Sprintf(`
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
 metadata:
-  name: canary-retry
+  name: %[1]s
 spec:
   replicas: 2
   strategy:
-    canary:%s
+    canary:%[2]s
   selector:
     matchLabels:
-      app: canary-retry
+      app: %[1]s
   template:
     metadata:
       labels:
-        app: canary-retry
+        app: %[1]s
     spec:
       containers:
-      - name: canary-retry
+      - name: %[1]s
         image: nginx:1.19-alpine
         readinessProbe:
           httpGet:
@@ -248,7 +254,7 @@ spec:
           requests:
             memory: 16Mi
             cpu: 5m
-`, strategy)).
+`, name, strategy)).
 		When().
 		ApplyManifests().
 		WaitForRolloutStatus("Healthy").
@@ -259,7 +265,7 @@ spec:
 		ExpectStableRevision("1").
 		ExpectAnalysisRunCount(1).
 		When().
-		ApplyManifests(analysisRetryJobTemplate("canary-retry-job", "0")).
+		ApplyManifests(analysisRetryJobTemplate(template, "0")).
 		ScaleRollout(3).
 		RetryRollout()
 	if background {
@@ -285,7 +291,7 @@ spec:
 					successful++
 				}
 			}
-			return failed == 1 && successful == 1
+			return len(runs.Items) == 2 && failed == 1 && successful == 1
 		})
 }
 
@@ -477,7 +483,7 @@ spec:
 					successful++
 				}
 			}
-			return failed == 1 && successful == 1
+			return len(runs.Items) == 2 && failed == 1 && successful == 1
 		})
 }
 
@@ -583,7 +589,7 @@ spec:
 					successful++
 				}
 			}
-			return failed == 1 && successful == 3
+			return len(runs.Items) == 4 && failed == 1 && successful == 3
 		})
 }
 
