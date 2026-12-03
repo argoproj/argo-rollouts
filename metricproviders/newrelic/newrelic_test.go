@@ -10,9 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -329,9 +326,8 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			Name: DefaultNewRelicProfileSecretName,
 		},
 	}
-	fakeClient := k8sfake.NewSimpleClientset()
-	fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, tokenSecret, nil
+	answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+		return tokenSecret, nil
 	})
 
 	t.Run("with default settings", func(t *testing.T) {
@@ -339,7 +335,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"personal-api-key": []byte("ABCDEFG01234"),
 			"account-id":       []byte("12345"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.Nil(t, err)
 	})
 
@@ -349,7 +345,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"account-id":       []byte("12345"),
 			"region":           []byte("eu"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.Nil(t, err)
 	})
 	t.Run("when the region is invalid", func(t *testing.T) {
@@ -358,7 +354,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"account-id":       []byte("12345"),
 			"region":           []byte("prod"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		// client defaults to US when not set or set to something incorrect, does not error
 		assert.Nil(t, err)
 	})
@@ -370,7 +366,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"base-url-rest":      []byte("example.com/api/v2"),
 			"base-url-nerdgraph": []byte("example.com/query"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 
 		assert.Nil(t, err)
 	})
@@ -378,7 +374,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 		tokenSecret.Data = map[string][]byte{
 			"personal-api-key": []byte("ABCDEFG01234"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.EqualError(t, err, "account ID or personal API key not found")
 	})
 	t.Run("with a non-integer account ID", func(t *testing.T) {
@@ -386,7 +382,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"personal-api-key": []byte("ABCDEFG01234"),
 			"account-id":       []byte("abcdef"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.NotNil(t, err)
 	})
 	t.Run("when secretName is specified by the metric", func(t *testing.T) {
@@ -396,7 +392,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			"personal-api-key": []byte("ABCDEFG01234"),
 			"account-id":       []byte("12345"),
 		}
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.Nil(t, err)
 	})
 	accountIDOverrideTests := []struct {
@@ -430,7 +426,7 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 			metric.Provider.NewRelic.AccountID = tc.overrideAccount
 			defer func() { metric.Provider.NewRelic.AccountID = "" }()
 			tokenSecret.Data = tc.secretData
-			client, err := NewNewRelicAPIClient(metric, fakeClient)
+			client, err := NewNewRelicAPIClient(metric, nil)
 			if tc.expectErr {
 				assert.NotNil(t, err)
 				return
@@ -440,10 +436,10 @@ func TestNewNewRelicAPIClient(t *testing.T) {
 		})
 	}
 	t.Run("when the secret is not found", func(t *testing.T) {
-		fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-			return true, nil, errors.New("secret not found")
+		answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+			return nil, errors.New("secret not found")
 		})
-		_, err := NewNewRelicAPIClient(metric, fakeClient)
+		_, err := NewNewRelicAPIClient(metric, nil)
 		assert.NotNil(t, err)
 	})
 }
@@ -537,12 +533,11 @@ func TestAccountIDOverrideReachesQuery(t *testing.T) {
 			"account-id":       []byte("12345"), // profile default, should be overridden
 		},
 	}
-	fakeClient := k8sfake.NewSimpleClientset()
-	fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, tokenSecret, nil
+	answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+		return tokenSecret, nil
 	})
 
-	client, err := NewNewRelicAPIClient(metric, fakeClient)
+	client, err := NewNewRelicAPIClient(metric, nil)
 	assert.Nil(t, err)
 
 	// Swap in a mock NerdGraph client so we can capture the args the query is executed with.

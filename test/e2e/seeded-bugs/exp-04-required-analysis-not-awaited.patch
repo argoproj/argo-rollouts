@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..a472454c 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -569,7 +569,7 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
+ 			ec.log.Infof("Marked AvailableAt: %v", now)
+ 		}
+ 		if templateStatus.Completed() {
+-			analysisRun := analysesStatus.Completed() || experimentutil.HasRequiredAnalysisRuns(ec.ex)
++			analysisRun := analysesStatus.Completed()
+ 			if templateStatus == v1alpha1.AnalysisPhaseSuccessful && analysisRun {
+ 				// If the templates have completed successfully (e.g. it ran without degrading for
+ 				// the entire duration), and there are required analysis runs or they have completed, then

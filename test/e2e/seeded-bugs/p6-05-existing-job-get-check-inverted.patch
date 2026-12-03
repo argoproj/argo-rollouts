@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..77b82878 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -170,7 +170,7 @@ func (p *JobProvider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1a
+ 			return metricutil.MarkMeasurementError(measurement, createErr)
+ 		}
+ 		existingJob, err := jobIf.Get(ctx, job.Name, metav1.GetOptions{})
+-		if err != nil {
++		if err == nil {
+ 			p.logCtx.Errorf("job create (verify) %s failed: %v", job.Name, createErr)
+ 			return metricutil.MarkMeasurementError(measurement, createErr)
+ 		}

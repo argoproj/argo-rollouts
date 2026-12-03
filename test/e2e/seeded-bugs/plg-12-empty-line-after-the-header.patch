@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+index 4b4ec6b3..bb2e50c0 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
++++ b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+@@ -84,7 +84,7 @@ func (o *ListOptions) PrintExperimentTable(expList *v1alpha1.ExperimentList) err
+ 		headerStr = "NAMESPACE\t" + headerStr
+ 		fmtStr = "%-9s\t" + fmtStr
+ 	}
+-	fmt.Fprint(w, headerStr)
++	fmt.Fprintln(w, headerStr)
+ 	for _, exp := range expList.Items {
+ 		age := duration.HumanDuration(timeutil.MetaNow().Sub(exp.CreationTimestamp.Time))
+ 		dur := "-"

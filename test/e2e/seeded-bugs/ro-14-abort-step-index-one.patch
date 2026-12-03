@@ -1,0 +1,13 @@
+diff --git a/rollout/canary.go b/rollout/canary.go
+index bd88cb1c..efdecd63 100644
+--- a/rollout/canary.go
++++ b/rollout/canary.go
+@@ -364,7 +364,7 @@ func (c *rolloutContext) canaryStatus() (v1alpha1.RolloutStatus, error) {
+ 			if newStatus.StableRS == newStatus.CurrentPodHash {
+ 				newStatus.CurrentStepIndex = &stepCount
+ 			} else {
+-				newStatus.CurrentStepIndex = ptr.To[int32](0)
++				newStatus.CurrentStepIndex = ptr.To[int32](1)
+ 			}
+ 		}
+ 		return newStatus, nil

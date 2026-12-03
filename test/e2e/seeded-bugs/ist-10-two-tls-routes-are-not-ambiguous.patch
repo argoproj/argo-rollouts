@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..94909881 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1217,7 +1217,7 @@ func ValidateTlsRoutes(r *v1alpha1.Rollout, vsvcTLSRoutes []v1alpha1.TLSRoute, t
+ 			return err
+ 		}
+ 	}
+-	if len(vsvcTLSRoutes) == 0 && len(tlsRoutes) > 1 {
++	if len(vsvcTLSRoutes) == 0 && len(tlsRoutes) > 2 {
+ 		return fmt.Errorf("spec.tls[] should be set in VirtualService and it must have exactly one route when omitting spec.strategy.canary.trafficRouting.istio.virtualService.tlsRoutes")
+ 	}
+ 	return nil

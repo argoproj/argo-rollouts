@@ -83,6 +83,26 @@ type Controller struct {
 
 	metricServer   *metrics.MetricsServer
 	enqueueRollout func(obj any)
+
+	// getRollout reads a Rollout from the API server and patchService
+	// changes a Service with a JSON merge patch. They are the calls to the
+	// API server that a sync makes. They are fields so that the sync can be
+	// tested without a clientset.
+	getRollout   func(ctx context.Context, namespace, name string) (*v1alpha1.Rollout, error)
+	patchService func(ctx context.Context, namespace, name string, patch []byte) error
+}
+
+// rolloutsByServiceIndexers is the index the controller keeps of the Rollouts
+// in its cache: by the Services each of them names.
+func rolloutsByServiceIndexers() cache.Indexers {
+	return cache.Indexers{
+		serviceIndexName: func(obj any) (strings []string, e error) {
+			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
+				return serviceutil.GetRolloutServiceKeys(ro), nil
+			}
+			return []string{}, nil
+		},
+	}
 }
 
 // NewController returns a new service controller
@@ -102,14 +122,15 @@ func NewController(cfg ControllerConfig) *Controller {
 		metricServer:     cfg.MetricsServer,
 	}
 
-	kubectlutil.CheckErr(cfg.RolloutsInformer.Informer().AddIndexers(cache.Indexers{
-		serviceIndexName: func(obj any) (strings []string, e error) {
-			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
-				return serviceutil.GetRolloutServiceKeys(ro), nil
-			}
-			return []string{}, nil
-		},
-	}))
+	controller.getRollout = func(ctx context.Context, namespace, name string) (*v1alpha1.Rollout, error) {
+		return controller.argoprojclientset.ArgoprojV1alpha1().Rollouts(namespace).Get(ctx, name, metav1.GetOptions{})
+	}
+	controller.patchService = func(ctx context.Context, namespace, name string, patch []byte) error {
+		_, err := controller.kubeclientset.CoreV1().Services(namespace).Patch(ctx, name, patchtypes.MergePatchType, patch, metav1.PatchOptions{})
+		return err
+	}
+
+	kubectlutil.CheckErr(cfg.RolloutsInformer.Informer().AddIndexers(rolloutsByServiceIndexers()))
 
 	cfg.ServicesInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj any) {
@@ -165,14 +186,15 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	// Return early if the svc does not have a hash selector
-	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector {
-		return nil
-	}
-
 	// Handles case where the controller is not watching all Rollouts in the cluster due to instance-ids by making an
 	// API call to get Rollout and confirm it references the service.
 	rolloutName, hasManagedBy := serviceutil.HasManagedByAnnotation(svc)
+	// Return early if the svc has neither mark of a Rollout: no hash in its selector and no annotation that names
+	// one. A Service that has the annotation and has lost the hash is looked at: its Rollout is told, and puts
+	// the hash back.
+	if _, hasHashSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]; !hasHashSelector && !hasManagedBy {
+		return nil
+	}
 	logCtx := log.WithField(logutil.ServiceKey, svc.Name).WithField(logutil.NamespaceKey, svc.Namespace)
 	if rolloutName != "" {
 		logCtx = logCtx.WithField(logutil.RolloutKey, rolloutName)
@@ -180,7 +202,12 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 	logCtx.Infof("syncing service")
 
 	if hasManagedBy {
-		rollout, err := c.argoprojclientset.ArgoprojV1alpha1().Rollouts(svc.Namespace).Get(ctx, rolloutName, metav1.GetOptions{})
+		rollout, err := c.getRollout(ctx, svc.Namespace, rolloutName)
+		if err != nil && !errors.IsNotFound(err) {
+			// The read failed, so it is not known whether the Service is still the Rollout's. The Service
+			// is left alone, and the sync is tried again.
+			return err
+		}
 		if err == nil {
 			if serviceutil.CheckRolloutForService(rollout, svc) {
 				c.enqueueRollout(rollout)
@@ -204,7 +231,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 
 	patch := generateRemovePatch(svc)
 	if patch != "" {
-		_, err = c.kubeclientset.CoreV1().Services(svc.Namespace).Patch(ctx, svc.Name, patchtypes.MergePatchType, []byte(patch), metav1.PatchOptions{})
+		err = c.patchService(ctx, svc.Namespace, svc.Name, []byte(patch))
 		if err != nil {
 			if k8serrors.IsNotFound(err) {
 				return nil

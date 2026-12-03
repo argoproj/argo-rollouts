@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..ce5b87e5 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1701,7 +1701,7 @@ func (r *Reconciler) removeManagedRoutesFrom(istioVirtualService *unstructured.U
+ 
+ 	// First, remove any header/mirror routes created by SetHeaderRoute/SetMirrorRoute steps
+ 	modified = false
+-	if r.rollout.Spec.Strategy.Canary != nil && len(r.rollout.Spec.Strategy.Canary.Steps) > 0 {
++	if r.rollout.Spec.Strategy.Canary != nil && len(r.rollout.Spec.Strategy.Canary.Steps) > 1 {
+ 		for _, step := range r.rollout.Spec.Strategy.Canary.Steps {
+ 			if step.SetHeaderRoute != nil {
+ 				err := removeRoute(istioVirtualService, step.SetHeaderRoute.Name)

@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..6e00644e 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -149,7 +149,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 			// If service field nil but service exists, then delete it
+ 			// Code should not enter this path
+ 			svc := ec.templateServices[template.Name]
+-			ec.deleteTemplateService(svc, templateStatus, template.Name)
++			_ = svc
+ 		}
+ 
+ 		// add scaleDownDelaySeconds if replicas will be scaled down

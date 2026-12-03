@@ -1,0 +1,11 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/create/create.go b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+index d19f45a1..0f1e300b 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/create/create.go
++++ b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+@@ -388,5 +388,5 @@ func (c *CreateAnalysisRunOptions) ParseArgFlags() ([]v1alpha1.Argument, error)
+ 		}
+ 		args = append(args, arg)
+ 	}
+-	return args, nil
++	return nil, nil
+ }

@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..028b6897 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -379,7 +379,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 		}
+ 
+ 		if weightVerified != nil {
+-			if *weightVerified {
++			if !*weightVerified {
+ 				c.log.Infof("Desired weight (stepIdx: %s) %d verified", indexString, desiredWeight)
+ 			} else {
+ 				c.log.Infof("Desired weight (stepIdx: %s) %d not yet verified", indexString, desiredWeight)

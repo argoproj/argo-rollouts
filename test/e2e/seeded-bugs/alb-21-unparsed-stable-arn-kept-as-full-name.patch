@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..f7afb28a 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -428,7 +428,7 @@ func updateTargetGroupStatus(status *v1alpha1.ALBStatus, tg *aws.TargetGroupMeta
+ 		if tgArnParts := strings.Split(*tg.TargetGroupArn, "/"); len(tgArnParts) > 1 {
+ 			status.StableTargetGroup.FullName = strings.Join(tgArnParts[1:], "/")
+ 		} else {
+-			status.StableTargetGroup.FullName = ""
++			status.StableTargetGroup.FullName = *tg.TargetGroupArn
+ 			log.Errorf("error parsing stable target group arn: '%s'", *tg.TargetGroupArn)
+ 		}
+ 	}

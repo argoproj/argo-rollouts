@@ -1,0 +1,22 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..e87fbb33 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -677,7 +677,7 @@ func (ec *experimentContext) newAnalysisRun(analysis v1alpha1.ExperimentAnalysis
+ 		}
+ 		if analysisRunMetadata != nil {
+ 			for k, v := range analysisRunMetadata.Labels {
+-				runLabels[k] = v
++				runLabels[v] = k
+ 			}
+ 			for k, v := range analysisRunMetadata.Annotations {
+ 				runAnnotations[k] = v
+@@ -705,7 +705,7 @@ func (ec *experimentContext) newAnalysisRun(analysis v1alpha1.ExperimentAnalysis
+ 		}
+ 		if analysisRunMetadata != nil {
+ 			for k, v := range analysisRunMetadata.Labels {
+-				runLabels[k] = v
++				runLabels[v] = k
+ 			}
+ 			for k, v := range analysisRunMetadata.Annotations {
+ 				runAnnotations[k] = v

@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..d71851ba 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -46,7 +46,7 @@ type trafficRouter struct {
+ // which they are built and in which a pass calls them: Istio, Nginx, ALB, SMI, Ambassador, App Mesh, Traefik and
+ // APISIX, and after them the plugins, in the order in which their map is walked.
+ func trafficRoutersOf(trafficRouting *v1alpha1.RolloutTrafficRouting) []trafficRouter {
+-	if trafficRouting == nil {
++	if trafficRouting != nil {
+ 		return nil
+ 	}
+ 	var routers []trafficRouter

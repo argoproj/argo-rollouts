@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..3ae208a6 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -346,7 +346,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 			}
+ 		}
+ 
+-		err = reconciler.UpdateHash(canaryHash, stableHash, weightDestinations...)
++		err = reconciler.UpdateHash(stableHash, canaryHash, weightDestinations...)
+ 		if err != nil {
+ 			return err
+ 		}

@@ -1,0 +1,11 @@
+rollout/pause.go
+  156       1 stmt  TestCanaryRolloutScaleWhilePaused
+rollout/service.go
+  58-60     1 stmt  TestAdoptReplicaSet, TestBlueGreenCompletedRolloutRestart, TestBlueGreenCreatesReplicaSet and 11 more
+rollout/sync.go
+  212-214   1 stmt  TestGetPreviewAndActiveServices
+rollout/templateref.go
+  107-110   3 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+  110-112   1 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+  113-115   3 stmt  TestRequeueReferencedRollouts, TestRequeueReferencedRollouts_InvalidMeta, TestResolveNotRef and 7 more
+the old tests execute 1559 blocks (2572 statements); 6 blocks (10 statements) of those are executed by none of the new profiles

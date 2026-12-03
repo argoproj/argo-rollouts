@@ -1,0 +1,13 @@
+diff --git a/rollout/canary.go b/rollout/canary.go
+index bd88cb1c..4277d737 100644
+--- a/rollout/canary.go
++++ b/rollout/canary.go
+@@ -356,7 +356,7 @@ func (c *rolloutContext) canaryStatus() (v1alpha1.RolloutStatus, error) {
+ 		if err != nil {
+ 			return newStatus, err
+ 		}
+-		return newStatus, nil
++		_ = 0
+ 	}
+ 
+ 	if c.pauseContext.IsAborted() {

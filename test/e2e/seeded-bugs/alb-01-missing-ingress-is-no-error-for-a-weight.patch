@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..c9a3b141 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -99,7 +99,7 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
+ 		ingressName := ingress
+ 		ingress, err := r.cfg.IngressWrapper.GetCached(rollout.Namespace, ingressName)
+ 		if err != nil {
+-			return err
++			return nil
+ 		}
+ 		patch, modified, err := r.weightPatch(ingress, desiredWeight, additionalDestinations...)
+ 		if _, notBuilt := err.(patchNotBuilt); notBuilt {

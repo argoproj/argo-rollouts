@@ -1,0 +1,13 @@
+diff --git a/utils/replicaset/replicaset.go b/utils/replicaset/replicaset.go
+index 9f19e0d2..c3d5c37c 100644
+--- a/utils/replicaset/replicaset.go
++++ b/utils/replicaset/replicaset.go
+@@ -648,7 +648,7 @@ func GetTimeRemainingBeforeScaleDownDeadline(rs *appsv1.ReplicaSet) (*time.Durat
+ // GetPodsOwnedByReplicaSet returns a list of pods owned by the given replicaset
+ func GetPodsOwnedByReplicaSet(ctx context.Context, client kubernetes.Interface, rs *appsv1.ReplicaSet) ([]*corev1.Pod, error) {
+ 	pods, err := client.CoreV1().Pods(rs.Namespace).List(ctx, metav1.ListOptions{
+-		LabelSelector: metav1.FormatLabelSelector(rs.Spec.Selector),
++		FieldSelector: metav1.FormatLabelSelector(rs.Spec.Selector),
+ 	})
+ 	if err != nil {
+ 		return nil, err

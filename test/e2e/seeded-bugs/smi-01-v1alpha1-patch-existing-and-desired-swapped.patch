@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/smi/smi.go b/rollout/trafficrouting/smi/smi.go
+index 7454006f..670dab36 100644
+--- a/rollout/trafficrouting/smi/smi.go
++++ b/rollout/trafficrouting/smi/smi.go
+@@ -76,7 +76,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
+ 			_, err := r.cfg.Client.SplitV1alpha1().TrafficSplits(r.cfg.Rollout.Namespace).Create(ctx, ts.ts1, metav1.CreateOptions{})
+ 			return err
+ 		}
+-		r.patchTrafficSplit = func(existing VersionedTrafficSplits, desired VersionedTrafficSplits) error {
++		r.patchTrafficSplit = func(desired VersionedTrafficSplits, existing VersionedTrafficSplits) error {
+ 			patch, modified, err := trafficSplitPatchV1Alpha1(existing.ts1, desired.ts1)
+ 			if err != nil {
+ 				panic(err)

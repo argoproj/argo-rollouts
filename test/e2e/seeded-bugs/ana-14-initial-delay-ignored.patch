@@ -1,0 +1,13 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..4c8a9728 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -235,7 +235,7 @@ func generateMetricTasks(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Metric) [
+ 					logCtx.Warnf("failed to parse duration: %v", err)
+ 					continue
+ 				}
+-				if run.Status.StartedAt.Add(duration).After(timeutil.Now()) {
++				if run.Status.StartedAt.Add(duration).Before(run.Status.StartedAt.Time) {
+ 					logCtx.Infof("Waiting until start delay duration passes")
+ 					continue
+ 				}

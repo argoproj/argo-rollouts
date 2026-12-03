@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/pod_info.go b/pkg/kubectl-argo-rollouts/info/pod_info.go
+index 88ce420d..4305027e 100644
+--- a/pkg/kubectl-argo-rollouts/info/pod_info.go
++++ b/pkg/kubectl-argo-rollouts/info/pod_info.go
+@@ -55,7 +55,7 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
+ 	}
+ 	restarts := 0
+ 	rs := make(map[string]bool, len(pod.Spec.InitContainers))
+-	for _, c := range pod.Spec.InitContainers {
++	for _, c := range pod.Spec.Containers {
+ 		p := c.RestartPolicy
+ 		rs[c.Name] = p != nil && *p == corev1.ContainerRestartPolicyAlways
+ 	}

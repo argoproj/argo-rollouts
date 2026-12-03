@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/argoproj/argo-rollouts/experiments"
@@ -27,7 +28,7 @@ type Then struct {
 }
 
 func (t *Then) Assert(assertFunc func(t *Then)) *Then {
-	assertFunc(t)
+	t.guard(func() { assertFunc(t) })
 	return t
 }
 
@@ -36,7 +37,7 @@ type RolloutExpectation func(*rov1.Rollout) bool
 func (t *Then) ExpectRollout(expectation string, expectFunc RolloutExpectation) *Then {
 	ro, err := t.rolloutClient.ArgoprojV1alpha1().Rollouts(t.namespace).Get(t.Context, t.rollout.GetName(), metav1.GetOptions{})
 	t.CheckError(err)
-	if !expectFunc(ro) {
+	if !t.guardBool(func() bool { return expectFunc(ro) }) {
 		t.log.Errorf("Rollout expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -99,7 +100,7 @@ func (t *Then) ExpectPods(expectation string, expectFunc PodExpectation) *Then {
 	t.CheckError(err)
 	pods, err := t.kubeClient.CoreV1().Pods(t.namespace).List(t.Context, metav1.ListOptions{LabelSelector: selector.String()})
 	t.CheckError(err)
-	if !expectFunc(pods) {
+	if !t.guardBool(func() bool { return expectFunc(pods) }) {
 		t.log.Errorf("Pod expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -110,7 +111,7 @@ func (t *Then) ExpectPods(expectation string, expectFunc PodExpectation) *Then {
 func (t *Then) ExpectRevisionPods(expectation string, revision string, expectFunc PodExpectation) *Then {
 	t.t.Helper()
 	pods := t.GetPodsByRevision(revision)
-	if !expectFunc(pods) {
+	if !t.guardBool(func() bool { return expectFunc(pods) }) {
 		t.log.Errorf("Pod expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -164,7 +165,7 @@ func (t *Then) ExpectRS(expectation string, name string, expectFunc ReplicasetEx
 	rs, err := t.kubeClient.AppsV1().ReplicaSets(t.namespace).Get(t.Context, name, metav1.GetOptions{})
 	// List(t.Context, metav1.ListOptions{LabelSelector: selector.String()})
 	t.CheckError(err)
-	if !expectFunc(rs) {
+	if !t.guardBool(func() bool { return expectFunc(rs) }) {
 		t.log.Errorf("rs expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -202,7 +203,7 @@ func (t *Then) ExpectReplicaSets(expectation string, expectFunc ReplicaSetExpect
 	t.CheckError(err)
 	replicasets, err := t.kubeClient.AppsV1().ReplicaSets(t.namespace).List(t.Context, metav1.ListOptions{LabelSelector: selector.String()})
 	t.CheckError(err)
-	if !expectFunc(replicasets) {
+	if !t.guardBool(func() bool { return expectFunc(replicasets) }) {
 		t.log.Errorf("Replicaset expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -216,7 +217,7 @@ func (t *Then) ExpectExperimentTemplateReplicaSet(expectation string, experiment
 	ex, err := t.rolloutClient.ArgoprojV1alpha1().Experiments(t.namespace).Get(t.Context, experiment, metav1.GetOptions{})
 	t.CheckError(err)
 	rs := t.GetReplicaSetFromExperiment(ex, template)
-	if !expectFunc(rs) {
+	if !t.guardBool(func() bool { return expectFunc(rs) }) {
 		t.log.Errorf("Experiment template replicaset '%s' expectation '%s' failed", rs.Name, expectation)
 		t.t.FailNow()
 	}
@@ -282,7 +283,7 @@ type AnalysisRunExpectation func(*rov1.AnalysisRun) bool
 func (t *Then) ExpectAnalysisRuns(expectation string, expectFunc AnalysisRunListExpectation) *Then {
 	t.t.Helper()
 	aruns := t.GetRolloutAnalysisRuns()
-	if !expectFunc(&aruns) {
+	if !t.guardBool(func() bool { return expectFunc(&aruns) }) {
 		t.log.Errorf("AnalysisRun expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -300,7 +301,7 @@ func (t *Then) ExpectAnalysisRunCount(expectedCount int) *Then {
 func (t *Then) ExpectBackgroundAnalysisRun(expectation string, expectFunc AnalysisRunExpectation) *Then {
 	t.t.Helper()
 	bgArun := t.GetBackgroundAnalysisRun()
-	if !expectFunc(bgArun) {
+	if !t.guardBool(func() bool { return expectFunc(bgArun) }) {
 		t.log.Errorf("Background AnalysisRun expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -320,7 +321,7 @@ func (t *Then) ExpectBackgroundAnalysisRunPhase(phase string) *Then {
 func (t *Then) ExpectInlineAnalysisRun(expectation string, expectFunc AnalysisRunExpectation) *Then {
 	t.t.Helper()
 	bgArun := t.GetInlineAnalysisRun()
-	if !expectFunc(bgArun) {
+	if !t.guardBool(func() bool { return expectFunc(bgArun) }) {
 		t.log.Errorf("Inline AnalysisRun expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -446,7 +447,7 @@ func (t *Then) ExpectExperimentServices(expectation string, experiment string, e
 		err = experiments.GetServiceForExperiment(ex, newSvc, templateToService)
 		t.CheckError(err)
 	}
-	if !expectFunc(templateToService) {
+	if !t.guardBool(func() bool { return expectFunc(templateToService) }) {
 		t.log.Errorf("Experiment expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -468,7 +469,7 @@ func (t *Then) ExpectExperimentServiceCount(experimentName string, expectedCount
 
 func (t *Then) ExpectExperiments(expectation string, expectFunc ExperimentListExpectation) *Then {
 	exps := t.GetRolloutExperiments()
-	if !expectFunc(&exps) {
+	if !t.guardBool(func() bool { return expectFunc(&exps) }) {
 		t.log.Errorf("Experiment expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -484,7 +485,7 @@ func (t *Then) ExpectExperimentCount(expectedCount int) *Then {
 
 func (t *Then) ExpectExperimentByRevision(expectation string, revision string, expectFunc ExperimentExpectation) *Then {
 	exp := t.GetExperimentByRevision(revision)
-	if !expectFunc(exp) {
+	if !t.guardBool(func() bool { return expectFunc(exp) }) {
 		t.log.Errorf("Experiment expectation '%s' failed", expectation)
 		t.t.FailNow()
 	}
@@ -500,9 +501,19 @@ func (t *Then) ExpectExperimentByRevisionPhase(revision string, phase string) *T
 	)
 }
 
+// ExpectRolloutEvents asserts the reasons of the events of the Rollout, in
+// their order. The controller writes an event after the change it is about,
+// and the test gets it through a watch, so the last events of the list can
+// be a moment behind the state the test waited for: the list is read again,
+// for up to ten seconds, until it is the expected one. What is compared in
+// the end is the last list that was read.
 func (t *Then) ExpectRolloutEvents(reasons []string) *Then {
 	t.t.Helper()
 	eventReasons := t.GetRolloutEventReasons()
+	for start := time.Now(); !reflect.DeepEqual(reasons, eventReasons) && time.Since(start) < 10*time.Second; {
+		time.Sleep(250 * time.Millisecond)
+		eventReasons = t.GetRolloutEventReasons()
+	}
 	assert.Equal(t.Common.t, reasons, eventReasons)
 	return t
 }
@@ -552,6 +563,73 @@ func (t *Then) ExpectDeploymentReplicasCount(expectation string, deploymentName 
 		t.t.FailNow()
 	}
 
+	return t
+}
+
+// controllerSettleTime is how long the controller has to go without a write
+// before ExpectControllerQuiet starts to count. Events are writes too, and the
+// controller sends them from a queue of their own, through the same rate
+// limiter as its other writes: one can arrive a while after the write it
+// belongs to.
+const controllerSettleTime = 5 * time.Second
+
+// ExpectControllerQuiet fails the test if the controller writes anything to
+// the API server in the test's namespace for the given time. Before the time
+// starts, it lets the controller finish what it is doing: it waits until the
+// controller has made no write for five seconds, and fails the test if that
+// does not happen within E2E_WAIT_TIMEOUT.
+//
+// It cannot tell a quiet controller from one whose writes are not seen. A
+// test should first make sure that ControllerWrites is not empty.
+//
+// It needs the controller inside the test binary and skips the test without.
+func (t *Then) ExpectControllerQuiet(d time.Duration) *Then {
+	t.t.Helper()
+	RequireInProcessController(t.t)
+	t.waitForControllerQuiet(controllerSettleTime)
+
+	calls := inProcess.calls
+	before := len(calls.writesIn(t.namespace))
+	t.log.Infof("Expecting no writes by the controller for %v", d)
+	time.Sleep(d)
+	writes := calls.writesIn(t.namespace)[before:]
+	if len(writes) > 0 {
+		lines := make([]string, 0, len(writes))
+		for _, w := range writes {
+			lines = append(lines, w.String())
+		}
+		t.t.Fatalf("the controller made %d writes in %s although nothing changed:\n%s",
+			len(writes), t.namespace, strings.Join(lines, "\n"))
+	}
+	t.log.Infof("The controller made no writes for %v", d)
+	return t
+}
+
+// ExpectNoControllerWritesSince fails the test if the controller makes, or
+// has made, a write to the API server in the test's namespace after the
+// first count writes that ControllerWrites returned. It watches for d.
+//
+// Take the count, then do what gives the controller a reason to reconcile,
+// then call this: it is the check that a reconcile had nothing to write.
+// ExpectControllerQuiet lets the controller settle first, so it misses a
+// write that is made once and not again.
+//
+// It needs the controller inside the test binary and skips the test without.
+func (t *Then) ExpectNoControllerWritesSince(count int, d time.Duration) *Then {
+	t.t.Helper()
+	RequireInProcessController(t.t)
+	t.log.Infof("Expecting no writes by the controller for %v", d)
+	time.Sleep(d)
+	writes := inProcess.calls.writesIn(t.namespace)
+	if len(writes) > count {
+		lines := make([]string, 0, len(writes)-count)
+		for _, w := range writes[count:] {
+			lines = append(lines, w.String())
+		}
+		t.t.Fatalf("the controller made %d writes in %s although it had nothing to do:\n%s",
+			len(lines), t.namespace, strings.Join(lines, "\n"))
+	}
+	t.log.Infof("The controller made no writes for %v", d)
 	return t
 }
 

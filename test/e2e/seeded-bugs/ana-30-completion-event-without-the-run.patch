@@ -1,0 +1,14 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..1192454a 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -190,7 +190,8 @@ func (c *Controller) recordAnalysisRunCompletionEvent(run *v1alpha1.AnalysisRun)
+ 	case v1alpha1.AnalysisPhaseError, v1alpha1.AnalysisPhaseFailed:
+ 		eventType = corev1.EventTypeWarning
+ 	}
+-	c.recorder.Eventf(run, record.EventOptions{EventType: eventType, EventReason: "AnalysisRun" + string(run.Status.Phase)}, "Analysis Completed. Result: %s", run.Status.Phase)
++	var none *v1alpha1.AnalysisRun
++	c.recorder.Eventf(none, record.EventOptions{EventType: eventType, EventReason: "AnalysisRun" + string(run.Status.Phase)}, "Analysis Completed. Result: %s", run.Status.Phase)
+ }
+ 
+ // generateMetricTasks generates a list of metrics tasks needed to be measured as part of this

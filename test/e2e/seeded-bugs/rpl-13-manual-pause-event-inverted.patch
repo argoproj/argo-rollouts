@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..82783092 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -509,7 +509,7 @@ func (r *RolloutPluginReconciler) reconcile(ctx context.Context, rolloutPlugin *
+ 		}
+ 	} else if rolloutPlugin.Spec.Paused {
+ 		// Check if spec.paused is set (manual pause)
+-		if newStatus.Phase != v1alpha1.RolloutPluginPhasePaused {
++		if newStatus.Phase == v1alpha1.RolloutPluginPhasePaused {
+ 			logCtx.Info("Rollout manually paused by user")
+ 
+ 			// Record pause event

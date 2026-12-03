@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/suite"
+	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -24,21 +24,16 @@ import (
 	"github.com/argoproj/argo-rollouts/test/fixtures"
 )
 
-type FunctionalSuite struct {
-	fixtures.E2ESuite
-}
-
-func TestFunctionalSuite(t *testing.T) {
-	suite.Run(t, new(FunctionalSuite))
-}
-
-func (s *FunctionalSuite) SetupSuite() {
-	s.E2ESuite.SetupSuite()
+// newFunctionalTest sets up one test. It does what FunctionalSuite.SetupSuite did once for the whole suite.
+func newFunctionalTest(t *testing.T) *fixtures.Test {
+	s := fixtures.New(t)
 	// shared analysis templates for suite
 	s.ApplyManifests("@functional/analysistemplate-sleep-job.yaml")
+	return s
 }
 
-func (s *FunctionalSuite) TestRolloutAbortRetryPromote() {
+func TestRolloutAbortRetryPromote(t *testing.T) {
+	s := newFunctionalTest(t)
 	ctx, cancel := context.WithCancel(context.TODO())
 	defer cancel()
 	s.Given().
@@ -53,7 +48,7 @@ spec:
     canary: 
       steps:
       - setWeight: 50
-      - pause: {duration: 3s}
+      - pause: {duration: 15s}
   selector:
     matchLabels:
       app: abort-retry-promote
@@ -81,11 +76,17 @@ spec:
 		WaitForRolloutStatus("Degraded").
 		RetryRollout().
 		WaitForRolloutStatus("Paused").
+		// The Rollout can say Paused before the pod of revision 2 is back, and
+		// its pause runs from then; see test/e2e/body-exceptions.yaml.
+		WaitFor("the ReplicaSet of revision 2 to have caught up and to have its pod", func(w *fixtures.When) bool {
+			rs := w.GetReplicaSetByRevision("2")
+			return rs.Status.ObservedGeneration == rs.Generation && rs.Status.AvailableReplicas == 1 && w.LivePodsOfReplicaSet(rs.Name) == 1
+		}).
 		Then().
 		ExpectRevisionPodCount("1", 1).
 		ExpectRevisionPodCount("2", 1).
 		When().
-		WaitForRolloutStatus("Healthy"). // will auto-promote after `pause: {duration: 3s}` step
+		WaitForRolloutStatus("Healthy"). // will auto-promote after `pause: {duration: 15s}` step
 		Then().
 		ExpectRevisionPodCount("1", 0).
 		ExpectRevisionPodCount("2", 1).
@@ -107,7 +108,7 @@ spec:
 			"ScalingReplicaSet",      // Scaled up ReplicaSet abort-retry-promote-75dcb5ddd6 (revision 2) from 0 to 1
 			"RolloutStepCompleted",   // Rollout step 1/2 completed (setWeight: 50)
 			"RolloutPaused",          // Rollout is paused (CanaryPauseStep)
-			"RolloutStepCompleted",   // Rollout step 2/2 completed (pause: 3s)
+			"RolloutStepCompleted",   // Rollout step 2/2 completed (pause: 15s)
 			"RolloutResumed",         // Rollout is resumed
 			"ScalingReplicaSet",      // Scaled down ReplicaSet abort-retry-promote-698fbfb9dc (revision 1) from 1 to 0
 			"RolloutCompleted",       // Rollout completed update to revision 2 (75dcb5ddd6): Completed all 2 canary steps
@@ -118,7 +119,8 @@ spec:
 // 1. at a pause step with duration
 // 2. in the middle of analysis
 // 3. full promotion after abort
-func (s *FunctionalSuite) TestCanaryPromoteFull() {
+func TestCanaryPromoteFull(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 apiVersion: argoproj.io/v1alpha1
@@ -189,7 +191,8 @@ spec:
 }
 
 // TestBlueGreenPromoteFull verifies behavior when performing full promotion with a blue-green strategy
-func (s *FunctionalSuite) TestBlueGreenPromoteFull() {
+func TestBlueGreenPromoteFull(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("bluegreen-promote-full-active", "bluegreen-promote-full")).
 		RolloutObjects(`
@@ -233,6 +236,7 @@ spec:
 		WaitForRolloutStatus("Healthy").
 		UpdateSpec().
 		Sleep(5 * time.Second).
+		WaitForPrePromotionAnalysisRun().
 		WaitForPrePromotionAnalysisRunPhase("Running").
 		PromoteRolloutFull().
 		WaitForRolloutStatus("Healthy").
@@ -240,7 +244,9 @@ spec:
 		ExpectAnalysisRunCount(1)
 }
 
-func (s *FunctionalSuite) TestRolloutRestart() {
+func TestRolloutRestart(t *testing.T) {
+	s := newFunctionalTest(t)
+	fewestReady := int32(4)
 	s.Given().
 		HealthyRollout(`
 ---
@@ -284,13 +290,24 @@ spec:
 		WaitForRolloutStatus("Paused").
 		Sleep(time.Second). // need to sleep so that clock will advanced past pod creationTimestamp
 		RestartRollout().
-		Sleep(2*time.Second).
-		Then().
-		ExpectReplicaCounts(4, 4, 1, 1, 1)
+		// The counts that used to be read two seconds after the restart: all
+		// four pods are there, one of them of the new revision, and one is
+		// ready. New pods take five seconds to get ready, so the state lasts.
+		WaitFor("three pods to be restarting and one to be left ready", func(w *fixtures.When) bool {
+			status := w.GetRollout().Status
+			if status.ReadyReplicas < fewestReady {
+				fewestReady = status.ReadyReplicas
+			}
+			return status.Replicas == 4 && status.UpdatedReplicas == 1 && status.ReadyReplicas == 1 && status.AvailableReplicas == 1
+		})
+	// A restart that took all four pods at once would also pass through one
+	// ready pod, on its way back up from none.
+	assert.EqualValues(t, 1, fewestReady, "the restart left fewer pods ready than maxUnavailable allows")
 }
 
 // Test which verifies pod restart honors PodDisruptionBudget
-func (s *FunctionalSuite) TestRolloutPDBRestart() {
+func TestRolloutPDBRestart(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 ---
@@ -353,7 +370,8 @@ spec:
 }
 
 // Test which verifies an array named 'items' is deployable. Example test is in the 'volumes' spec
-func (s *FunctionalSuite) TestRolloutPodVolumesItemsSpec() {
+func TestRolloutPodVolumesItemsSpec(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 ---
@@ -420,19 +438,22 @@ spec:
 `)
 }
 
-func (s *FunctionalSuite) TestMalformedRollout() {
+func TestMalformedRollout(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`@expectedfailures/malformed-rollout.yaml`)
 }
 
-func (s *FunctionalSuite) TestMalformedRolloutEphemeralCtr() {
+func TestMalformedRolloutEphemeralCtr(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`@expectedfailures/malformed-rollout-ephemeral.yaml`)
 }
 
 // TestContainerResourceFormats verifies resource requests are accepted in multiple formats and not
 // rejected by validation
-func (s *FunctionalSuite) TestContainerResourceFormats() {
+func TestContainerResourceFormats(t *testing.T) {
+	s := newFunctionalTest(t)
 	millicore, _ := resource.ParseQuantity("1m")
 	podsHaveCorrectCPU := func(pods *corev1.PodList) bool {
 		return pods.Items[0].Spec.Containers[0].Resources.Requests.Cpu().Equal(millicore)
@@ -480,7 +501,8 @@ spec:
 
 // TestRolloutGoodToBadUpdate updates a healthy rollout to a bad image and verifies it honors maxSurge, maxUnavailable
 // It then updates it to a second bad image, and verifies it balances between revision 1 and revision 3.
-func (s *FunctionalSuite) TestRolloutGoodToBadUpdate() {
+func TestRolloutGoodToBadUpdate(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 apiVersion: argoproj.io/v1alpha1
@@ -538,7 +560,8 @@ spec:
 
 // TestRolloutBadToGoodUpdate deploys a rollout which crashes, then updates it to a working image
 // and verifies it is able to eventually make progress
-func (s *FunctionalSuite) TestRolloutBadToGoodUpdate() {
+func TestRolloutBadToGoodUpdate(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -587,7 +610,8 @@ spec:
 
 // TestRolloutBadToBadUpdate deploys a rollout which crashes, then updates it to another bad
 // image that crashes, and verifies it still honors maxSurge/maxUnavailable.
-func (s *FunctionalSuite) TestRolloutBadToBadUpdate() {
+func TestRolloutBadToBadUpdate(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -636,7 +660,8 @@ spec:
 
 // TestRolloutBadToGoodSetWeightUpdate deploys a rollout which crashes, then updates it to a working
 // image with a canary weight of 50%
-func (s *FunctionalSuite) TestRolloutBadToGoodSetWeightUpdate() {
+func TestRolloutBadToGoodSetWeightUpdate(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -687,7 +712,8 @@ spec:
 }
 
 // TestBlueGreenUpdate
-func (s *FunctionalSuite) TestBlueGreenUpdate() {
+func TestBlueGreenUpdate(t *testing.T) {
+	s := newFunctionalTest(t)
 	ctx, cancel := context.WithCancel(context.TODO())
 	defer cancel()
 	s.Given().
@@ -723,7 +749,8 @@ func (s *FunctionalSuite) TestBlueGreenUpdate() {
 }
 
 // TestBlueGreenToCanary tests behavior when migrating from bluegreen to canary
-func (s *FunctionalSuite) TestBlueGreenToCanary() {
+func TestBlueGreenToCanary(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("bluegreen-to-canary", "bluegreen-to-canary")).
 		HealthyRollout(`
@@ -777,7 +804,8 @@ spec:
 // TestCanaryToBlueGreen tests behavior when migrating from a traffic routed canary to bluegreen.
 // The ReplicaSet that was stable under canary must be scaled down once bluegreen promotes a new
 // one (https://github.com/argoproj/argo-rollouts/issues/4223).
-func (s *FunctionalSuite) TestCanaryToBlueGreen() {
+func TestCanaryToBlueGreen(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("canary-to-bluegreen", "canary-to-bluegreen")).
 		RolloutObjects(newService("canary-to-bluegreen-canary", "canary-to-bluegreen")).
@@ -856,7 +884,8 @@ spec:
 }
 
 // TestFixInvalidSpec verifies we recover from an InvalidSpec after applying
-func (s *FunctionalSuite) TestFixInvalidSpec() {
+func TestFixInvalidSpec(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -912,7 +941,8 @@ spec:
 }
 
 // TestBlueGreenScaleDownDelay verifies the scaleDownDelay feature
-func (s *FunctionalSuite) TestBlueGreenScaleDownDelay() {
+func TestBlueGreenScaleDownDelay(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("bluegreen-scaledowndelay-active", "bluegreen-scaledowndelay")).
 		RolloutObjects(`
@@ -960,7 +990,9 @@ spec:
 		UpdateSpec().
 		WaitForRolloutStatus("Progressing").
 		WaitForRolloutStatus("Healthy").
-		Sleep(time.Second).
+		// The status has the pod of revision 1 until the reconcile after the
+		// one that scaled it down.
+		WaitFor("the status to have three pods", func(w *fixtures.When) bool { return w.GetRollout().Status.Replicas == 3 }).
 		Then().
 		ExpectRevisionPodCount("4", 1).
 		ExpectRevisionPodCount("3", 1).
@@ -974,7 +1006,7 @@ spec:
   strategy:
     blueGreen:
       scaleDownDelayRevisionLimit: 1`).
-		Sleep(time.Second).
+		WaitFor("the status to have two pods", func(w *fixtures.When) bool { return w.GetRollout().Status.Replicas == 2 }).
 		Then().
 		ExpectRevisionPodCount("4", 1).
 		ExpectRevisionPodCount("3", 1).
@@ -984,7 +1016,8 @@ spec:
 }
 
 // TestBlueGreenAbortExceedProgressDeadline verifies the AbortExceedProgressDeadline feature
-func (s *FunctionalSuite) TestBlueGreenExceedProgressDeadlineAbort() {
+func TestBlueGreenExceedProgressDeadlineAbort(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("bluegreen-scaledowndelay-active", "bluegreen-scaledowndelay")).
 		RolloutObjects(`
@@ -1055,7 +1088,8 @@ spec:
 }
 
 // TestBlueGreenScaleDownOnAbort verifies the scaleDownOnAbort feature
-func (s *FunctionalSuite) TestBlueGreenScaleDownOnAbort() {
+func TestBlueGreenScaleDownOnAbort(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(newService("bluegreen-preview-replicas-active", "bluegreen-preview-replicas")).
 		RolloutObjects(newService("bluegreen-preview-replicas-preview", "bluegreen-preview-replicas")).
@@ -1106,7 +1140,8 @@ spec:
 		ExpectRevisionPodCount("2", 0)
 }
 
-func (s *FunctionalSuite) TestKubectlWaitForPaused() {
+func TestKubectlWaitForPaused(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 kind: Service
@@ -1150,7 +1185,7 @@ spec:
 		UpdateSpec().
 		Then().
 		ExpectRollout("Paused=True", func(r *v1alpha1.Rollout) bool {
-			cmd := exec.Command("kubectl", "wait", "--for=condition=Paused", fmt.Sprintf("rollout/%s", r.Name))
+			cmd := exec.Command("kubectl", "wait", "-n", r.Namespace, "--for=condition=Paused", fmt.Sprintf("rollout/%s", r.Name))
 			out, err := cmd.CombinedOutput()
 			return err == nil && strings.Contains(string(out), fmt.Sprintf("rollout.argoproj.io/%s condition met", r.Name))
 		}).
@@ -1160,7 +1195,7 @@ spec:
 		PromoteRollout().
 		Then().
 		ExpectRollout("Paused=False", func(r *v1alpha1.Rollout) bool {
-			cmd := exec.Command("kubectl", "wait", "--for=condition=Paused=False", fmt.Sprintf("rollout/%s", r.Name))
+			cmd := exec.Command("kubectl", "wait", "-n", r.Namespace, "--for=condition=Paused=False", fmt.Sprintf("rollout/%s", r.Name))
 			out, err := cmd.CombinedOutput()
 			return err == nil && strings.Contains(string(out), fmt.Sprintf("rollout.argoproj.io/%s condition met", r.Name))
 		}).
@@ -1168,7 +1203,8 @@ spec:
 		ExpectActiveRevision("2")
 }
 
-func (s *FunctionalSuite) TestCompleteRolloutRestart() {
+func TestCompleteRolloutRestart(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 apiVersion: argoproj.io/v1alpha1
@@ -1205,7 +1241,8 @@ spec:
 		WatchRolloutStatus("Healthy")
 }
 
-func (s *FunctionalSuite) TestKubectlWaitForCompleted() {
+func TestKubectlWaitForCompleted(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 kind: Service
@@ -1256,21 +1293,22 @@ spec:
 		UpdateSpec().
 		Then().
 		ExpectRollout("Healthy=False", func(r *v1alpha1.Rollout) bool {
-			cmd := exec.Command("kubectl", "wait", "--for=condition=Healthy=False", fmt.Sprintf("rollout/%s", r.Name))
+			cmd := exec.Command("kubectl", "wait", "-n", r.Namespace, "--for=condition=Healthy=False", fmt.Sprintf("rollout/%s", r.Name))
 			out, err := cmd.CombinedOutput()
 			return err == nil && strings.Contains(string(out), fmt.Sprintf("rollout.argoproj.io/%s condition met", r.Name))
 		}).
 		ExpectRolloutStatus("Progressing").
 		ExpectActiveRevision("1").
 		ExpectRollout("Healthy=True", func(r *v1alpha1.Rollout) bool {
-			cmd := exec.Command("kubectl", "wait", "--for=condition=Healthy=True", fmt.Sprintf("rollout/%s", r.Name))
+			cmd := exec.Command("kubectl", "wait", "-n", r.Namespace, "--for=condition=Healthy=True", fmt.Sprintf("rollout/%s", r.Name))
 			out, err := cmd.CombinedOutput()
 			return err == nil && strings.Contains(string(out), fmt.Sprintf("rollout.argoproj.io/%s condition met", r.Name))
 		}).
 		ExpectActiveRevision("2")
 }
 
-func (s *FunctionalSuite) TestWorkloadRefTemplate() {
+func TestWorkloadRefTemplate(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 ---
@@ -1324,7 +1362,8 @@ spec:
 		})
 }
 
-func (s *FunctionalSuite) TestWorkloadRef() {
+func TestWorkloadRef(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1483,13 +1522,15 @@ spec:
 }
 
 // TestControllerMetrics is a basic test to verify prometheus /metrics endpoint is functional
-func (s *FunctionalSuite) TestControllerMetrics() {
+func TestControllerMetrics(t *testing.T) {
+	s := newFunctionalTest(t)
 	resp, err := http.Get(fmt.Sprintf("http://localhost:%d/metrics", controller.DefaultMetricsPort))
-	assert.NoError(s.T(), err)
+	require.NoError(s.T(), err)
 	assert.Equal(s.T(), http.StatusOK, resp.StatusCode)
 }
 
-func (s *FunctionalSuite) TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds() {
+func TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds(t *testing.T) {
+	s := newFunctionalTest(t)
 	(s.Given().
 		HealthyRollout(`
 apiVersion: argoproj.io/v1alpha1
@@ -1498,7 +1539,7 @@ metadata:
   name: rollout-canary
 spec:
   replicas: 3
-  progressDeadlineSeconds: 5
+  progressDeadlineSeconds: 20
   selector:
     matchLabels:
       app: rollout-canary
@@ -1530,7 +1571,8 @@ spec:
 		ExpectRolloutStatus("Healthy"))
 }
 
-func (s *FunctionalSuite) TestScaleDownOnSuccess() {
+func TestScaleDownOnSuccess(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1585,7 +1627,8 @@ spec:
 		ExpectDeploymentReplicasCount("The deployment has been scaled to 0 replicas", "rollout-ref-deployment", 0)
 }
 
-func (s *FunctionalSuite) TestScaleDownProgressively() {
+func TestScaleDownProgressively(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1642,7 +1685,8 @@ spec:
 
 // TestScaleDownProgressivelyCompleted verifies that deployment stays at 0 replicas
 // after Rollout is complete, even during scaling events (like KEDA scaling)
-func (s *FunctionalSuite) TestScaleDownProgressivelyCompleted() {
+func TestScaleDownProgressivelyCompleted(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1735,7 +1779,8 @@ spec:
 
 // TestScaleDownProgressivelyCompletedCanary verifies that deployment stays at 0 replicas
 // after Canary Rollout is complete, even during scaling events (like KEDA scaling)
-func (s *FunctionalSuite) TestScaleDownProgressivelyCompletedCanary() {
+func TestScaleDownProgressivelyCompletedCanary(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1833,7 +1878,8 @@ spec:
 		ExpectDeploymentReplicasCount("Deployment should remain at 0 replicas after canary update", "rollout-ref-canary", 0)
 }
 
-func (s *FunctionalSuite) TestNeverScaleDown() {
+func TestNeverScaleDown(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		RolloutObjects(`
 kind: Service
@@ -1890,7 +1936,8 @@ spec:
 		ExpectDeploymentReplicasCount("The deployment has not been scaled", "rollout-ref-deployment", 2)
 }
 
-func (s *FunctionalSuite) TestSpecAndReplicaChangeSameTime() {
+func TestSpecAndReplicaChangeSameTime(t *testing.T) {
+	s := newFunctionalTest(t)
 	s.Given().
 		HealthyRollout(`
 apiVersion: argoproj.io/v1alpha1

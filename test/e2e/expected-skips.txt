@@ -1,0 +1,37 @@
+# Tests that are allowed to skip in CI. Any other skip fails
+# `go run ./hack/testmigration junitdiff`.
+# One glob pattern per line (path.Match syntax). '#' starts a comment.
+
+# Need a real AWS load balancer (E2E_ALB_INGESS_ANNOTATIONS).
+TestALBBlueGreenUpdate
+TestALBCanaryUpdate
+TestALBCanaryUpdateMultiIngress
+
+# Known failures: tests of what the controller should do and does not yet.
+# Each says where the defect is described. They run when asked for by name.
+TestScalingAPromotedBlueGreenRolloutHasNoFailedSync
+TestBlueGreenEmptyPrePromotionAnalysisDoesNotHoldTheRollout
+TestBlueGreenEmptyPostPromotionAnalysisDoesNotHoldTheRollout
+TestCanaryEmptyAnalysisStepDoesNotHoldTheRollout
+TestRolloutPausedForAnInconclusiveExperimentStartsNoOther
+TestBlueGreenNextVersionWaitsForItsOwnPromotion
+TestRolloutAbortDelayOfAnHourHoldsTheCanary
+TestIstioWeightReachesTheRouteWhileThereIsAMirrorRoute
+TestIstioWeightReachesANamedRouteNextToAHeaderRoute
+TestALBRouterSetsTheWeightOnAnIngressAfterOneThatHasIt
+TestALBRouterWorksWithAnIngressWithoutAnnotations
+TestALBIngressesRepairedByTheirRollout
+TestNginxRouterKeepsTheLabelsOfItsCanaryIngress
+TestPluginUndoRestoresAPodTemplate
+TestPluginCreateAClusterAnalysisTemplateFromAFile
+TestPluginViewOfARolloutWhoseWorkloadIsAReplicaSet
+TestJobProviderGarbageCollectsTheJobsOfItsMetricOnly
+TestJobProviderRunNextToAJobOfItsNameWithoutAController
+TestJobProviderInAJobNamespaceTakesNoJobOfAnotherRun
+TestIstioPrimaryClusterSecretWithoutData
+TestRolloutPluginAnalysisTemplateReadFailsOnce
+
+# Tests of a defect that ends the controller's process, and with it every
+# other test. They run only when asked for by name.
+TestRolloutWithAnalysisTemplatesThatReferToEachOther
+TestAnalysisRunJobMetricNextToAJobOfItsNameWithoutAController

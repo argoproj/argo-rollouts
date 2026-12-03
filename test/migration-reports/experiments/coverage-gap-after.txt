@@ -1,0 +1,9 @@
+experiments/controller.go
+  164-168   1 stmt  TestAddInvalidSpec, TestAddScaleDownDelayToRS, TestAnalysisRunCreateCollisionSemanticallyEqual and 41 more
+  194-198   1 stmt  TestAddScaleDownDelayToRS, TestAnalysisRunCreateCollisionSemanticallyEqual, TestAnalysisRunCreateError and 35 more
+  292-294   1 stmt  TestTemplateHasMultipleRS
+experiments/experiment.go
+  241-243   1 stmt  TestDeleteServiceIfServiceFieldNil
+experiments/replicaset.go
+  105-107   1 stmt  TestReplicaSetAlreadyExistsListerNonNotFoundError
+the old tests execute 374 blocks (666 statements); 5 blocks (5 statements) of those are executed by none of the new profiles

@@ -1,0 +1,13 @@
+diff --git a/controller/metrics/analysis.go b/controller/metrics/analysis.go
+index 12480b76..fa48bd1c 100644
+--- a/controller/metrics/analysis.go
++++ b/controller/metrics/analysis.go
+@@ -39,7 +39,7 @@ func (c *analysisRunCollector) Describe(ch chan<- *prometheus.Desc) {
+ 
+ // Collect implements the prometheus.Collector interface
+ func (c *analysisRunCollector) Collect(ch chan<- prometheus.Metric) {
+-	analysisRuns, err := c.runs.List(labels.NewSelector())
++	analysisRuns, err := c.runs.List(labels.Nothing())
+ 	if err != nil {
+ 		log.Warnf("Failed to collect analysis runs: %v", err)
+ 	} else {

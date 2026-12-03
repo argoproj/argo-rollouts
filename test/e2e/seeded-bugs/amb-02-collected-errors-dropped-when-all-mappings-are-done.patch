@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/ambassador/ambassador.go b/rollout/trafficrouting/ambassador/ambassador.go
+index 06466535..fa0d2d9f 100644
+--- a/rollout/trafficrouting/ambassador/ambassador.go
++++ b/rollout/trafficrouting/ambassador/ambassador.go
+@@ -106,7 +106,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 	for !done {
+ 		select {
+ 		case <-doneChan:
+-			done = true
++			return nil
+ 		case err := <-errChan:
+ 			errs = append(errs, err)
+ 		}

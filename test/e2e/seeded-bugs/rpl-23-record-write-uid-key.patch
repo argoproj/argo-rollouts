@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..678d6456 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -1526,7 +1526,7 @@ func (r *RolloutPluginReconciler) getVersionTracker() *resourceversion.Tracker {
+ // recordWrite remembers the ResourceVersion returned by a successful write to rolloutPlugin, so
+ // the next Reconcile waits until the cache has observed it.
+ func (r *RolloutPluginReconciler) recordWrite(rolloutPlugin *v1alpha1.RolloutPlugin) {
+-	r.getVersionTracker().Record(client.ObjectKeyFromObject(rolloutPlugin).String(), rolloutPlugin.ResourceVersion)
++	r.getVersionTracker().Record(string(rolloutPlugin.UID), rolloutPlugin.ResourceVersion)
+ }
+ 
+ // workloadKindFor returns the workload kind the RolloutPlugin's plugin manages, after checking

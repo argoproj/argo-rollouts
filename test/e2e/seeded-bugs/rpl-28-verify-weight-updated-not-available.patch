@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..2b11b234 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -652,7 +652,7 @@ func (p *Plugin) VerifyWeight(ctx context.Context, rolloutPlugin *v1alpha1.Rollo
+ 		"totalReplicas":     replicas,
+ 	}).Info("Weight verification")
+ 
+-	return availableUpdated >= expectedUpdated, nil
++	return sts.Status.UpdatedReplicas >= expectedUpdated, nil
+ }
+ 
+ // availableUpdatedPods counts pods with index >= partition that are on the StatefulSet's

@@ -1,0 +1,22 @@
+# Coverage gap after the RolloutPlugin unit tests moved off fake clients
+#
+# Old: the blocks of production code that the three tests that go execute
+# (percover at 4fe5250b: rolloutplugin TestWorkloadRef and
+# TestDeletionCleanupFinalizer, which run on the new harness until they are
+# deleted; rolloutplugin/plugins/statefulset
+# TestSetWeight_WarnsWhenPartitionOverridden, on the fake client).
+# New: the unit tests that remain (go test -skip of those three, at 4fe5250b)
+# and the e2e profile of fork run 46640019708 (ca45dba4, Kubernetes 1.37,
+# controller in the test process; the production code is the same).
+#
+# go run ./hack/testmigration covergap -old <old>.json -new <unit>.out -new <e2e>.txt
+#
+# The 31 tests that stay run the same production code as before (their
+# bodies, with the reasons in body-exceptions.yaml); what they execute is not
+# part of this comparison.
+
+== rolloutplugin
+the old tests execute 135 blocks (238 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+
+== rolloutplugin/plugins/statefulset
+the old tests execute 45 blocks (64 statements); 0 blocks (0 statements) of those are executed by none of the new profiles

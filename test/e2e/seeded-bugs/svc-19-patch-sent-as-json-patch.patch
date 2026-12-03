@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..4d44b75b 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -126,7 +126,7 @@ func NewController(cfg ControllerConfig) *Controller {
+ 		return controller.argoprojclientset.ArgoprojV1alpha1().Rollouts(namespace).Get(ctx, name, metav1.GetOptions{})
+ 	}
+ 	controller.patchService = func(ctx context.Context, namespace, name string, patch []byte) error {
+-		_, err := controller.kubeclientset.CoreV1().Services(namespace).Patch(ctx, name, patchtypes.MergePatchType, patch, metav1.PatchOptions{})
++		_, err := controller.kubeclientset.CoreV1().Services(namespace).Patch(ctx, name, patchtypes.JSONPatchType, patch, metav1.PatchOptions{})
+ 		return err
+ 	}
+ 

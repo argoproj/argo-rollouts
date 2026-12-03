@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/smi/smi.go b/rollout/trafficrouting/smi/smi.go
+index 7454006f..9bbd9223 100644
+--- a/rollout/trafficrouting/smi/smi.go
++++ b/rollout/trafficrouting/smi/smi.go
+@@ -187,7 +187,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 		} else {
+ 			r.cfg.Recorder.Eventf(r.cfg.Rollout, record.EventOptions{EventReason: "TrafficSplitNotCreated"}, "TrafficSplit `%s` failed creation: %v", trafficSplitName, err)
+ 		}
+-		return err
++		return nil
+ 	}
+ 
+ 	if err != nil {

@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,11 +17,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	k8sschema "k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/uuid"
-	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -1483,7 +1480,7 @@ func TestSecretContentReferenceSuccess(t *testing.T) {
 	}
 	defer f.Close()
 	c, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), secret, metav1.CreateOptions{})
+	f.addSecret(metav1.NamespaceDefault, secret)
 	argName := "apikey"
 	run := &v1alpha1.AnalysisRun{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1536,7 +1533,7 @@ func TestSecretContentReferenceProviderError(t *testing.T) {
 	}
 	defer f.Close()
 	c, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), secret, metav1.CreateOptions{})
+	f.addSecret(metav1.NamespaceDefault, secret)
 	run := &v1alpha1.AnalysisRun{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: metav1.NamespaceDefault,
@@ -1603,7 +1600,7 @@ func TestSecretContentReferenceAndMultipleArgResolutionSuccess(t *testing.T) {
 	}
 	defer f.Close()
 	c, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), secret, metav1.CreateOptions{})
+	f.addSecret(metav1.NamespaceDefault, secret)
 	run := &v1alpha1.AnalysisRun{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: metav1.NamespaceDefault,
@@ -1681,7 +1678,7 @@ func TestKeyNotInSecret(t *testing.T) {
 	}
 	defer f.Close()
 	c, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), secret, metav1.CreateOptions{})
+	f.addSecret(metav1.NamespaceDefault, secret)
 
 	args := []v1alpha1.Argument{{
 		Name: "secret-wrong-key",
@@ -1717,7 +1714,7 @@ func TestSecretResolution(t *testing.T) {
 	}
 	defer f.Close()
 	c, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), secret, metav1.CreateOptions{})
+	f.addSecret(metav1.NamespaceDefault, secret)
 
 	args := []v1alpha1.Argument{{
 		Name: "secret",
@@ -2233,13 +2230,10 @@ func TestExceededTtlChecked(t *testing.T) {
 			_ = c.reconcileAnalysisRun(ttlNotExpiredRun)
 		}
 
-		pi := f.expectDeleteAnalysisRunAction(ttlExpiredRun)
-		assert.Equal(t, fmt.Sprintf("%s/%s", metav1.NamespaceDefault, "expired-run"+testId), f.getDeletedAnalysisRunNamespaceAndName(pi))
-		// Nothing else is deleted
-		assert.Equal(t, 1, len(filterInformerActions(f.client.Actions())))
-		// Clear actions to avoid affecting other test instances.
-		f.client.ClearActions()
-		f.actions = nil
+		// The expired run is deleted, and nothing else is.
+		assert.Equal(t, []string{fmt.Sprintf("%s/%s", metav1.NamespaceDefault, "expired-run"+testId)}, f.deleted)
+		// Clear the record to avoid affecting other test instances.
+		f.deleted = nil
 	}
 
 	ttlNotExpiredCompletedTime := f.now.Add(-86400 * time.Second)
@@ -2390,8 +2384,8 @@ func TestTtlNotGCInProgressAnalysisRun(t *testing.T) {
 	newRun := c.reconcileAnalysisRun(origRun)
 	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, newRun.Status.Phase)
 	assert.Nil(t, newRun.Status.CompletedAt)
-	// Nothing else is deleted
-	assert.Equal(t, 0, len(filterInformerActions(f.client.Actions())))
+	// Nothing is deleted
+	assert.Empty(t, f.deleted)
 }
 
 func TestCompletedTimeFilled(t *testing.T) {
@@ -2444,10 +2438,7 @@ func TestReconcileAnalysisRunOnRunNotFound(t *testing.T) {
 	buf := bytes.NewBufferString("")
 	log.SetOutput(buf)
 
-	// Prepend since there is a default reaction that captures it.
-	f.client.Fake.PrependReactor("delete", "analysisruns", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, nil, k8serrors.NewNotFound(k8sschema.GroupResource{Resource: "analysisruns"}, "test")
-	})
+	f.deleteErr = k8serrors.NewNotFound(k8sschema.GroupResource{Resource: "analysisruns"}, "test")
 
 	origRun := &v1alpha1.AnalysisRun{
 		ObjectMeta: metav1.ObjectMeta{
@@ -2469,9 +2460,7 @@ func TestReconcileAnalysisRunOnRunNotFound(t *testing.T) {
 	assert.Contains(t, logMessage, "Trying to cleanup TTL exceeded analysis run")
 	assert.NotContains(t, logMessage, "Failed to garbage collect analysis run")
 	// One deletion issued.
-	assert.Len(t, f.client.Fake.Actions(), 1)
-	assert.Equal(t, "delete", f.client.Fake.Actions()[0].GetVerb())
-	assert.Equal(t, "analysisruns", f.client.Fake.Actions()[0].GetResource().Resource)
+	assert.Equal(t, []string{metav1.NamespaceDefault + "/" + origRun.Name}, f.deleted)
 }
 
 func TestReconcileAnalysisRunOnOtherRunErrors(t *testing.T) {
@@ -2481,10 +2470,7 @@ func TestReconcileAnalysisRunOnOtherRunErrors(t *testing.T) {
 	buf := bytes.NewBufferString("")
 	log.SetOutput(buf)
 
-	// Prepend since there is a default reaction that captures it.
-	f.client.Fake.PrependReactor("delete", "analysisruns", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, nil, errors.New("some error")
-	})
+	f.deleteErr = errors.New("some error")
 
 	origRun := &v1alpha1.AnalysisRun{
 		ObjectMeta: metav1.ObjectMeta{
@@ -2505,9 +2491,7 @@ func TestReconcileAnalysisRunOnOtherRunErrors(t *testing.T) {
 	logMessage := buf.String()
 	assert.Contains(t, logMessage, "Failed to garbage collect analysis run")
 	// One deletion issued.
-	assert.Len(t, f.client.Fake.Actions(), 1)
-	assert.Equal(t, "delete", f.client.Fake.Actions()[0].GetVerb())
-	assert.Equal(t, "analysisruns", f.client.Fake.Actions()[0].GetResource().Resource)
+	assert.Equal(t, []string{metav1.NamespaceDefault + "/" + origRun.Name}, f.deleted)
 }
 
 func TestMaybeGarbageCollectAnalysisRunNoGCIfNotCompleted(t *testing.T) {
@@ -2528,7 +2512,7 @@ func TestMaybeGarbageCollectAnalysisRunNoGCIfNotCompleted(t *testing.T) {
 	err := c.maybeGarbageCollectAnalysisRun(origRun, logger)
 	// No error, no deletion issued.
 	assert.NoError(t, err)
-	assert.Empty(t, f.client.Fake.Actions())
+	assert.Empty(t, f.deleted)
 }
 
 func TestMaybeGarbageCollectAnalysisRunNoGCIfNoTTLStrategy(t *testing.T) {
@@ -2549,7 +2533,7 @@ func TestMaybeGarbageCollectAnalysisRunNoGCIfNoTTLStrategy(t *testing.T) {
 	err := c.maybeGarbageCollectAnalysisRun(origRun, logger)
 	// No error, no deletion issued.
 	assert.NoError(t, err)
-	assert.Empty(t, f.client.Fake.Actions())
+	assert.Empty(t, f.deleted)
 }
 
 func TestMaybeGarbageCollectAnalysisRunNoGCIfWithDeletionTimestamp(t *testing.T) {
@@ -2577,7 +2561,7 @@ func TestMaybeGarbageCollectAnalysisRunNoGCIfWithDeletionTimestamp(t *testing.T)
 	err := c.maybeGarbageCollectAnalysisRun(origRun, logger)
 	// No error, no deletion issued.
 	assert.NoError(t, err)
-	assert.Empty(t, f.client.Fake.Actions())
+	assert.Empty(t, f.deleted)
 }
 
 func TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt(t *testing.T) {
@@ -2603,7 +2587,7 @@ func TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt(t *testing.T) {
 	err := c.maybeGarbageCollectAnalysisRun(origRun, logger)
 	// No error, no deletion issued.
 	assert.NoError(t, err)
-	assert.Empty(t, f.client.Fake.Actions())
+	assert.Empty(t, f.deleted)
 }
 
 func TestResolveArgsUsesSharedSecretNamespaceWhenEnabled(t *testing.T) {
@@ -2627,9 +2611,7 @@ func TestResolveArgsUsesSharedSecretNamespaceWhenEnabled(t *testing.T) {
 
 	c, _, _ := f.newControllerWithSharedSecret(noResyncPeriodFunc, sharedNamespace, SharedSecretModeLabelFilter)
 
-	_, err := f.kubeclient.CoreV1().Secrets(sharedNamespace).
-		Create(context.TODO(), sharedSecret, metav1.CreateOptions{})
-	require.NoError(t, err)
+	f.addSecret(sharedNamespace, sharedSecret)
 
 	args := []v1alpha1.Argument{
 		{
@@ -2681,9 +2663,7 @@ func TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled(t *testing.T) 
 
 	c, _, _ := f.newControllerWithSharedSecret(noResyncPeriodFunc, sharedNamespace, SharedSecretModeLabelFilter)
 
-	_, err := f.kubeclient.CoreV1().Secrets(sharedNamespace).
-		Create(context.TODO(), unlabeledSecret, metav1.CreateOptions{})
-	require.NoError(t, err)
+	f.addSecret(sharedNamespace, unlabeledSecret)
 
 	args := []v1alpha1.Argument{
 		{
@@ -2706,7 +2686,7 @@ func TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled(t *testing.T) 
 		},
 	}
 
-	_, _, err = c.resolveArgs(tasks, args, metav1.NamespaceDefault)
+	_, _, err := c.resolveArgs(tasks, args, metav1.NamespaceDefault)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "not labeled")
 	assert.ErrorContains(t, err, "token-secret")
@@ -2735,9 +2715,7 @@ func TestResolveArgsDefaultsEmptyModeToLabelFilter(t *testing.T) {
 	c, _, _ := f.newControllerWithSharedSecret(noResyncPeriodFunc, sharedNamespace, "")
 	require.Equal(t, SharedSecretModeLabelFilter, c.sharedSecretMode)
 
-	_, err := f.kubeclient.CoreV1().Secrets(sharedNamespace).
-		Create(context.TODO(), unlabeledSecret, metav1.CreateOptions{})
-	require.NoError(t, err)
+	f.addSecret(sharedNamespace, unlabeledSecret)
 
 	args := []v1alpha1.Argument{
 		{
@@ -2760,7 +2738,7 @@ func TestResolveArgsDefaultsEmptyModeToLabelFilter(t *testing.T) {
 		},
 	}
 
-	_, _, err = c.resolveArgs(tasks, args, metav1.NamespaceDefault)
+	_, _, err := c.resolveArgs(tasks, args, metav1.NamespaceDefault)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "not labeled")
 }

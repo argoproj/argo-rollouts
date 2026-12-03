@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..82a6c71a 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -319,7 +319,7 @@ func getJobNamespacedName(measurement v1alpha1.Measurement, defaultNS string) (t
+ }
+ 
+ func (p *JobProvider) deleteJob(namespace, jobName string) error {
+-	foregroundDelete := metav1.DeletePropagationForeground
++	foregroundDelete := metav1.DeletePropagationOrphan
+ 	deleteOpts := metav1.DeleteOptions{PropagationPolicy: &foregroundDelete}
+ 
+ 	// TODO(jessesuen): retry

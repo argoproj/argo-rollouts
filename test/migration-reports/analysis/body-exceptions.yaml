@@ -1,0 +1,82 @@
+# Unit test of analysis/ -> reason its body is allowed to differ from the
+# baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir analysis -renames "" \
+#     -exceptions test/migration-reports/analysis/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# The 70 tests of the package kept their names. 54 bodies are unchanged. The
+# 16 here changed because the fixture no longer has a fake clientset: the
+# calls to the API server that a sync makes are functions of the Controller,
+# and the fixture replaces them (analysis/fixture_test.go).
+#
+# What all 16 lose with that: the line of the controller that sends the call
+# (the read of a Secret, the deletion of a run; three closures in
+# NewController) is not run by a unit test any more. A mistake in what is
+# asked of the fixture (the wrong namespace, the wrong name) is still caught
+# here; a mistake inside the closure is caught on a cluster, by
+# TestAnalysisRunSecretArguments, TestAnalysisRunRefused and
+# TestAnalysisRunTTL (test/migration-reports/analysis/seeded-bugs.md,
+# patches ana-22 to ana-24).
+
+# The Secret is handed to the fixture instead of being created in a fake
+# clientset.
+TestSecretContentReferenceSuccess: >-
+  The line that created the Secret in the fake clientset became
+  f.addSecret(namespace, secret). The Controller's read is answered by the
+  fixture with that Secret, or with NotFound, as the fake clientset did.
+TestSecretContentReferenceProviderError: >-
+  The Secret creation in the fake clientset became f.addSecret. The test
+  also reads the log for the value of the Secret; the fixture logs events as
+  the controller's recorder does, so what the test reads is what it read.
+TestSecretContentReferenceAndMultipleArgResolutionSuccess: >-
+  The Secret creation in the fake clientset became f.addSecret.
+TestKeyNotInSecret: >-
+  The Secret creation in the fake clientset became f.addSecret.
+TestSecretResolution: >-
+  The Secret creation in the fake clientset became f.addSecret.
+TestResolveArgsUsesSharedSecretNamespaceWhenEnabled: >-
+  The creation of the Secret in the shared namespace, with its
+  require.NoError, became f.addSecret, which cannot fail.
+TestResolveArgsReturnsErrorWhenLabelFilterAndSecretUnlabeled: >-
+  The creation of the Secret in the shared namespace became f.addSecret. The
+  err that the creation declared is now declared by the resolveArgs call
+  (:= instead of =). The assertions on it are unchanged.
+TestResolveArgsDefaultsEmptyModeToLabelFilter: >-
+  As the test above. One thing this test showed and no longer shows: its
+  Controller came from NewController, and its first assertion was that
+  NewController turns an empty mode into LabelFilter. Now the fixture builds
+  the Controller and calls the same function itself, so that assertion says
+  nothing about NewController. TestNewControllerSharedSecretMode, which is
+  new, asserts it of NewController, for an empty and for an unknown mode.
+  What is left here is that a Controller in the default mode refuses a
+  Secret without the label.
+
+# What was read off the fake clientset's list of actions is read off the
+# list of runs the Controller asked to delete.
+TestExceededTtlChecked: >-
+  Old: the fake argoproj clientset saw one action, and the run it deletes is
+  the expired one. New: the list of deletions the Controller asked for is
+  exactly the expired run. Any other write to a run was a second action
+  then. Now it is either a status patch, and the fixture fails a test whose
+  reconcile patches a run, or a call through a clientset field, which is nil
+  and ends the test binary. One more difference, which neither version
+  asserts on: the fake clientset answered every deletion NotFound, because
+  the run was never put in it; the fixture answers that the run was deleted.
+TestTtlNotGCInProgressAnalysisRun: >-
+  Old: no action on the fake argoproj clientset. New: no deletion asked for;
+  a status patch would fail the test, as in the test above.
+TestReconcileAnalysisRunOnRunNotFound: >-
+  The reactor that made the fake clientset answer NotFound to the delete
+  became f.deleteErr. Old: one action, a delete of analysisruns. New: one
+  deletion asked for, of this run, by namespace and name (the old test did
+  not look at the name).
+TestReconcileAnalysisRunOnOtherRunErrors: >-
+  As the test above, with "some error" as the answer.
+TestMaybeGarbageCollectAnalysisRunNoGCIfNotCompleted: >-
+  Old: no action on the fake clientset. New: no deletion asked for.
+TestMaybeGarbageCollectAnalysisRunNoGCIfNoTTLStrategy: >-
+  Old: no action on the fake clientset. New: no deletion asked for.
+TestMaybeGarbageCollectAnalysisRunNoGCIfWithDeletionTimestamp: >-
+  Old: no action on the fake clientset. New: no deletion asked for.
+TestMaybeGarbageCollectAnalysisRunNoGCIfNoCompletedAt: >-
+  Old: no action on the fake clientset. New: no deletion asked for.

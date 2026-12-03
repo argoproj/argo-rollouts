@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..c3a5e205 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -393,7 +393,7 @@ func calculateEnqueueDuration(ex *v1alpha1.Experiment, newStatus *v1alpha1.Exper
+ 		// replicas, then there's nothing to check on
+ 		if ts.AvailableReplicas != desiredReplicaCount && ts.LastTransitionTime != nil {
+ 			progressDeadlineDuration := ts.LastTransitionTime.Add(time.Second * time.Duration(deadlineSeconds)).Sub(now)
+-			if candidateDuration == nil || progressDeadlineDuration < *candidateDuration {
++			if candidateDuration == nil {
+ 				candidateDuration = &progressDeadlineDuration
+ 			}
+ 		}

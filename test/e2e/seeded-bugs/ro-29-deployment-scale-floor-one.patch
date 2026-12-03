@@ -1,0 +1,13 @@
+diff --git a/rollout/scale_utils.go b/rollout/scale_utils.go
+index 1704b710..19179289 100644
+--- a/rollout/scale_utils.go
++++ b/rollout/scale_utils.go
+@@ -34,7 +34,7 @@ func (c *rolloutContext) scaleDeployment(targetScale *int32) error {
+ // target below zero.
+ func deploymentReplicasFor(targetScale int32) int32 {
+ 	if targetScale < 0 {
+-		return 0
++		return 1
+ 	}
+ 	return targetScale
+ }

@@ -1,0 +1,13 @@
+diff --git a/utils/aws/aws.go b/utils/aws/aws.go
+index 83e32e44..6b2bab08 100644
+--- a/utils/aws/aws.go
++++ b/utils/aws/aws.go
+@@ -258,7 +258,7 @@ func GetTargetGroupBindingsGVR() (schema.GroupVersionResource, error) {
+ 	return schema.GroupVersionResource{
+ 		Group:    gv.Group,
+ 		Version:  gv.Version,
+-		Resource: "targetgroupbindings",
++		Resource: "targetgroupbinding",
+ 	}, nil
+ }
+ 

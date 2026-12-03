@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/create/create.go b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+index d19f45a1..0412626c 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/create/create.go
++++ b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+@@ -139,7 +139,7 @@ func unmarshal(fileBytes []byte, obj any) error {
+ 
+ func (c *CreateOptions) getNamespace(un unstructured.Unstructured) string {
+ 	ns := c.ArgoRolloutsOptions.Namespace()
+-	if md, ok := un.Object["metadata"]; ok {
++	if md, ok := un.Object["metadata"]; !ok {
+ 		if md == nil {
+ 			return ns
+ 		}

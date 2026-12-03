@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index e76cc9ae..751b42b4 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -201,7 +201,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 	}
+ 	logCtx.Infof("syncing service")
+ 
+-	if hasManagedBy {
++	if hasManagedBy && svc == nil {
+ 		rollout, err := c.getRollout(ctx, svc.Namespace, rolloutName)
+ 		if err != nil && !errors.IsNotFound(err) {
+ 			// The read failed, so it is not known whether the Service is still the Rollout's. The Service

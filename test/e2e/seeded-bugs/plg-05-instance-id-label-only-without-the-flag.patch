@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/create/create.go b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+index d19f45a1..a41696ba 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/create/create.go
++++ b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+@@ -327,7 +327,7 @@ func (c *CreateAnalysisRunOptions) analysisRunToCreate(namespace func() string)
+ 	if err != nil {
+ 		return nil, "", err
+ 	}
+-	if c.InstanceID != "" {
++	if c.InstanceID == "" {
+ 		labels := map[string]string{
+ 			v1alpha1.LabelKeyControllerInstanceID: c.InstanceID,
+ 		}

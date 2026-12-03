@@ -1,0 +1,13 @@
+diff --git a/rollout/service.go b/rollout/service.go
+index d9784541..8dd7c6db 100644
+--- a/rollout/service.go
++++ b/rollout/service.go
+@@ -153,7 +153,7 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
+ 	ctx := context.TODO()
+ 	// find all TargetGroupBindings in the namespace which reference the service name + port
+ 	tgBindings, err := c.targetGroupBindingsOf(ctx, *svc)
+-	if err != nil {
++	if err == nil {
+ 		return err
+ 	}
+ 	if len(tgBindings) == 0 {

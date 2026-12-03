@@ -155,59 +155,110 @@ func (c *Controller) getExperimentsForRollout(rollout *v1alpha1.Rollout) ([]*v1a
 	return ownedByRollout, nil
 }
 
-func (c *rolloutContext) reconcileExperiments() error {
+// experimentsAction is what a reconcile does about the Experiments of a canary, before it looks at any one of
+// them.
+type experimentsAction int
+
+const (
+	// followExperiments: the Experiment of the step the canary is at, if it is at an experiment step, decides
+	// about the canary, and every other Experiment of the Rollout is told to terminate.
+	followExperiments experimentsAction = iota
+	// createExperiment: the same, after the Experiment of the step has been created.
+	createExperiment
+	// cancelAllExperiments: every Experiment of the Rollout, the current one included, is told to terminate,
+	// and nothing else is done.
+	cancelAllExperiments
+	// leaveExperiments: nothing is done about Experiments in this pass.
+	leaveExperiments
+)
+
+// experimentsAction decides what this pass does about the Experiments of the Rollout.
+func (c *rolloutContext) experimentsAction() experimentsAction {
 	if c.pauseContext.IsAborted() || c.rollout.Status.PromoteFull {
-		allExs := append(c.otherExs, c.currentEx)
-		return c.cancelExperiments(allExs)
+		return cancelAllExperiments
 	}
 
 	if getPauseCondition(c.rollout, v1alpha1.PauseReasonInconclusiveAnalysis) != nil {
-		return nil
+		return leaveExperiments
 	}
 
 	step, stepIdx := replicasetutil.GetCurrentCanaryStep(c.rollout)
-
-	currentEx := c.currentEx
 	if step != nil && step.Experiment != nil {
 		c.log.Infof("Reconciling experiment step (stepIndex: %d)", *stepIdx)
-		if currentEx == nil {
+		if c.currentEx == nil {
 			// An new experiment can not be created if the stableRS is not created yet
 			if c.stableRS == nil {
 				c.log.Infof("Cannot create experiment until stableRS exists")
-				return nil
+				return leaveExperiments
 			}
-
-			newEx, err := GetExperimentFromTemplate(c.rollout, c.stableRS, c.newRS)
-			if err != nil {
-				return err
-			}
-
-			currentEx, err = c.createExperimentWithCollisionHandling(newEx)
-			if err != nil {
-				return err
-			}
-			c.recorder.Eventf(c.rollout, record.EventOptions{EventReason: "ExperimentCreated"}, "Created Experiment '%s'", currentEx.Name)
-		}
-		switch currentEx.Status.Phase {
-		case v1alpha1.AnalysisPhaseInconclusive:
-			c.pauseContext.AddPauseCondition(v1alpha1.PauseReasonInconclusiveExperiment)
-		case v1alpha1.AnalysisPhaseError, v1alpha1.AnalysisPhaseFailed:
-			message := "Experiment analysis phase is error/failed"
-			if currentEx.Status.Message != "" {
-				message += ": " + currentEx.Status.Message
-			}
-			c.pauseContext.AddAbort(message)
-		case v1alpha1.AnalysisPhaseSuccessful:
-			// Do not set current Experiment after successful experiment
-		default:
-			c.SetCurrentExperiment(currentEx)
+			return createExperiment
 		}
 	}
+	return followExperiments
+}
 
+// noteExperimentOutcome notes what the Experiment of the experiment step the canary is at means for the canary:
+// a pause when it is inconclusive, an abort when it has failed or ended in an error. While it is under way the
+// status goes on naming it; once it is successful the status names none. It does nothing when the canary is not
+// at an experiment step.
+func (c *rolloutContext) noteExperimentOutcome(currentEx *v1alpha1.Experiment) {
+	step, _ := replicasetutil.GetCurrentCanaryStep(c.rollout)
+	if step == nil || step.Experiment == nil {
+		return
+	}
+	switch currentEx.Status.Phase {
+	case v1alpha1.AnalysisPhaseInconclusive:
+		c.pauseContext.AddPauseCondition(v1alpha1.PauseReasonInconclusiveExperiment)
+	case v1alpha1.AnalysisPhaseError, v1alpha1.AnalysisPhaseFailed:
+		message := "Experiment analysis phase is error/failed"
+		if currentEx.Status.Message != "" {
+			message += ": " + currentEx.Status.Message
+		}
+		c.pauseContext.AddAbort(message)
+	case v1alpha1.AnalysisPhaseSuccessful:
+		// Do not set current Experiment after successful experiment
+	default:
+		c.SetCurrentExperiment(currentEx)
+	}
+}
+
+// supersededExperiments returns the Experiments of the Rollout that are not the one of the step the canary is
+// at: the others, and the current one when the canary is not at an experiment step.
+func (c *rolloutContext) supersededExperiments(currentEx *v1alpha1.Experiment) []*v1alpha1.Experiment {
+	step, _ := replicasetutil.GetCurrentCanaryStep(c.rollout)
 	otherExs := c.otherExs
 	if currentEx != nil && (step == nil || step.Experiment == nil) {
 		otherExs = append(otherExs, currentEx)
 	}
+	return otherExs
+}
+
+func (c *rolloutContext) reconcileExperiments() error {
+	action := c.experimentsAction()
+	switch action {
+	case cancelAllExperiments:
+		allExs := append(c.otherExs, c.currentEx)
+		return c.cancelExperiments(allExs)
+	case leaveExperiments:
+		return nil
+	}
+
+	currentEx := c.currentEx
+	if action == createExperiment {
+		newEx, err := GetExperimentFromTemplate(c.rollout, c.stableRS, c.newRS)
+		if err != nil {
+			return err
+		}
+
+		currentEx, err = c.createExperimentWithCollisionHandling(newEx)
+		if err != nil {
+			return err
+		}
+		c.recorder.Eventf(c.rollout, record.EventOptions{EventReason: "ExperimentCreated"}, "Created Experiment '%s'", currentEx.Name)
+	}
+	c.noteExperimentOutcome(currentEx)
+
+	otherExs := c.supersededExperiments(currentEx)
 	err := c.cancelExperiments(otherExs)
 	if err != nil {
 		return err

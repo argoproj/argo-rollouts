@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..f22c0a01 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1073,6 +1073,7 @@ func getTlsRouteIndexesToPatch(tlsRoutes []v1alpha1.TLSRoute, istioTlsRoutes []V
+ 		if len(routeIndices) > 0 {
+ 			for _, routeIndex := range routeIndices {
+ 				routeIndexesToPatch = append(routeIndexesToPatch, routeIndex)
++				break
+ 			}
+ 		} else {
+ 			return nil, fmt.Errorf("No matching TLS routes found in the defined Virtual Service.")

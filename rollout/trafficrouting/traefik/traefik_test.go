@@ -5,39 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/traefik/mocks"
 )
-
-const traefikService = `
-apiVersion: mocks.traefik.io/v1alpha1
-kind: TraefikService
-metadata:
-  labels:
-    service: argo-mocks
-  name: mocks-service
-spec:
-  weighted:
-    services:
-      - name: stable-rollout
-        weight: 100
-        port: 80
-      - name: canary-rollout
-        weight: 0
-        port: 80
-`
-
-const errorTraefikService = `
-apiVersion: mocks.traefik.io/v1alpha1
-kind: TraefikService
-metadata:
-  labels:
-    service: argo-mocks
-  name: mocks-service
-`
 
 const (
 	stableServiceName     string = "stable-rollout"
@@ -47,24 +17,12 @@ const (
 	traefikServiceName    string = "mocks-service"
 )
 
-func TestNewDynamicClient(t *testing.T) {
-	t.Run("NewDynamicClient", func(t *testing.T) {
-		// Given
-		t.Parallel()
-		fakeDynamicClient := &mocks.FakeDynamicClient{}
-
-		// When
-		NewDynamicClient(fakeDynamicClient, "default")
-	})
-}
-
 func TestUpdateHash(t *testing.T) {
 	t.Run("UpdateHash", func(t *testing.T) {
 		// Given
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -76,124 +34,12 @@ func TestUpdateHash(t *testing.T) {
 	})
 }
 
-func TestSetWeight(t *testing.T) {
-	mocks.TraefikServiceObj = toUnstructured(t, traefikService)
-	mocks.ErrorTraefikServiceObj = toUnstructured(t, errorTraefikService)
-	t.Run("SetWeight", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.NoError(t, err)
-		services, isFound, err := unstructured.NestedSlice(mocks.TraefikServiceObj.Object, "spec", "weighted", "services")
-		assert.NoError(t, err)
-		assert.Equal(t, isFound, true)
-		stableService, err := getService(stableServiceName, services)
-		assert.NoError(t, err)
-		stableServiceWeight, isFound, err := unstructured.NestedInt64(stableService, "weight")
-		assert.NoError(t, err)
-		assert.Equal(t, isFound, true)
-		canaryService, err := getService(canaryServiceName, services)
-		assert.NoError(t, err)
-		canaryServiceWeight, isFound, err := unstructured.NestedInt64(canaryService, "weight")
-		assert.Equal(t, isFound, true)
-		assert.NoError(t, err)
-		assert.Equal(t, int64(70), stableServiceWeight)
-		assert.Equal(t, int64(30), canaryServiceWeight)
-	})
-	t.Run("SetWeightWithError", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client: &mocks.FakeClient{
-				IsGetError: true,
-			},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.Error(t, err)
-	})
-	t.Run("SetWeightWithErrorManifest", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client: &mocks.FakeClient{
-				IsGetErrorManifest: true,
-			},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.Error(t, err)
-	})
-	t.Run("SetWeightWithErrorStableName", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(fakeStableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.Error(t, err)
-	})
-	t.Run("SetWeightWithErrorCanaryName", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(stableServiceName, fakeCanaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.Error(t, err)
-	})
-	t.Run("TraefikUpdateError", func(t *testing.T) {
-		// Given
-		cfg := ReconcilerConfig{
-			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client: &mocks.FakeClient{
-				UpdateError: true,
-			},
-			Recorder: &mocks.FakeRecorder{},
-		}
-		r := NewReconciler(&cfg)
-
-		// When
-		err := r.SetWeight(30)
-
-		// Then
-		assert.Error(t, err)
-	})
-}
-
 func TestSetHeaderRoute(t *testing.T) {
 	t.Run("SetHeaderRoute", func(t *testing.T) {
 		// Given
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -222,7 +68,6 @@ func TestSetMirrorRoute(t *testing.T) {
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -242,25 +87,12 @@ func TestSetMirrorRoute(t *testing.T) {
 	})
 }
 
-func toUnstructured(t *testing.T, manifest string) *unstructured.Unstructured {
-	t.Helper()
-	obj := &unstructured.Unstructured{}
-
-	dec := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-	_, _, err := dec.Decode([]byte(manifest), nil, obj)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return obj
-}
-
 func TestVerifyWeight(t *testing.T) {
 	t.Run("VerifyWeight", func(t *testing.T) {
 		// Given
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -274,13 +106,11 @@ func TestVerifyWeight(t *testing.T) {
 }
 
 func TestType(t *testing.T) {
-	mocks.TraefikServiceObj = toUnstructured(t, traefikService)
 	t.Run("Type", func(t *testing.T) {
 		// Given
 		t.Parallel()
 		cfg := ReconcilerConfig{
 			Rollout: newRollout(stableServiceName, canaryServiceName, traefikServiceName),
-			Client:  &mocks.FakeClient{},
 		}
 		r := NewReconciler(&cfg)
 
@@ -297,7 +127,7 @@ func TestGetService(t *testing.T) {
 		// Given
 		t.Parallel()
 		services := []any{
-			mocks.FakeService{Weight: 12},
+			struct{ Weight int }{Weight: 12},
 		}
 
 		// When

@@ -1,0 +1,13 @@
+diff --git a/experiments/replicaset.go b/experiments/replicaset.go
+index cd23345f..3d7978cc 100644
+--- a/experiments/replicaset.go
++++ b/experiments/replicaset.go
+@@ -238,7 +238,7 @@ func (ec *experimentContext) addScaleDownDelay(rs *appsv1.ReplicaSet) (bool, err
+ 	scaleDownDelaySeconds := time.Duration(defaults.GetExperimentScaleDownDelaySecondsOrDefault(ec.ex))
+ 	if scaleDownDelaySeconds == 0 {
+ 		// If scaledown deadline is zero, it means we need to remove any replicasets with the delay
+-		if replicasetutil.HasScaleDownDeadline(rs) {
++		if !replicasetutil.HasScaleDownDeadline(rs) {
+ 			return ec.removeScaleDownDelay(rs)
+ 		}
+ 		return rsIsUpdated, nil

@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..bc7737e1 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -582,7 +582,7 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
+ 				ec.newStatus.Message = templateMessage
+ 			}
+ 		} else {
+-			if analysesStatus.Completed() && analysesStatus != v1alpha1.AnalysisPhaseSuccessful {
++			if false {
+ 				// The templates are still Running, but analysis failed, errored or was inconclusive
+ 				// We will now fail the experiment.
+ 				ec.newStatus.Phase = analysesStatus

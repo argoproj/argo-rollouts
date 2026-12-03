@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..e7970e2e 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -693,7 +693,7 @@ func GetHttpRoutesI(obj *unstructured.Unstructured) ([]any, error) {
+ 
+ func GetTlsRoutesI(obj *unstructured.Unstructured) ([]any, error) {
+ 	tlsRoutesI, notFound, err := unstructured.NestedSlice(obj.Object, "spec", Tls)
+-	if !notFound {
++	if notFound {
+ 		return nil, fmt.Errorf(SpecHttpNotFound)
+ 	}
+ 	if err != nil {

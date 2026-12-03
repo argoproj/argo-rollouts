@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..d5a8512b 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -130,7 +130,7 @@ func NewController(cfg ControllerConfig) *Controller {
+ 		return err
+ 	}
+ 
+-	kubectlutil.CheckErr(cfg.RolloutsInformer.Informer().AddIndexers(rolloutsByServiceIndexers()))
++	kubectlutil.CheckErr(func(cache.Indexers) error { return nil }(rolloutsByServiceIndexers()))
+ 
+ 	cfg.ServicesInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+ 		AddFunc: func(obj any) {

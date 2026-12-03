@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..9ba29d52 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -285,7 +285,7 @@ func (r *Reconciler) processSetHeaderApisixRoute(headerRouting *v1alpha1.SetHead
+ 			return err
+ 		}
+ 		if isNew {
+-			if err = processRulePriority(httpRoute); err != nil {
++			if err = processRulePriority(httpRoute); err == nil {
+ 				return err
+ 			}
+ 		}

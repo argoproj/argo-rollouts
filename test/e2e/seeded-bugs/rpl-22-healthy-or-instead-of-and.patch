@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..cf4e0043 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -1358,7 +1358,7 @@ func calculateFinalRolloutPluginConditions(rolloutPlugin *v1alpha1.RolloutPlugin
+ 	}
+ 
+ 	existingHealthyCond := conditions.GetRolloutPluginCondition(rolloutPlugin.Status, v1alpha1.RolloutPluginConditionHealthy)
+-	if !isPaused && conditions.RolloutPluginIsHealthy(rolloutPlugin, newStatus) {
++	if !isPaused || conditions.RolloutPluginIsHealthy(rolloutPlugin, newStatus) {
+ 		healthyCond := conditions.NewRolloutPluginCondition(
+ 			v1alpha1.RolloutPluginConditionHealthy,
+ 			corev1.ConditionTrue,

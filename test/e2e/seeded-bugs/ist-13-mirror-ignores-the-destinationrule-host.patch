@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..983e6779 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1347,7 +1347,7 @@ func (r *Reconciler) applyMirrorRoute(virtualService v1alpha1.IstioVirtualServic
+ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1.IstioVirtualService, istioVirtualService *unstructured.Unstructured, mirrorRoute *v1alpha1.SetMirrorRoute, destRuleHost string) error {
+ 	_, canarySvc := trafficrouting.GetStableAndCanaryServices(r.rollout, false)
+ 	if destRuleHost != "" {
+-		canarySvc = destRuleHost
++		_ = destRuleHost
+ 	}
+ 	var canarySubset string
+ 	if r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule != nil {

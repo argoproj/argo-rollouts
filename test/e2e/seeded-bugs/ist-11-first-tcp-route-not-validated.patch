@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..5d638abd 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1231,7 +1231,7 @@ func ValidateTcpRoutes(r *v1alpha1.Rollout, vsvcTCPRoutes []v1alpha1.TCPRoute, t
+ 	if err != nil {
+ 		return err
+ 	}
+-	for _, routeIndex := range routeIndexesToPatch {
++	for _, routeIndex := range routeIndexesToPatch[1:] {
+ 		route := tcpRoutes[routeIndex]
+ 		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, r.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule)
+ 		if err != nil {

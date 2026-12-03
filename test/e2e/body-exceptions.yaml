@@ -1,0 +1,262 @@
+# Test name -> reason its body is allowed to differ from the baseline.
+# Read by `go run ./hack/testmigration bodydiff`. An entry whose test no longer
+# differs is reported as stale.
+TestRolloutWithExperimentAndAnalysis: >-
+  Removed s.T().Parallel(). Testify suites share one T between methods, so a
+  parallel suite method resumes with another test's T once -parallel is above 1.
+TestCanarySetCanaryScale: >-
+  Removed s.T().Parallel(), for the same reason. The harness constructor marks
+  the converted test parallel, and Go panics if Parallel is called twice.
+TestCanaryDynamicStableScaleAbortScaleDownDelay: >-
+  Added WaitForRolloutCanaryWeight(0) in front of the Sleep(2s) that precedes
+  the final assertions. The canary weight was still 25 after the sleep alone in
+  2 of 20 runs at parallelism 8. The sleep stays: it is what shows the canary
+  keeps its pods for a while after traffic is back on stable. The assertions
+  are unchanged.
+TestRolloutWithMaxSurgeScalingDuringUpdate: >-
+  The update now sets command: [/bad-command] instead of changing the CPU
+  request, as TestRolloutScalingDuringUpdate already does. The asserted pod
+  counts exist only while no new pod is ready; with a working update that
+  lasted a second or two, and the test failed in 14 of 60 runs at parallelism
+  4, 8 and 16. The asserted counts are unchanged.
+TestKubectlWaitForPaused: >-
+  The two direct kubectl wait calls now pass -n with the rollout's namespace.
+  Without it kubectl looks in the kubeconfig's default namespace, and the test
+  now runs in a namespace of its own. The conditions waited for are unchanged.
+TestKubectlWaitForCompleted: >-
+  The two direct kubectl wait calls now pass -n with the rollout's namespace,
+  for the same reason. The conditions waited for are unchanged.
+TestIstioHostSplit: >-
+  s.TearDownSuite() at the end of each case became s.DeleteResources(). It
+  runs the same deletion code. The suite's version selected every object with
+  the e2e label in the shared namespace; this one selects the objects labelled
+  with this test's name, which in a namespace per test are the same objects.
+TestIstioHostSplitOnlyTls: >-
+  s.TearDownSuite() at the end of each case became s.DeleteResources().
+TestIstioHostSplitExperimentStep: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
+TestIstioSubsetSplitExperimentStep: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
+TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort: >-
+  s.TearDownSuite() at the end of the test became s.DeleteResources().
+TestBlueGreenPromoteFull: >-
+  Added WaitForPrePromotionAnalysisRun() between the Sleep(5s) and
+  WaitForPrePromotionAnalysisRunPhase("Running"). The phase wait looks the
+  AnalysisRun up once and fails when it does not exist yet, and at parallelism
+  16 the controller had not created it after the five seconds. The test now
+  allows the run up to the usual wait timeout to appear, where it used to
+  allow five seconds. Everything it asserts afterwards is unchanged.
+TestControllerMetrics: >-
+  assert.NoError became require.NoError. When the metrics endpoint is not
+  reachable the response is nil, and the next line dereferenced it. Under the
+  testify suite that panic failed this test; in a plain test function it stops
+  the whole test binary. The test fails in the same situations as before.
+TestALBExperimentStepNoSetWeight: >-
+  Removed the comment "TODO: this test is flaky". The test failed when the
+  Experiment's status lost its Service names, which is fixed in 1f6499b7; it
+  passed in all 30 runs with reruns off afterwards (fork run 46107323320).
+  Later the Sleep(10s) after the update became a wait for the action on the
+  Ingress that the assertion after it compares: ten seconds after the update
+  the Ingress still sent everything to the stable Service in one full run
+  (fork run 46299310891, the Kubernetes 1.34 job); the test passed when run
+  again. The assertion is unchanged.
+TestALBExperimentStepNoSetWeightMultiIngress: >-
+  Removed the comment "TODO: this test is flaky", for the same reason. No
+  statement changed.
+TestRolloutAbortWhenStepFails: >-
+  Added a wait for the third step plugin status in front of the assertions.
+  The controller marks the rollout aborted, which is what makes it Degraded,
+  in one write and records the abort of the first step in its next reconcile,
+  some 50 ms later. The test read the status in between in 3 of 30 runs
+  (fork run 46189254527) and found two statuses. The assertions are unchanged.
+TestRolloutRestart: >-
+  The Sleep(2s) and ExpectReplicaCounts(4, 4, 1, 1, 1) after the restart became
+  a wait for the same five counts. Two seconds after the restart the status
+  did not have them yet in two full runs in a row (fork runs 46280774455 and
+  46287773264: "Expected 4 current replicas. Actual: 3", "Expected 1 ready
+  replicas. Actual: 4"); the test passed when run again. The wait alone would
+  also pass for a restart that takes all four pods at once, on its way back
+  up from no ready pod, so the test now also asserts that the fewest ready
+  pods it saw while it waited is one. The sleep of one second before the
+  restart stays: it lets the clock pass the second the pods were created in.
+TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds: >-
+  progressDeadlineSeconds in the manifest went from 5 to 20. The pause of the
+  test is 30 seconds, so it is still longer than the deadline, which is what
+  the test is about. With 5, a pod of the new revision that needed more than
+  five seconds to get ready made the Rollout Degraded for a reason the test is
+  not about, and the test failed on "unexpected status Degraded" in two full
+  runs in a row (fork runs 46280774455 and 46287773264, the pod still Pending
+  after 6 and 7 seconds); it passed when run again.
+TestBlueGreenScaleDownDelay: >-
+  The two Sleep(1s) before the last two groups of expectations became waits
+  for the number of pods in the status that the group then asserts (3, and 2
+  after scaleDownDelayRevisionLimit is lowered). The status still has the pod
+  of a ReplicaSet until the reconcile after the one that scaled it down, and
+  one second was not always enough for that: "Expected 3 current replicas.
+  Actual: 4" right after the pods of revision 1 were found gone (fork run
+  46296098832, the Kubernetes 1.34 job); the test passed when run again. All
+  expectations are unchanged. A wait can end sooner than the second the sleep
+  took, so the expectations after it can come sooner than before.
+TestRolloutAbortRetryPromote: >-
+  After the retry and the wait for Paused, a wait was added before the two pod
+  counts are asserted: for the ReplicaSet of revision 2 to report a status
+  that is of its latest change, with one available pod, and to have one pod
+  that is not being deleted. In three full runs in a row (fork runs
+  46299310891, 46304065633 and 46306329357) and in 2 of 5 passes of the test
+  on its own (46308334869) the Rollout was Paused in the same second in which
+  it was retried, and "revision:2 pod count == 1" failed with 0: the Rollout
+  was at step 1 of 2 with two available pods while the pod of revision 2,
+  scaled down by the abort a moment before, was being deleted. A first
+  version of the wait, for one pod of revision 2 that is not being deleted,
+  was met at once by the pod that was about to be deleted, and failed the
+  same way; that is the run of the test on its own. The controller counts a
+  setWeight step as done on the pods a ReplicaSet reports, also when the
+  report is older than the ReplicaSet's last change
+  (TestCompletedCurrentCanaryStep in rollout/canary_logic_test.go has the
+  case). The test passed when run again. The pause step of the Rollout is 15
+  seconds, where it was 3. The pause runs from the moment the Rollout says
+  Paused, which after a retry is before the pod of revision 2 is back; with
+  3 seconds the pause was over and revision 1 scaled down by the time that
+  pod was available, and "revision:1 pod count == 1" failed with 0, in 2 of
+  5 passes on Kubernetes 1.34 (fork run 46467909255: retried and Paused at
+  17:03:10, the pod available at 17:03:13, revision 1 gone). All
+  expectations are unchanged.
+TestCanaryProgressDeadlineExceededWithPause: >-
+  periodSeconds of the readiness probe in the manifest went from 30 to 5.
+  With 30, a pod whose first probe failed was not ready for another half
+  minute, and the 90 seconds the last wait has for three pods were not enough
+  in one full run (fork run 46299310891, the Kubernetes 1.35 job: the third
+  pod Running and not ready after 32 seconds); the test passed when run
+  again, after 130 seconds. What makes the Rollout Degraded before it is
+  Healthy, which is what the test is about, is initialDelaySeconds 10 against
+  progressDeadlineSeconds 5, and both are unchanged.
+TestBlueGreenPrePromotionFail: >-
+  One expectation was added after the Rollout is Degraded: its status message
+  says "Blue/green pre-promotion analysis phase error/failed". The unit test
+  that asserted the message, on a fake clientset, is being deleted, and
+  nothing else did: which of the two analyses the message names is decided
+  where the run is reconciled, which only a whole reconcile reaches. Nothing
+  else changed.
+TestBlueGreenPostPromotionFail: >-
+  The same for the analysis after the promotion: the message says
+  "Blue/green post-promotion analysis phase error/failed". gofmt also
+  respaced `Sleep(2*time.Second)` in the chain, which is longer now.
+TestSMIExperimentStep: >-
+  The Sleep(5s) after the Rollout reaches its Experiment step became a wait
+  for the TrafficSplit to have three backends, which is the first thing the
+  step that follows asserts. The backend of the Experiment is written when
+  its pods are available, and with other tests running that took longer than
+  five seconds: the first attempt found two backends in the full fork runs
+  46460954618 (Kubernetes 1.35) and 46463007124 (1.34). Upstream's CI has not
+  run this test: its cluster does not serve the TrafficSplit at the version
+  the test looks for. The assertions are unchanged.
+TestCanaryDuration_Retry: >-
+  The wait for Paused after the retry no longer has a bound of ten seconds of
+  its own; it has the bound every wait has. The Rollout is Paused when the
+  canary pod that the abort removed is back and ready, and in fork run
+  46463007124 (Kubernetes 1.34) that took a little over ten seconds: the dump
+  printed at the failure shows the Rollout Paused with a canary pod ten
+  seconds old. The assertions are unchanged.
+TestBlueGreenDuration_AutoPromotion: >-
+  The wait for Healthy after the update no longer has a bound of ten seconds of
+  its own; it has the bound every wait has. In those ten seconds the new pod
+  has to start and be ready and the two seconds of autoPromotionSeconds have to
+  pass; in fork run 46624823487 (Kubernetes 1.34, with the 48 RolloutPlugin
+  tests running beside it) that took longer. A Rollout that is never promoted
+  still fails the wait. The assertions are unchanged.
+TestCanaryScaleDownDelay: >-
+  After the update to revision 3 and the wait for Healthy, a wait was added
+  for the ReplicaSet of revision 1 to be scaled to zero, in front of the
+  assertions. The body slept one second there; the ReplicaSet is scaled
+  down, and loses its deadline annotation in the same write, in a reconcile
+  after the one that makes the Rollout Healthy, and in the full fork run
+  46471350801 (Kubernetes 1.35) that was more than a second later: the first
+  attempt found one replica and the annotation. The sleep and the
+  assertions are unchanged; gofmt respaced `Sleep(2*time.Second)` earlier in
+  the chain, which is longer now.
+# Upstream's RolloutPlugin tests (#4580) that read the events of the
+# RolloutPlugin right after a wait for its status. The controller records an
+# event after the status write it goes with, and the event reaches the API
+# server later: the first fork run of these tests (46621893636, Kubernetes
+# 1.34, controller outside the test binary) read the events of
+# TestRolloutPluginEvents in the second the RolloutPlugin became Healthy and
+# found no RolloutPluginCompleted, which the controller had recorded in that
+# same second. Each test now waits, before its assertions, for the event it
+# asserts (WaitForRolloutPluginEvent, at most 10 s). The assertions are as they
+# were.
+TestRolloutPluginEvents: >-
+  One line added after the wait for Healthy:
+  WaitForRolloutPluginEvent(conditions.RolloutPluginCompletedReason).
+TestRolloutPluginAbortEvent: >-
+  One line added after the wait for Degraded:
+  WaitForRolloutPluginEvent(conditions.RolloutPluginAbortedReason).
+TestRolloutPluginAbortIgnoredWhenFullyUpdated: >-
+  One line added after the Sleep(2s):
+  WaitForRolloutPluginEvent(conditions.RolloutPluginAbortIgnoredReason).
+# Tests of test/e2e whose bodies differ from the baseline, by name, with the
+# reason (the format of test/e2e/body-exceptions.yaml).
+TestRolloutPluginDeletionReleasesPartition: >-
+  One assertion added after the deletion: the StatefulSet no longer has the
+  annotation statefulset.PartitionAnnotation. With it, this test asserts on a
+  cluster what row 1 of the unit test TestDeletionCleanup asserted on the
+  fake client (partition gone, annotation gone, no entry of the plugin), whose
+  row now asserts only the apply the plugin sends. Nothing else changed.
+TestRolloutPluginDeletionKeepsSharedPartition: >-
+  One assertion added after the deletion: the StatefulSet no longer has the
+  annotation statefulset.PartitionAnnotation, which the plugin alone owned,
+  while the partition another manager also applied is kept. With it, this
+  test asserts on a cluster what row 2 of the unit test TestDeletionCleanup
+  asserted on the fake client. Nothing else changed.
+# Upstream's tests of the duration fields gave many of their waits a bound
+# of ten seconds of their own; each of those waits has the bound every wait
+# has now. In ten seconds a pod has to start and be ready, under the load of
+# the whole suite: TestBlueGreenDuration_AutoPromotion failed for it in fork
+# run 46624823487 and TestBlueGreenDuration_InitialRollout in 46640019708
+# (both Kubernetes 1.34). A Rollout that never reaches the state waited for
+# still fails the wait. Only the bounds changed; the assertions did not.
+TestCanaryDuration_InitialRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SpecPaused: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_PauseStep: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_IndefinitePauseStep: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_FullyPromoted: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_Abort: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SupersededRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_SupersededRollback: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_RollbackOutsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_RollbackInsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestCanaryDuration_ScalingOnly: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_InitialRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SpecPaused: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_ManualPromotion: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_FullyPromoted: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_Abort: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_Retry: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollout: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollbackToStable: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_SupersededRollback: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_RollbackOutsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_RollbackInsideWindow: >-
+  The ten-second bound of its waits is gone (see the comment above).
+TestBlueGreenDuration_ScalingOnly: >-
+  The ten-second bound of its waits is gone (see the comment above).

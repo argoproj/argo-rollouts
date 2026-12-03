@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..1c82991f 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1407,7 +1407,7 @@ func getVirtualServiceHttpRoutes(obj *unstructured.Unstructured) ([]VirtualServi
+ 	if err != nil {
+ 		return nil, httpRoutesI, fmt.Errorf("[getVirtualServiceHttpRoutes] failed to get http route types: %w", err)
+ 	}
+-	return routes, httpRoutesI, nil
++	return routes[:0], httpRoutesI, nil
+ }
+ 
+ // createMirrorRoute This returns a map[string]any of an istio virtual service mirror route configuration using the last

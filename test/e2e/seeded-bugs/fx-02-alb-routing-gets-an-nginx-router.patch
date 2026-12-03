@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..ad1db43b 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -57,7 +57,7 @@ func trafficRoutersOf(trafficRouting *v1alpha1.RolloutTrafficRouting) []trafficR
+ 		routers = append(routers, trafficRouter{kind: nginx.Type})
+ 	}
+ 	if trafficRouting.ALB != nil {
+-		routers = append(routers, trafficRouter{kind: alb.Type})
++		routers = append(routers, trafficRouter{kind: nginx.Type})
+ 	}
+ 	if trafficRouting.SMI != nil {
+ 		routers = append(routers, trafficRouter{kind: smi.Type})

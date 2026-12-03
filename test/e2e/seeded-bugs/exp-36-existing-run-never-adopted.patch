@@ -1,0 +1,13 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 142b6dae..9f371874 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -279,7 +279,7 @@ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.
+ 		controllerRef := metav1.GetControllerOf(existingRun)
+ 		controllerUIDEqual := controllerRef != nil && controllerRef.UID == newControllerRef.UID
+ 		logCtx.Infof("Encountered collision of existing analysisrun %s (phase: %s, equal: %v, controllerUIDEqual: %v)", existingRun.Name, existingRun.Status.Phase, existingEqual, controllerUIDEqual)
+-		if !existingRun.Status.Phase.Completed() && existingEqual && controllerUIDEqual {
++		if existingRun.Status.Phase.Completed() && existingEqual && controllerUIDEqual {
+ 			// If we get here, the existing run has been determined to be our analysis run and we
+ 			// likely reconciled the rollout with a stale cache (quite common).
+ 			return existingRun, nil

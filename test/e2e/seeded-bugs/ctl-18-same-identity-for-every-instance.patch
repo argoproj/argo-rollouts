@@ -1,0 +1,14 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..6e50a79b 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -753,7 +753,8 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
+ 	}
+ 
+ 	// add a uniquifier so that two processes on the same host don't accidentally both become active
+-	id = id + "_" + string(uuid.NewUUID())
++	_ = uuid.NewUUID()
++	id = "same-for-every-instance"
+ 	log.Infof("Leaderelection get id %s", id)
+ 
+ 	lockName := leaseLockName(c.instanceID)

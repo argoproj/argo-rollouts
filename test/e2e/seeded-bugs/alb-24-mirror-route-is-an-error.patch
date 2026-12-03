@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..36a67299 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -639,7 +639,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
+ }
+ 
+ func (r *Reconciler) SetMirrorRoute(setMirrorRoute *v1alpha1.SetMirrorRoute) error {
+-	return nil
++	return fmt.Errorf("mirror routes are not supported")
+ }
+ 
+ func (r *Reconciler) RemoveManagedRoutes() error {

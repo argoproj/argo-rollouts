@@ -1,0 +1,14 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..825100ac 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -151,7 +151,8 @@ func (r *Reconciler) weightPatch(ingress *ingressutil.Ingress, desiredWeight int
+ 	if err != nil {
+ 		return nil, false, err
+ 	}
+-	desiredIngress := ingressutil.NewIngressWithAnnotations(ingress.Mode(), desiredAnnotations)
++	desiredIngress := ingressutil.NewIngressWithAnnotations(ingress.Mode(), ingress.GetAnnotations())
++	_ = desiredAnnotations
+ 	patch, modified, err := ingressutil.BuildIngressPatch(ingress.Mode(), ingress, desiredIngress, ingressutil.WithAnnotations())
+ 	if err != nil {
+ 		return nil, false, patchNotBuilt{err}

@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..f7ff466b 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -467,7 +467,7 @@ func setDestinationRuleHashes(dRuleNew *DestinationRule, dRuleSpec *v1alpha1.Ist
+ 			} else {
+ 				delete(subset.Labels, v1alpha1.DefaultRolloutUniqueLabelKey)
+ 			}
+-		} else if dest, ok := svcToDest[subset.Name]; ok { // Current experiment steps
++		} else if dest, ok := svcToDest[subset.Name]; !ok { // Current experiment steps
+ 			if dest.PodTemplateHash != "" {
+ 				subset.Labels[v1alpha1.DefaultRolloutUniqueLabelKey] = dest.PodTemplateHash
+ 				delete(svcToDest, subset.Name)

@@ -133,8 +133,10 @@ func (c *rolloutContext) setRolloutRevision(revision string) error {
 	return nil
 }
 
-func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
-	ctx := context.TODO()
+// desiredReplicaSet is the ReplicaSet of the pod template the Rollout has now, as the controller creates it:
+// without pods, named after the Rollout and the hash of the template, and with the revision after the highest
+// one among the older ReplicaSets, which is returned with it. It reads the context and changes nothing.
+func (c *rolloutContext) desiredReplicaSet() (*appsv1.ReplicaSet, string) {
 	// Calculate the max revision number among all old RSes
 	maxOldRevision := replicasetutil.MaxRevision(c.olderRSs)
 	// Calculate revision number for this new replica set
@@ -189,6 +191,12 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 		}
 		newRS, _ = replicasetutil.SyncReplicaSetEphemeralPodMetadata(newRS, ephemeralMetadata)
 	}
+	return newRS, newRevision
+}
+
+func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
+	ctx := context.TODO()
+	newRS, newRevision := c.desiredReplicaSet()
 
 	// Create the new ReplicaSet. If it already exists, then we need to check for possible
 	// hash collisions. If there is any other error, we need to report it in the status of
@@ -326,19 +334,26 @@ func (c *rolloutContext) isScalingEvent() (bool, error) {
 		return false, fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in isScalingEvent: %w", err)
 	}
 
+	return replicasChanged(c.rollout, c.newRS, c.stableRS), nil
+}
+
+// replicasChanged says whether spec.replicas of the Rollout is another number than the one its new or its
+// stable ReplicaSet was last sized for, which the ReplicaSet has in its desired-replicas annotation. A
+// ReplicaSet that is scaled to zero does not count, nor does one without the annotation.
+func replicasChanged(rollout *v1alpha1.Rollout, newRS, stableRS *appsv1.ReplicaSet) bool {
 	// We only care about scaling events on the newRS and stableRS because these are the only replicasets that we ever
 	// adjust the replicas counts on as well as the desired annotation. When we have stacked rollouts going the middle
 	// replicasets will never have the desired annotation updated this can cause a tight loop of isScalingEvent -> syncReplicasOnly -> isScalingEvent
-	for _, rs := range controller.FilterActiveReplicaSets([]*appsv1.ReplicaSet{c.newRS, c.stableRS}) {
+	for _, rs := range controller.FilterActiveReplicaSets([]*appsv1.ReplicaSet{newRS, stableRS}) {
 		desired, ok := annotations.GetDesiredReplicasAnnotation(rs)
 		if !ok {
 			continue
 		}
-		if desired != defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas) {
-			return true, nil
+		if desired != defaults.GetReplicasOrDefault(rollout.Spec.Replicas) {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func (c *rolloutContext) scaleReplicaSetAndRecordEvent(rs *appsv1.ReplicaSet, newScale int32) (bool, *appsv1.ReplicaSet, error) {
@@ -640,8 +655,11 @@ func (c *rolloutContext) emitPendingRolloutDuration() {
 // reconcileRevisionHistoryLimit is responsible for cleaning up a rollout ie. retains all but the latest N old replica sets
 // where N=r.Spec.RevisionHistoryLimit. Old replica sets are older versions of the podtemplate of a rollout kept
 // around by default 1) for historical reasons.
-func (c *rolloutContext) reconcileRevisionHistoryLimit(oldRSs []*appsv1.ReplicaSet) error {
-	ctx := context.TODO()
+// replicaSetsToCleanUp returns the old ReplicaSets that are deleted for the revision history limit of the
+// Rollout: of the ones that are not being deleted already, the oldest beyond the limit, except those that
+// still have pods or whose size of zero their controller has not observed yet. A ReplicaSet that is left for
+// that reason is not made up for by a newer one.
+func (c *rolloutContext) replicaSetsToCleanUp(oldRSs []*appsv1.ReplicaSet) []*appsv1.ReplicaSet {
 	revHistoryLimit := defaults.GetRevisionHistoryLimitOrDefault(c.rollout)
 
 	// Avoid deleting replica set with deletion timestamp set
@@ -657,15 +675,28 @@ func (c *rolloutContext) reconcileRevisionHistoryLimit(oldRSs []*appsv1.ReplicaS
 	c.log.Infof("Cleaning up %d old replicasets from revision history limit %d", len(cleanableRSes), revHistoryLimit)
 
 	sort.Sort(controller.ReplicaSetsByCreationTimestamp(cleanableRSes))
-	podHashToArList := analysisutil.SortAnalysisRunByPodHash(c.otherArs)
-	podHashToExList := experimentutil.SortExperimentsByPodHash(c.otherExs)
 	c.log.Info("Looking to cleanup old replica sets")
+	var toCleanUp []*appsv1.ReplicaSet
 	for i := int32(0); i < diff; i++ {
 		rs := cleanableRSes[i]
 		// Avoid delete replica set with non-zero replica counts
 		if rs.Status.Replicas != 0 || *(rs.Spec.Replicas) != 0 || rs.Generation > rs.Status.ObservedGeneration || rs.DeletionTimestamp != nil {
 			continue
 		}
+		toCleanUp = append(toCleanUp, rs)
+	}
+	return toCleanUp
+}
+
+func (c *rolloutContext) reconcileRevisionHistoryLimit(oldRSs []*appsv1.ReplicaSet) error {
+	ctx := context.TODO()
+	toCleanUp := c.replicaSetsToCleanUp(oldRSs)
+	if len(toCleanUp) == 0 {
+		return nil
+	}
+	podHashToArList := analysisutil.SortAnalysisRunByPodHash(c.otherArs)
+	podHashToExList := experimentutil.SortExperimentsByPodHash(c.otherExs)
+	for _, rs := range toCleanUp {
 		c.log.Infof("Trying to cleanup replica set %q", rs.Name)
 		if err := c.kubeclientset.AppsV1().ReplicaSets(rs.Namespace).Delete(ctx, rs.Name, metav1.DeleteOptions{}); err != nil && !errors.IsNotFound(err) {
 			// Return error instead of aggregating and continuing DELETEs on the theory
@@ -693,6 +724,49 @@ func (c *rolloutContext) reconcileRevisionHistoryLimit(oldRSs []*appsv1.ReplicaS
 	return nil
 }
 
+// pausedConditions returns the conditions of the Rollout that have to change so that they say whether the
+// Rollout is paused, has been resumed, or is being tried again after an abort. It returns none when they say
+// so already.
+func pausedConditions(rollout *v1alpha1.Rollout) []*v1alpha1.RolloutCondition {
+	// TODO: The code below should be refactored so the current reconciliation does not update the conditions
+	// before reconciling the status, but during the same update.
+	// For instance, the reconciliation should use rollout.Status.Abort or c.spec.paused rather than the
+	// conditions to determine what to do during the reconciliation, then update the conditions.
+
+	// Progressing condition
+	progCond := conditions.GetRolloutCondition(rollout.Status, v1alpha1.RolloutProgressing)
+	progCondPaused := progCond != nil && progCond.Reason == conditions.RolloutPausedReason
+
+	isPaused := len(rollout.Status.PauseConditions) > 0 || rollout.Spec.Paused
+	abortCondExists := progCond != nil && progCond.Reason == conditions.RolloutAbortedReason
+
+	var updatedConditions []*v1alpha1.RolloutCondition
+
+	if (isPaused != progCondPaused) && !abortCondExists && !conditions.RolloutCompleted(&rollout.Status) {
+		if isPaused {
+			updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
+		} else {
+			updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutResumedReason, conditions.RolloutResumedMessage))
+		}
+	}
+
+	if !rollout.Status.Abort && abortCondExists {
+		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutRetryReason, conditions.RolloutRetryMessage))
+	}
+
+	pauseCond := conditions.GetRolloutCondition(rollout.Status, v1alpha1.RolloutPaused)
+	pausedCondTrue := pauseCond != nil && pauseCond.Status == corev1.ConditionTrue
+
+	if (isPaused != pausedCondTrue) && !abortCondExists {
+		condStatus := corev1.ConditionFalse
+		if isPaused {
+			condStatus = corev1.ConditionTrue
+		}
+		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutPaused, condStatus, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
+	}
+	return updatedConditions
+}
+
 // checkPausedConditions checks if the given rollout is paused or not and adds an appropriate condition.
 // These conditions are needed so that we won't accidentally report lack of progress for resumed rollouts
 // that were paused for longer than progressDeadlineSeconds.
@@ -708,43 +782,7 @@ func (c *rolloutContext) checkPausedConditions() error {
 		return nil
 	}
 
-	// TODO: The code below should be refactored so the current reconciliation does not update the conditions
-	// before reconciling the status, but during the same update.
-	// For instance, the reconciliation should use c.rollout.Status.Abort or c.spec.paused rather than the
-	// conditions to determine what to do during the reconciliation, then update the conditions.
-
-	// Progressing condition
-	progCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutProgressing)
-	progCondPaused := progCond != nil && progCond.Reason == conditions.RolloutPausedReason
-
-	isPaused := len(c.rollout.Status.PauseConditions) > 0 || c.rollout.Spec.Paused
-	abortCondExists := progCond != nil && progCond.Reason == conditions.RolloutAbortedReason
-
-	var updatedConditions []*v1alpha1.RolloutCondition
-
-	if (isPaused != progCondPaused) && !abortCondExists && !conditions.RolloutCompleted(&c.rollout.Status) {
-		if isPaused {
-			updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
-		} else {
-			updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutResumedReason, conditions.RolloutResumedMessage))
-		}
-	}
-
-	if !c.rollout.Status.Abort && abortCondExists {
-		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutRetryReason, conditions.RolloutRetryMessage))
-	}
-
-	pauseCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutPaused)
-	pausedCondTrue := pauseCond != nil && pauseCond.Status == corev1.ConditionTrue
-
-	if (isPaused != pausedCondTrue) && !abortCondExists {
-		condStatus := corev1.ConditionFalse
-		if isPaused {
-			condStatus = corev1.ConditionTrue
-		}
-		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutPaused, condStatus, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
-	}
-
+	updatedConditions := pausedConditions(c.rollout)
 	if len(updatedConditions) == 0 {
 		return nil
 	}
@@ -993,11 +1031,10 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 	}
 }
 
-// persistRolloutStatus persists updates to rollout status. If no changes were made, it is a no-op
-func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus) error {
-	ctx := context.TODO()
-	logCtx := logutil.WithVersionFields(c.log, c.rollout)
-
+// completeStatus adds to the status of a pass what every status gets before it is saved: the generations that
+// were observed, an abort for a progress deadline that has passed, the pause fields, the conditions, the phase
+// and the duration. It records events and notes an abort in the pause context, and writes nothing.
+func (c *rolloutContext) completeStatus(newStatus *v1alpha1.RolloutStatus) {
 	// First resolve the observed generation since we are "done" updating the status
 	newStatus.ObservedGeneration = strconv.Itoa(int(c.rollout.Generation))
 	if c.rollout.Spec.TemplateResolvedFromRef {
@@ -1026,6 +1063,14 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
 	// Calculate duration status - handles all duration tracking state transitions.
 	// Completion metrics are stashed here and emitted only after the patch succeeds.
 	newStatus.Duration = c.calculateStatusDuration(newStatus)
+}
+
+// persistRolloutStatus persists updates to rollout status. If no changes were made, it is a no-op
+func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus) error {
+	ctx := context.TODO()
+	logCtx := logutil.WithVersionFields(c.log, c.rollout)
+
+	c.completeStatus(newStatus)
 
 	prevStatus := c.rollout.Status
 	patch, modified, err := diff.CreateTwoWayMergePatch(
@@ -1199,7 +1244,7 @@ func (c *rolloutContext) isRollback() bool {
 	// the stable state via a rollback or via a normal promotion.
 	rollbackToStable := c.rollout.Status.StableRS == newRSHash
 
-	rollbackToPreviousRevision := c.newRS.CreationTimestamp.Before(&c.stableRS.CreationTimestamp)
+	rollbackToPreviousRevision := replicasetutil.CreatedBefore(c.newRS, c.stableRS)
 	return rollbackToStable || rollbackToPreviousRevision
 }
 
@@ -1224,7 +1269,7 @@ func (c *rolloutContext) isRollbackWithinWindow() bool {
 	if c.newRS == nil || c.stableRS == nil {
 		return false
 	}
-	if !c.newRS.CreationTimestamp.Before(&c.stableRS.CreationTimestamp) {
+	if !replicasetutil.CreatedBefore(c.newRS, c.stableRS) {
 		return false
 	}
 	if c.rollout.Spec.RollbackWindow != nil {
@@ -1236,8 +1281,8 @@ func (c *rolloutContext) isRollbackWithinWindow() bool {
 				}
 
 				// is newRS < rs < stableRS ? then it's part of the window
-				if rs.CreationTimestamp.Before(&c.stableRS.CreationTimestamp) &&
-					c.newRS.CreationTimestamp.Before(&rs.CreationTimestamp) {
+				if replicasetutil.CreatedBefore(rs, c.stableRS) &&
+					replicasetutil.CreatedBefore(c.newRS, rs) {
 					windowSize = windowSize + 1
 				}
 			}

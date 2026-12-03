@@ -70,16 +70,41 @@ func (c *Controller) getAnalysisRunsForRollout(rollout *v1alpha1.Rollout) ([]*v1
 	return ownedByRollout, nil
 }
 
-func (c *rolloutContext) reconcileAnalysisRuns() error {
+// analysisRunAction is what a reconcile does about the current AnalysisRun of one analysis of a Rollout: of a
+// step, of the background analysis, or of the analysis before or after a blue-green promotion.
+type analysisRunAction int
+
+const (
+	// keepAnalysisRun: nothing is done to the run, and the status goes on naming it, if there is one.
+	keepAnalysisRun analysisRunAction = iota
+	// forgetAnalysisRun: nothing is done to the run, and the status names no run.
+	forgetAnalysisRun
+	// cancelAndForgetAnalysisRun: the run is told to terminate, and the status names no run.
+	cancelAndForgetAnalysisRun
+	// cancelAndKeepAnalysisRun: the run is told to terminate, and the status goes on naming it.
+	cancelAndKeepAnalysisRun
+	// startAnalysisRun: a new run is created, and the status names it.
+	startAnalysisRun
+)
+
+// skipsAnalysis says whether the Rollout is in a state in which it has no analysis to do: it is fully promoted
+// or being promoted in full, aborted, rolling back fast, or has no stable ReplicaSet yet. Its current runs are
+// then told to terminate.
+func (c *rolloutContext) skipsAnalysis() bool {
 	isAborted := c.pauseContext.IsAborted()
 	isFastRollback := c.isFastRollback()
 	initialDeploy := c.rollout.Status.StableRS == ""
 	isFullyPromoted := rolloututil.IsFullyPromoted(c.rollout)
-	shouldCancelCurrentAnalysis := isFullyPromoted || isAborted || c.rollout.Status.PromoteFull || isFastRollback || initialDeploy
-
-	newCurrentAnalysisRuns := analysisutil.CurrentAnalysisRuns{}
-	if shouldCancelCurrentAnalysis {
+	if isFullyPromoted || isAborted || c.rollout.Status.PromoteFull || isFastRollback || initialDeploy {
 		c.log.Infof("Skipping analysis: fullyPromoted: %v, isAborted: %v, promoteFull: %v, isFastRollback: %v, initialDeploy: %v", isFullyPromoted, isAborted, c.rollout.Status.PromoteFull, isFastRollback, initialDeploy)
+		return true
+	}
+	return false
+}
+
+func (c *rolloutContext) reconcileAnalysisRuns() error {
+	newCurrentAnalysisRuns := analysisutil.CurrentAnalysisRuns{}
+	if c.skipsAnalysis() {
 		err := c.cancelAnalysisRuns(c.currentArs.ToArray())
 		if err != nil {
 			return err
@@ -241,24 +266,38 @@ func (c *rolloutContext) reconcileAnalysisRunStatusChanges(currARs analysisutil.
 	)
 }
 
-func (c *rolloutContext) reconcilePrePromotionAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+// prePromotionAnalysisRunAction decides what to do about the run of the analysis before a blue-green promotion.
+func (c *rolloutContext) prePromotionAnalysisRunAction() analysisRunAction {
 	currentAr := c.currentArs.BlueGreenPrePromotion
 	if c.rollout.Spec.Strategy.BlueGreen.PrePromotionAnalysis == nil || len(c.rollout.Spec.Strategy.BlueGreen.PrePromotionAnalysis.Templates) == 0 {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return nil, err
+		return cancelAndForgetAnalysisRun
 	}
 	c.log.Info("Reconciling Pre Promotion Analysis")
 
 	if skipPrePromotionAnalysisRun(c.rollout, c.newRS, currentAr) {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return currentAr, err
+		return cancelAndKeepAnalysisRun
 	}
 
 	if getPauseCondition(c.rollout, v1alpha1.PauseReasonInconclusiveAnalysis) != nil {
-		return currentAr, nil
+		return keepAnalysisRun
 	}
 
 	if needsNewAnalysisRun(currentAr, c.rollout) {
+		return startAnalysisRun
+	}
+	return keepAnalysisRun
+}
+
+func (c *rolloutContext) reconcilePrePromotionAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+	currentAr := c.currentArs.BlueGreenPrePromotion
+	switch c.prePromotionAnalysisRunAction() {
+	case cancelAndForgetAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return nil, err
+	case cancelAndKeepAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return currentAr, err
+	case startAnalysisRun:
 		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
 		instanceID := analysisutil.GetInstanceID(c.rollout)
 		prePromotionLabels := analysisutil.PrePromotionLabels(podHash, instanceID)
@@ -316,25 +355,39 @@ func skipPostPromotionAnalysisRun(rollout *v1alpha1.Rollout, newRS *appsv1.Repli
 	return !annotations.IsSaturated(rollout, newRS)
 }
 
-func (c *rolloutContext) reconcilePostPromotionAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+// postPromotionAnalysisRunAction decides what to do about the run of the analysis after a blue-green promotion.
+func (c *rolloutContext) postPromotionAnalysisRunAction() analysisRunAction {
 	currentAr := c.currentArs.BlueGreenPostPromotion
 	if c.rollout.Spec.Strategy.BlueGreen.PostPromotionAnalysis == nil || len(c.rollout.Spec.Strategy.BlueGreen.PostPromotionAnalysis.Templates) == 0 {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return nil, err
+		return cancelAndForgetAnalysisRun
 	}
 
 	c.log.Info("Reconciling Post Promotion Analysis")
 	// don't start post-promotion if we are not ready to, or we are still waiting for target verification
 	if skipPostPromotionAnalysisRun(c.rollout, c.newRS, currentAr) || !c.areTargetsVerified() {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return currentAr, err
+		return cancelAndKeepAnalysisRun
 	}
 
 	if getPauseCondition(c.rollout, v1alpha1.PauseReasonInconclusiveAnalysis) != nil {
-		return currentAr, nil
+		return keepAnalysisRun
 	}
 
 	if needsNewAnalysisRun(currentAr, c.rollout) {
+		return startAnalysisRun
+	}
+	return keepAnalysisRun
+}
+
+func (c *rolloutContext) reconcilePostPromotionAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+	currentAr := c.currentArs.BlueGreenPostPromotion
+	switch c.postPromotionAnalysisRunAction() {
+	case cancelAndForgetAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return nil, err
+	case cancelAndKeepAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return currentAr, err
+	case startAnalysisRun:
 		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
 		instanceID := analysisutil.GetInstanceID(c.rollout)
 		postPromotionLabels := analysisutil.PostPromotionLabels(podHash, instanceID)
@@ -347,31 +400,25 @@ func (c *rolloutContext) reconcilePostPromotionAnalysisRun() (*v1alpha1.Analysis
 	return currentAr, nil
 }
 
-func (c *rolloutContext) reconcileBackgroundAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+// backgroundAnalysisRunAction decides what to do about the run of the background analysis of a canary. When the
+// run that is kept is inconclusive, or has failed or ended in an error, it notes the pause or the abort.
+func (c *rolloutContext) backgroundAnalysisRunAction() analysisRunAction {
 	currentAr := c.currentArs.CanaryBackground
 	if c.rollout.Spec.Strategy.Canary.Analysis == nil || len(c.rollout.Spec.Strategy.Canary.Analysis.Templates) == 0 {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return nil, err
+		return cancelAndForgetAnalysisRun
 	}
 
 	// Do not create a background run if the rollout is completely rolled out, just created, before the starting step
 	if rolloututil.IsFullyPromoted(c.rollout) || c.rollout.Status.StableRS == "" || c.rollout.Status.CurrentPodHash == "" || replicasetutil.BeforeStartingStep(c.rollout) {
-		return nil, nil
+		return forgetAnalysisRun
 	}
 
 	if getPauseCondition(c.rollout, v1alpha1.PauseReasonInconclusiveAnalysis) != nil {
-		return currentAr, nil
+		return keepAnalysisRun
 	}
 
 	if needsNewAnalysisRun(currentAr, c.rollout) {
-		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
-		instanceID := analysisutil.GetInstanceID(c.rollout)
-		backgroundLabels := analysisutil.BackgroundLabels(podHash, instanceID)
-		currentAr, err := c.createAnalysisRun(&c.rollout.Spec.Strategy.Canary.Analysis.RolloutAnalysis, "", backgroundLabels)
-		if err == nil {
-			c.log.WithField(logutil.AnalysisRunKey, currentAr.Name).Info("Created background AnalysisRun")
-		}
-		return currentAr, err
+		return startAnalysisRun
 	}
 	switch currentAr.Status.Phase {
 	case v1alpha1.AnalysisPhaseInconclusive:
@@ -382,6 +429,27 @@ func (c *rolloutContext) reconcileBackgroundAnalysisRun() (*v1alpha1.AnalysisRun
 			message += ": " + currentAr.Status.Message
 		}
 		c.pauseContext.AddAbort(message)
+	}
+	return keepAnalysisRun
+}
+
+func (c *rolloutContext) reconcileBackgroundAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+	currentAr := c.currentArs.CanaryBackground
+	switch c.backgroundAnalysisRunAction() {
+	case cancelAndForgetAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return nil, err
+	case forgetAnalysisRun:
+		return nil, nil
+	case startAnalysisRun:
+		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
+		instanceID := analysisutil.GetInstanceID(c.rollout)
+		backgroundLabels := analysisutil.BackgroundLabels(podHash, instanceID)
+		currentAr, err := c.createAnalysisRun(&c.rollout.Spec.Strategy.Canary.Analysis.RolloutAnalysis, "", backgroundLabels)
+		if err == nil {
+			c.log.WithField(logutil.AnalysisRunKey, currentAr.Name).Info("Created background AnalysisRun")
+		}
+		return currentAr, err
 	}
 	return currentAr, nil
 }
@@ -404,31 +472,25 @@ func (c *rolloutContext) createAnalysisRun(rolloutAnalysis *v1alpha1.RolloutAnal
 	return analysisutil.CreateWithCollisionCounter(c.log, analysisRunIf, *ar)
 }
 
-func (c *rolloutContext) reconcileStepBasedAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+// stepAnalysisRunAction decides what to do about the run of the analysis step a canary is at. When the run that
+// is kept is inconclusive, or has failed or ended in an error, it notes the pause or the abort.
+func (c *rolloutContext) stepAnalysisRunAction() analysisRunAction {
 	step, index := replicasetutil.GetCurrentCanaryStep(c.rollout)
 	currentAr := c.currentArs.CanaryStep
 
 	if len(c.rollout.Status.PauseConditions) > 0 || c.rollout.Status.Abort {
-		return currentAr, nil
+		return keepAnalysisRun
 	}
 
 	// for promotion cases
 	analysisRunFromPreviousStep := step != nil && step.Analysis != nil && currentAr != nil && currentAr.GetLabels()[v1alpha1.RolloutCanaryStepIndexLabel] != strconv.Itoa(int(*index))
 
 	if step == nil || step.Analysis == nil || len(step.Analysis.Templates) == 0 || index == nil || analysisRunFromPreviousStep {
-		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
-		return nil, err
+		return cancelAndForgetAnalysisRun
 	}
 	c.log.Infof("Reconciling analysis step (stepIndex: %d)", *index)
 	if needsNewAnalysisRun(currentAr, c.rollout) {
-		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
-		instanceID := analysisutil.GetInstanceID(c.rollout)
-		stepLabels := analysisutil.StepLabels(*index, podHash, instanceID)
-		currentAr, err := c.createAnalysisRun(step.Analysis, strconv.Itoa(int(*index)), stepLabels)
-		if err == nil {
-			c.log.WithField(logutil.AnalysisRunKey, currentAr.Name).Infof("Created AnalysisRun for step '%d'", *index)
-		}
-		return currentAr, err
+		return startAnalysisRun
 	}
 
 	switch currentAr.Status.Phase {
@@ -442,6 +504,26 @@ func (c *rolloutContext) reconcileStepBasedAnalysisRun() (*v1alpha1.AnalysisRun,
 		c.pauseContext.AddAbort(message)
 	}
 
+	return keepAnalysisRun
+}
+
+func (c *rolloutContext) reconcileStepBasedAnalysisRun() (*v1alpha1.AnalysisRun, error) {
+	currentAr := c.currentArs.CanaryStep
+	switch c.stepAnalysisRunAction() {
+	case cancelAndForgetAnalysisRun:
+		err := c.cancelAnalysisRuns([]*v1alpha1.AnalysisRun{currentAr})
+		return nil, err
+	case startAnalysisRun:
+		step, index := replicasetutil.GetCurrentCanaryStep(c.rollout)
+		podHash := replicasetutil.GetPodTemplateHash(c.newRS)
+		instanceID := analysisutil.GetInstanceID(c.rollout)
+		stepLabels := analysisutil.StepLabels(*index, podHash, instanceID)
+		currentAr, err := c.createAnalysisRun(step.Analysis, strconv.Itoa(int(*index)), stepLabels)
+		if err == nil {
+			c.log.WithField(logutil.AnalysisRunKey, currentAr.Name).Infof("Created AnalysisRun for step '%d'", *index)
+		}
+		return currentAr, err
+	}
 	return currentAr, nil
 }
 

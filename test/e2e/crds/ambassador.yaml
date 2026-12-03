@@ -1,0 +1,29 @@
+# The Mapping of Ambassador (Emissary-ingress) at getambassador.io/v2, the
+# version the Ambassador traffic router of Argo Rollouts asks for unless the
+# controller is started with --ambassador-api-version.
+#
+# This is not the CRD of Ambassador. It is written by hand and has no schema:
+# the API server stores whatever it is given. Nothing in the e2e cluster acts
+# on a Mapping; the tests need a place to keep them. The router reads
+# spec.service and spec.weight and writes a second Mapping next to each one it
+# is given.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: mappings.getambassador.io
+spec:
+  group: getambassador.io
+  scope: Namespaced
+  names:
+    kind: Mapping
+    listKind: MappingList
+    plural: mappings
+    singular: mapping
+  versions:
+    - name: v2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

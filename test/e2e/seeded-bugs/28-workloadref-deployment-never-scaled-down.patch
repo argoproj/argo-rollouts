@@ -1,0 +1,13 @@
+diff --git a/rollout/scale_utils.go b/rollout/scale_utils.go
+index 1704b710..a44fed3a 100644
+--- a/rollout/scale_utils.go
++++ b/rollout/scale_utils.go
+@@ -16,7 +16,7 @@ func (c *rolloutContext) scaleDeployment(targetScale *int32) error {
+ 	}
+ 
+ 	newReplicasCount := deploymentReplicasFor(*targetScale)
+-	if newReplicasCount == *deployment.Spec.Replicas {
++	if newReplicasCount <= *deployment.Spec.Replicas {
+ 		return nil
+ 	}
+ 	c.log.Infof("Scaling deployment %s to %d replicas", deploymentName, newReplicasCount)

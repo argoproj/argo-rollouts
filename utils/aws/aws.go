@@ -14,6 +14,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
@@ -270,8 +271,15 @@ func GetTargetGroupBindingsByService(ctx context.Context, dynamicClient dynamic.
 	if err != nil {
 		return nil, err
 	}
+	return targetGroupBindingsOfService(tgbList.Items, svc)
+}
+
+// targetGroupBindingsOfService returns the TargetGroupBindings among items that
+// name the Service and one of its ports, by number or by name, in the order of
+// items. It fails on the first item that does not decode.
+func targetGroupBindingsOfService(items []unstructured.Unstructured, svc corev1.Service) ([]TargetGroupBinding, error) {
 	var tgbs []TargetGroupBinding
-	for _, tgbUn := range tgbList.Items {
+	for _, tgbUn := range items {
 		tgb, err := toTargetGroupBinding(tgbUn.Object)
 		if err != nil {
 			return nil, err

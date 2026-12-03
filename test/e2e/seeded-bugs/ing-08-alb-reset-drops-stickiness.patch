@@ -1,0 +1,13 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..7c31d54e 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -109,7 +109,7 @@ func getResetALBActionStr(ingress *ingressutil.Ingress, action string) (string,
+ 		},
+ 	}
+ 
+-	if previousAction.ForwardConfig.TargetGroupStickinessConfig != nil {
++	if previousAction.ForwardConfig.TargetGroupStickinessConfig != nil && port == "" {
+ 		albAction.ForwardConfig.TargetGroupStickinessConfig = &ingressutil.ALBTargetGroupStickinessConfig{
+ 			Enabled:         previousAction.ForwardConfig.TargetGroupStickinessConfig.Enabled,
+ 			DurationSeconds: previousAction.ForwardConfig.TargetGroupStickinessConfig.DurationSeconds,

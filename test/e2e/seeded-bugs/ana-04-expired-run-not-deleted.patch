@@ -1,0 +1,13 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..a2689e48 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -849,7 +849,7 @@ func (c *Controller) garbageCollectMeasurements(run *v1alpha1.AnalysisRun, measu
+ 
+ func (c *Controller) maybeGarbageCollectAnalysisRun(run *v1alpha1.AnalysisRun, logger *log.Entry) error {
+ 	ctx := context.TODO()
+-	if run.DeletionTimestamp != nil || !isAnalysisRunTtlExceeded(run) {
++	if run.DeletionTimestamp != nil || isAnalysisRunTtlExceeded(run) || run.Spec.TTLStrategy == nil {
+ 		return nil
+ 	}
+ 	logger.Infof("Trying to cleanup TTL exceeded analysis run")

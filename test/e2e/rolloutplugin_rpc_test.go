@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/suite"
 	"go.yaml.in/yaml/v2"
 	corev1 "k8s.io/api/core/v1"
 
@@ -19,19 +18,14 @@ import (
 
 const E2EResourcePluginName = "resource/e2e-test"
 
-type RolloutPluginRpcSuite struct {
-	fixtures.E2ESuite
-}
-
-func TestRolloutPluginRpcSuite(t *testing.T) {
-	suite.Run(t, new(RolloutPluginRpcSuite))
-}
-
-func (s *RolloutPluginRpcSuite) SetupSuite() {
-	s.E2ESuite.SetupSuite()
+// newRolloutPluginRpcTest is the start of each test of this file: its
+// namespace, and a skip when the controller has no e2e resource plugin.
+func newRolloutPluginRpcTest(t *testing.T) *fixtures.Test {
+	s := fixtures.New(t)
 	if !isResourcePluginConfigured(&s.Common, s.GetControllerConfig()) {
 		s.T().SkipNow()
 	}
+	return s
 }
 
 // isResourcePluginConfigured checks the controller ConfigMap for the resource plugin entry.
@@ -54,7 +48,8 @@ func isResourcePluginConfigured(c *fixtures.Common, config *corev1.ConfigMap) bo
 }
 
 // TestRolloutPluginRpcBasicCanary tests a basic canary rollout using an external RPC resource plugin.
-func (s *RolloutPluginRpcSuite) TestRolloutPluginRpcBasicCanary() {
+func TestRolloutPluginRpcBasicCanary(t *testing.T) {
+	s := newRolloutPluginRpcTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1

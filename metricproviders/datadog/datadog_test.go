@@ -20,10 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
-	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -595,12 +592,11 @@ func TestFindCredentials(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			logCtx := *log.WithField("test", "test")
-			fakeClient := k8sfake.NewSimpleClientset()
-			fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-				return true, testCase.secret, nil
+			answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+				return testCase.secret, nil
 			})
 
-			address, apiKey, appKey, err := findCredentials(logCtx, fakeClient, "namespace", testCase.metric)
+			address, apiKey, appKey, err := findCredentials(logCtx, nil, "namespace", testCase.metric)
 			assert.Equal(t, err != nil, testCase.expectsError)
 			if !testCase.expectsError {
 				if testCase.expectsEmptyAddress {
@@ -688,12 +684,11 @@ func TestRequestTimeout(t *testing.T) {
 			}
 
 			logCtx := log.WithField("test", "test")
-			fakeClient := k8sfake.NewSimpleClientset()
-			fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-				return true, tokenSecret, nil
+			answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+				return tokenSecret, nil
 			})
 
-			provider, err := NewDatadogProvider(*logCtx, fakeClient, "namespace", metric)
+			provider, err := NewDatadogProvider(*logCtx, nil, "namespace", metric)
 			assert.NoError(t, err)
 			measurement := provider.Run(newAnalysisRun(), metric)
 

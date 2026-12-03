@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..ec6ad1df 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -183,7 +183,7 @@ func setBackendWeight(backendName string, backends []any, weight int64) error {
+ 		if !isFound {
+ 			return errors.New("serviceName field was not found in backend")
+ 		}
+-		if nameOfCurrentBackend == backendName {
++		if nameOfCurrentBackend != backendName {
+ 			found = true
+ 			typedBackend["weight"] = weight
+ 			break

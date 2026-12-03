@@ -12,9 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -333,12 +330,11 @@ func TestRunSuite(t *testing.T) {
 
 		logCtx := log.WithField("test", "test")
 
-		fakeClient := k8sfake.NewSimpleClientset()
-		fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
 			if test.useEnvVarForKeys {
-				return true, nil, nil
+				return &corev1.Secret{}, nil
 			}
-			return true, tokenSecret, nil
+			return tokenSecret, nil
 		})
 
 		// Enforce these having defaults
@@ -351,7 +347,7 @@ func TestRunSuite(t *testing.T) {
 		}
 		namespace := "namespace"
 
-		provider, _ := NewDatadogProvider(*logCtx, fakeClient, namespace, test.metric)
+		provider, _ := NewDatadogProvider(*logCtx, nil, namespace, test.metric)
 
 		metricsMetadata := provider.GetMetadata(test.metric)
 		assert.Nil(t, metricsMetadata)

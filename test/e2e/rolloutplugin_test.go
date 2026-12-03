@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/suite"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -115,16 +114,10 @@ spec:
 // a new revision on their own: after an abort and once a rollout completes.
 const rpBlockedPartition int32 = math.MaxInt32
 
-type RolloutPluginSuite struct {
-	fixtures.E2ESuite
-}
-
-func TestRolloutPluginSuite(t *testing.T) {
-	suite.Run(t, new(RolloutPluginSuite))
-}
-
-func (s *RolloutPluginSuite) SetupSuite() {
-	s.E2ESuite.SetupSuite()
+// newRolloutPluginTest is the start of each test of this file: its namespace,
+// and the analysis templates the tests share, applied in it.
+func newRolloutPluginTest(t *testing.T) *fixtures.Test {
+	s := fixtures.New(t)
 	// Shared analysis templates for analysis tests
 	s.ApplyManifests(`
 apiVersion: argoproj.io/v1alpha1
@@ -210,11 +203,13 @@ spec:
       web:
         url: "{{args.url-val}}"
 `)
+	return s
 }
 
 // Basic Canary Lifecycle Tests
 
-func (s *RolloutPluginSuite) TestRolloutPluginBasicCanary() {
+func TestRolloutPluginBasicCanary(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(rpCanary2Replicas).
 		SetRolloutPluginSteps(`
@@ -246,7 +241,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginBasicCanary() {
 }
 
 // TestRolloutPluginCanaryNoSteps tests a canary rollout with no steps (immediate promotion).
-func (s *RolloutPluginSuite) TestRolloutPluginCanaryNoSteps() {
+func TestRolloutPluginCanaryNoSteps(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	var initialRevision string
 	s.Given().
 		RolloutPluginObjects(rpCanary2Replicas).
@@ -276,7 +272,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginCanaryNoSteps() {
 		})
 }
 
-func (s *RolloutPluginSuite) TestRolloutPluginCanaryMultipleSteps() {
+func TestRolloutPluginCanaryMultipleSteps(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(rpCanary4Replicas).
 		SetRolloutPluginSteps(`
@@ -315,7 +312,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginCanaryMultipleSteps() {
 }
 
 // TestRolloutPluginInitialDeploy tests the initial deployment (no prior revision).
-func (s *RolloutPluginSuite) TestRolloutPluginInitialDeploy() {
+func TestRolloutPluginInitialDeploy(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(rpCanary2Replicas).
 		SetRolloutPluginSteps(`
@@ -337,7 +335,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginInitialDeploy() {
 // Pause and Resume Tests
 
 // TestRolloutPluginManualPause tests manual pause via spec.paused.
-func (s *RolloutPluginSuite) TestRolloutPluginManualPause() {
+func TestRolloutPluginManualPause(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -368,7 +367,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginManualPause() {
 }
 
 // TestRolloutPluginStepPauseAndPromote tests pause via canary step and promote.
-func (s *RolloutPluginSuite) TestRolloutPluginStepPauseAndPromote() {
+func TestRolloutPluginStepPauseAndPromote(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -395,7 +395,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginStepPauseAndPromote() {
 }
 
 // TestRolloutPluginPauseResumeDuringRollout tests pause/resume mid-rollout.
-func (s *RolloutPluginSuite) TestRolloutPluginPauseResumeDuringRollout() {
+func TestRolloutPluginPauseResumeDuringRollout(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -424,7 +425,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginPauseResumeDuringRollout() {
 // Abort Tests
 
 // TestRolloutPluginAbort tests aborting a rollout mid-canary.
-func (s *RolloutPluginSuite) TestRolloutPluginAbort() {
+func TestRolloutPluginAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -446,7 +448,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbort() {
 }
 
 // TestRolloutPluginAbortBeforePause tests aborting before reaching a pause step.
-func (s *RolloutPluginSuite) TestRolloutPluginAbortBeforePause() {
+func TestRolloutPluginAbortBeforePause(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -468,7 +471,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortBeforePause() {
 }
 
 // TestRolloutPluginAbortIdempotent tests that aborting an already-aborted rollout is idempotent.
-func (s *RolloutPluginSuite) TestRolloutPluginAbortIdempotent() {
+func TestRolloutPluginAbortIdempotent(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	var firstAbortedAt time.Time
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
@@ -503,7 +507,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortIdempotent() {
 // Restart Tests
 
 // TestRolloutPluginRestartAfterAbort tests restarting a rollout after abort.
-func (s *RolloutPluginSuite) TestRolloutPluginRestartAfterAbort() {
+func TestRolloutPluginRestartAfterAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -535,7 +540,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginRestartAfterAbort() {
 }
 
 // TestRolloutPluginRestartRejectedWithoutAbort tests that restart is rejected when not aborted.
-func (s *RolloutPluginSuite) TestRolloutPluginRestartRejectedWithoutAbort() {
+func TestRolloutPluginRestartRejectedWithoutAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -558,7 +564,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginRestartRejectedWithoutAbort() {
 }
 
 // TestRolloutPluginMultipleRestarts tests multiple restart cycles.
-func (s *RolloutPluginSuite) TestRolloutPluginMultipleRestarts() {
+func TestRolloutPluginMultipleRestarts(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -597,7 +604,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginMultipleRestarts() {
 // Promote Full Tests
 
 // TestRolloutPluginPromoteFull tests promoting a rollout to full (skip remaining steps).
-func (s *RolloutPluginSuite) TestRolloutPluginPromoteFull() {
+func TestRolloutPluginPromoteFull(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -621,7 +629,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginPromoteFull() {
 }
 
 // TestRolloutPluginPromoteFullFromFirstStep tests PromoteFull from step 0.
-func (s *RolloutPluginSuite) TestRolloutPluginPromoteFullFromFirstStep() {
+func TestRolloutPluginPromoteFullFromFirstStep(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(rpCanary2Replicas).
 		SetRolloutPluginSteps(`
@@ -647,7 +656,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginPromoteFullFromFirstStep() {
 // New Revision Mid-Rollout Tests
 
 // TestRolloutPluginNewRevisionMidRollout tests updating the image while a canary is in progress.
-func (s *RolloutPluginSuite) TestRolloutPluginNewRevisionMidRollout() {
+func TestRolloutPluginNewRevisionMidRollout(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -676,7 +686,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginNewRevisionMidRollout() {
 }
 
 // TestRolloutPluginNewRevisionClearsAbort tests that a new revision clears the aborted state.
-func (s *RolloutPluginSuite) TestRolloutPluginNewRevisionClearsAbort() {
+func TestRolloutPluginNewRevisionClearsAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -710,7 +721,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginNewRevisionClearsAbort() {
 // Progress Timeout Tests
 
 // TestRolloutPluginTimeoutNoAbort tests spec.timeoutSeconds exceeded without abort.
-func (s *RolloutPluginSuite) TestRolloutPluginTimeoutNoAbort() {
+func TestRolloutPluginTimeoutNoAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -781,7 +793,8 @@ spec:
 }
 
 // TestRolloutPluginTimeoutAbort tests spec.timeoutSeconds exceeded with abort enabled.
-func (s *RolloutPluginSuite) TestRolloutPluginTimeoutAbort() {
+func TestRolloutPluginTimeoutAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -853,7 +866,8 @@ spec:
 // Validation Tests
 
 // TestRolloutPluginInvalidSpecMissingStrategy tests InvalidSpec condition for missing strategy.
-func (s *RolloutPluginSuite) TestRolloutPluginInvalidSpecMissingStrategy() {
+func TestRolloutPluginInvalidSpecMissingStrategy(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -909,7 +923,8 @@ spec:
 }
 
 // TestRolloutPluginInvalidSpecPluginNotFound tests InvalidSpec for a nonexistent plugin.
-func (s *RolloutPluginSuite) TestRolloutPluginInvalidSpecPluginNotFound() {
+func TestRolloutPluginInvalidSpecPluginNotFound(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -968,7 +983,8 @@ spec:
 }
 
 // TestRolloutPluginInvalidSpecFix tests that fixing an invalid spec removes the InvalidSpec condition.
-func (s *RolloutPluginSuite) TestRolloutPluginInvalidSpecFix() {
+func TestRolloutPluginInvalidSpecFix(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1045,7 +1061,8 @@ spec:
 // TestRolloutPluginInvalidSpecRejectedByPlugin tests that a spec rejected by the plugin's Validate
 // (the built-in StatefulSet plugin defines no plugin.config) is marked InvalidSpec with the plugin's
 // reason, and that removing the config clears the condition and lets the rollout become Healthy.
-func (s *RolloutPluginSuite) TestRolloutPluginInvalidSpecRejectedByPlugin() {
+func TestRolloutPluginInvalidSpecRejectedByPlugin(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1123,7 +1140,8 @@ spec:
 // Analysis Tests
 
 // TestRolloutPluginBackgroundAnalysisSuccess tests successful background analysis.
-func (s *RolloutPluginSuite) TestRolloutPluginBackgroundAnalysisSuccess() {
+func TestRolloutPluginBackgroundAnalysisSuccess(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1199,7 +1217,8 @@ spec:
 }
 
 // TestRolloutPluginBackgroundAnalysisFail tests that a failed background analysis aborts the rollout.
-func (s *RolloutPluginSuite) TestRolloutPluginBackgroundAnalysisFail() {
+func TestRolloutPluginBackgroundAnalysisFail(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1267,7 +1286,8 @@ spec:
 }
 
 // TestRolloutPluginInlineAnalysisSuccess tests successful inline (step) analysis.
-func (s *RolloutPluginSuite) TestRolloutPluginInlineAnalysisSuccess() {
+func TestRolloutPluginInlineAnalysisSuccess(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1335,7 +1355,8 @@ spec:
 }
 
 // TestRolloutPluginInlineAnalysisFail tests that a failed inline analysis aborts the rollout.
-func (s *RolloutPluginSuite) TestRolloutPluginInlineAnalysisFail() {
+func TestRolloutPluginInlineAnalysisFail(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1409,7 +1430,8 @@ spec:
 }
 
 // TestRolloutPluginAnalysisRunOwnership tests that AnalysisRuns are owned by the RolloutPlugin.
-func (s *RolloutPluginSuite) TestRolloutPluginAnalysisRunOwnership() {
+func TestRolloutPluginAnalysisRunOwnership(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1483,7 +1505,8 @@ spec:
 
 // TestRolloutPluginInlineAnalysisInconclusive tests that an inconclusive inline analysis pauses
 // the rollout with PauseReasonInconclusiveAnalysis instead of aborting it.
-func (s *RolloutPluginSuite) TestRolloutPluginInlineAnalysisInconclusive() {
+func TestRolloutPluginInlineAnalysisInconclusive(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1560,7 +1583,8 @@ spec:
 
 // TestRolloutPluginStepAnalysisRunLabels tests that step AnalysisRuns get the correct
 // RolloutCanaryStepIndexLabel, RolloutTypeLabel and revision label and annotation.
-func (s *RolloutPluginSuite) TestRolloutPluginStepAnalysisRunLabels() {
+func TestRolloutPluginStepAnalysisRunLabels(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1
@@ -1642,7 +1666,8 @@ spec:
 // Conditions Tests
 
 // TestRolloutPluginConditions tests that proper conditions are set during lifecycle.
-func (s *RolloutPluginSuite) TestRolloutPluginConditions() {
+func TestRolloutPluginConditions(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -1682,7 +1707,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginConditions() {
 // Event Tests
 
 // TestRolloutPluginEvents tests that events are recorded during rollout lifecycle.
-func (s *RolloutPluginSuite) TestRolloutPluginEvents() {
+func TestRolloutPluginEvents(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1700,6 +1726,7 @@ func (s *RolloutPluginSuite) TestRolloutPluginEvents() {
 		WaitForRolloutPluginCanaryStepIndex(1, 300*time.Second).
 		PromoteRolloutPlugin().
 		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseHealthy, 300*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginCompletedReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			reasons := t.GetRolloutPluginEventReasons()
@@ -1721,7 +1748,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginEvents() {
 }
 
 // TestRolloutPluginAbortEvent tests that an abort event is recorded.
-func (s *RolloutPluginSuite) TestRolloutPluginAbortEvent() {
+func TestRolloutPluginAbortEvent(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1735,6 +1763,7 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortEvent() {
 		WaitForRolloutPluginCanaryStepIndex(1, 300*time.Second).
 		AbortRolloutPlugin().
 		WaitForRolloutPluginStatus(rov1.RolloutPluginPhaseDegraded, 300*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginAbortedReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			reasons := t.GetRolloutPluginEventReasons()
@@ -1746,7 +1775,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortEvent() {
 // Status Field Tests
 
 // TestRolloutPluginStatusFields tests that all key status fields are properly set.
-func (s *RolloutPluginSuite) TestRolloutPluginStatusFields() {
+func TestRolloutPluginStatusFields(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -1782,7 +1812,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginStatusFields() {
 }
 
 // TestRolloutPluginObservedGeneration tests that ObservedGeneration is updated on spec changes.
-func (s *RolloutPluginSuite) TestRolloutPluginObservedGeneration() {
+func TestRolloutPluginObservedGeneration(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	var initialGen int64
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
@@ -1813,7 +1844,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginObservedGeneration() {
 // Timed Pause Step Tests
 
 // TestRolloutPluginTimedPause tests that timed pause steps auto-advance.
-func (s *RolloutPluginSuite) TestRolloutPluginTimedPause() {
+func TestRolloutPluginTimedPause(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -1833,7 +1865,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginTimedPause() {
 // StatefulSet Partition Tests
 
 // TestRolloutPluginStatefulSetPartition tests that partition is set correctly during canary.
-func (s *RolloutPluginSuite) TestRolloutPluginStatefulSetPartition() {
+func TestRolloutPluginStatefulSetPartition(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 50
@@ -1864,7 +1897,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginStatefulSetPartition() {
 
 // TestRolloutPluginNoStepsBlocksPartition tests that a canary without steps promotes the new
 // revision and blocks the partition again once every pod has converged.
-func (s *RolloutPluginSuite) TestRolloutPluginNoStepsBlocksPartition() {
+func TestRolloutPluginNoStepsBlocksPartition(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	var stableRevision string
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas).
@@ -1891,7 +1925,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginNoStepsBlocksPartition() {
 // TestRolloutPluginDeletionReleasesPartition tests that deleting a RolloutPlugin mid-rollout
 // removes the partition the plugin alone owned, so the StatefulSet's rolling update finishes the
 // rollout.
-func (s *RolloutPluginSuite) TestRolloutPluginDeletionReleasesPartition() {
+func TestRolloutPluginDeletionReleasesPartition(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 50
@@ -1911,6 +1946,7 @@ func (s *RolloutPluginSuite) TestRolloutPluginDeletionReleasesPartition() {
 		ExpectStatefulSetPartition(0).
 		Assert(func(t *fixtures.Then) {
 			assert.False(s.T(), pluginOwnsStatefulSetFields(t.GetStatefulSet()), "plugin should no longer own any StatefulSet field")
+			assert.NotContains(s.T(), t.GetStatefulSet().Annotations, statefulset.PartitionAnnotation, "the plugin's annotation should be gone with its partition")
 			assert.Eventually(s.T(), func() bool {
 				sts := t.GetStatefulSet()
 				return sts.Status.UpdatedReplicas == 4 && sts.Status.CurrentRevision == sts.Status.UpdateRevision
@@ -1921,7 +1957,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginDeletionReleasesPartition() {
 // TestRolloutPluginDeletionKeepsSharedPartition tests that deleting a RolloutPlugin keeps a
 // partition another manager also applied, and drops only the plugin's ownership, so that manager
 // can then apply its own value without a conflict.
-func (s *RolloutPluginSuite) TestRolloutPluginDeletionKeepsSharedPartition() {
+func TestRolloutPluginDeletionKeepsSharedPartition(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 50
@@ -1936,6 +1973,7 @@ func (s *RolloutPluginSuite) TestRolloutPluginDeletionKeepsSharedPartition() {
 		Assert(func(t *fixtures.Then) {
 			sts := t.GetStatefulSet()
 			assert.False(s.T(), pluginOwnsStatefulSetFields(sts), "plugin should no longer own any StatefulSet field")
+			assert.NotContains(s.T(), sts.Annotations, statefulset.PartitionAnnotation, "the plugin's annotation, which it alone owned, should be gone")
 			assert.Equal(s.T(), int32(2), sts.Status.UpdatedReplicas, "deletion should not move any pod")
 		}).
 		When().
@@ -1952,7 +1990,8 @@ func pluginOwnsStatefulSetFields(sts *appsv1.StatefulSet) bool {
 
 // TestRolloutPluginRevertToStable tests that reverting the StatefulSet to the stable template
 // mid-canary rolls the canary pods back right away instead of running the steps again.
-func (s *RolloutPluginSuite) TestRolloutPluginRevertToStable() {
+func TestRolloutPluginRevertToStable(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	var stableRevision string
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
@@ -1985,7 +2024,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginRevertToStable() {
 
 // TestRolloutPluginPromoteFullAfterAbort tests that promoteFull resumes an aborted rollout and
 // promotes the canary revision to every pod.
-func (s *RolloutPluginSuite) TestRolloutPluginPromoteFullAfterAbort() {
+func TestRolloutPluginPromoteFullAfterAbort(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary2Replicas, `
 - setWeight: 50
@@ -2017,7 +2057,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginPromoteFullAfterAbort() {
 // TestRolloutPluginAbortIgnoredWhenFullyUpdated tests that an abort requested once every pod
 // already runs the canary revision is ignored with a warning event, since there is no stable pod
 // left to roll back to.
-func (s *RolloutPluginSuite) TestRolloutPluginAbortIgnoredWhenFullyUpdated() {
+func TestRolloutPluginAbortIgnoredWhenFullyUpdated(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -2043,6 +2084,7 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortIgnoredWhenFullyUpdated() {
 			return !rp.Status.Abort
 		}, "status.abort=false", 60*time.Second).
 		Sleep(2*time.Second).
+		WaitForRolloutPluginEvent(conditions.RolloutPluginAbortIgnoredReason).
 		Then().
 		Assert(func(t *fixtures.Then) {
 			rp := t.GetRolloutPlugin()
@@ -2058,7 +2100,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginAbortIgnoredWhenFullyUpdated() {
 // TestRolloutPluginStepsChangedMidRollout tests that editing the canary steps during a rollout
 // restarts it from the first of the new steps, including when the current step index is past the
 // end of the new steps.
-func (s *RolloutPluginSuite) TestRolloutPluginStepsChangedMidRollout() {
+func TestRolloutPluginStepsChangedMidRollout(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 25
@@ -2093,7 +2136,8 @@ spec:
 
 // TestRolloutPluginScaleDuringCanary tests that scaling the StatefulSet while paused at a step
 // keeps the canary at the step's weight of the new replica count.
-func (s *RolloutPluginSuite) TestRolloutPluginScaleDuringCanary() {
+func TestRolloutPluginScaleDuringCanary(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		HealthyRolloutPlugin(rpCanary4Replicas, `
 - setWeight: 50
@@ -2126,7 +2170,8 @@ func (s *RolloutPluginSuite) TestRolloutPluginScaleDuringCanary() {
 
 // TestRolloutPluginAbortTerminatesAnalysis tests that an abort terminates the running background
 // AnalysisRun (an indefinite one here) instead of leaving it running after the rollout is aborted.
-func (s *RolloutPluginSuite) TestRolloutPluginAbortTerminatesAnalysis() {
+func TestRolloutPluginAbortTerminatesAnalysis(t *testing.T) {
+	s := newRolloutPluginTest(t)
 	s.Given().
 		RolloutPluginObjects(`
 apiVersion: argoproj.io/v1alpha1

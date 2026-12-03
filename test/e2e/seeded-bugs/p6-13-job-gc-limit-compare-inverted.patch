@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..a9f2ee2e 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -359,7 +359,7 @@ func jobsToDelete(jobs []*batchv1.Job, limit int) int {
+ 		return jobs[i].CreationTimestamp.Before(&jobs[j].CreationTimestamp)
+ 	})
+ 	totalJobs := len(jobs)
+-	if totalJobs > limit {
++	if totalJobs < limit {
+ 		return totalJobs - limit
+ 	}
+ 	return 0

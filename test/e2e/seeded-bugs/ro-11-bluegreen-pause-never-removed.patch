@@ -1,0 +1,13 @@
+diff --git a/rollout/bluegreen.go b/rollout/bluegreen.go
+index 4fcc124a..19465286 100644
+--- a/rollout/bluegreen.go
++++ b/rollout/bluegreen.go
+@@ -144,7 +144,7 @@ func (c *rolloutContext) reconcileBlueGreenPause(activeSvc, previewSvc *corev1.S
+ 			}
+ 		} else {
+ 			c.log.Infof("pause completed")
+-			c.pauseContext.RemovePauseCondition(v1alpha1.PauseReasonBlueGreenPause)
++			// removed
+ 		}
+ 	} else {
+ 		// no pause condition exists. If Status.ControllerPause is true, the user manually resumed

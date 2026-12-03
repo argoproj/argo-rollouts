@@ -65,39 +65,65 @@ func NewCmdStatus(o *options.ArgoRolloutsOptions) *cobra.Command {
 			}
 
 			if !statusOptions.Watch {
-				if ri.Status == "Healthy" || ri.Status == "Degraded" {
-					fmt.Fprintln(o.Out, ri.Status)
-				} else {
-					fmt.Fprintf(o.Out, "%s - %s\n", ri.Status, ri.Message)
-				}
+				fmt.Fprint(o.Out, statusLine(ri))
 			} else {
-				rolloutUpdates := make(chan *rollout.RolloutInfo)
-				controller.RegisterCallback(func(roInfo *rollout.RolloutInfo) {
-					rolloutUpdates <- roInfo
-				})
-				go controller.Run(ctx)
-				statusOptions.WatchStatus(ctx.Done(), rolloutUpdates)
-
-				// the final rollout info after timeout or reach Healthy or Degraded status
-				ri, err = controller.GetRolloutInfo()
+				ri, err = statusOptions.watchUntilDone(ctx, controller)
 				if err != nil {
 					return err
 				}
 			}
 
-			if ri.Status == "Degraded" {
-				return fmt.Errorf("The rollout is in a degraded state with message: %s", ri.Message)
-			} else if ri.Status != "Healthy" && statusOptions.Watch {
-				return fmt.Errorf("Rollout status watch exceeded timeout")
-			}
-
-			return nil
+			return statusError(ri, statusOptions.Watch)
 		},
 		ValidArgsFunction: completionutil.RolloutNameCompletionFunc(o),
 	}
 	cmd.Flags().BoolVarP(&statusOptions.Watch, "watch", "w", true, "Watch the status of the rollout until it's done")
 	cmd.Flags().DurationVarP(&statusOptions.Timeout, "timeout", "t", time.Duration(0), "The length of time to watch before giving up. Non-zero values should contain a corresponding time unit (e.g. 1s, 2m, 3h). Zero means wait forever")
 	return cmd
+}
+
+// rolloutView is what the watch of the command needs of the view controller of a rollout.
+type rolloutView interface {
+	RegisterCallback(callback viewcontroller.RolloutInfoCallback)
+	Run(ctx context.Context) error
+	GetRolloutInfo() (*rollout.RolloutInfo, error)
+}
+
+// watchUntilDone has the view hand every change of the rollout to the watch, waits until the watch
+// has ended, and returns the rollout as the view has it then. The channel between the view and the
+// watch is never closed: the view can still report a change after the watch has ended.
+func (o *StatusOptions) watchUntilDone(ctx context.Context, view rolloutView) (*rollout.RolloutInfo, error) {
+	rolloutUpdates := make(chan *rollout.RolloutInfo)
+	view.RegisterCallback(func(roInfo *rollout.RolloutInfo) {
+		rolloutUpdates <- roInfo
+	})
+	go view.Run(ctx)
+	o.WatchStatus(ctx.Done(), rolloutUpdates)
+
+	// the final rollout info after timeout or reach Healthy or Degraded status
+	return view.GetRolloutInfo()
+}
+
+// statusLine is what the command prints for a rollout that it does not watch: the status, and
+// for a status other than Healthy and Degraded the message after it. The line ends with a newline.
+func statusLine(ri *rollout.RolloutInfo) string {
+	if ri.Status == "Healthy" || ri.Status == "Degraded" {
+		return fmt.Sprintln(ri.Status)
+	}
+	return fmt.Sprintf("%s - %s\n", ri.Status, ri.Message)
+}
+
+// statusError is the error the command ends with for the rollout as it was last read: none for a
+// Healthy rollout, one for a Degraded rollout, and for any other status one only when the rollout
+// was watched, because the watch then ended before the rollout was done.
+func statusError(ri *rollout.RolloutInfo, watched bool) error {
+	if ri.Status == "Degraded" {
+		return fmt.Errorf("The rollout is in a degraded state with message: %s", ri.Message)
+	} else if ri.Status != "Healthy" && watched {
+		return fmt.Errorf("Rollout status watch exceeded timeout")
+	}
+
+	return nil
 }
 
 func (o *StatusOptions) WatchStatus(stopCh <-chan struct{}, rolloutUpdates <-chan *rollout.RolloutInfo) string {

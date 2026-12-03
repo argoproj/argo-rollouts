@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..933c8507 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -199,7 +199,7 @@ func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.I
+ 		}
+ 
+ 		// If this rule was using the specified stableService backend, append it to the canary Ingress spec
+-		if hasStableServiceBackendRule {
++		if !hasStableServiceBackendRule {
+ 			desiredCanaryIngress.Spec.Rules = append(desiredCanaryIngress.Spec.Rules, *ingressRule)
+ 		}
+ 	}

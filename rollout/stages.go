@@ -3,6 +3,7 @@ package rollout
 import (
 	"fmt"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
@@ -92,7 +93,13 @@ func canaryStageSyncRevisionOnChange(c *rolloutContext) stageResult {
 	if !replicasetutil.PodTemplateOrStepsChanged(c.rollout, c.newRS) {
 		return stageResult{outcome: stageContinue}
 	}
-	newRS, err := c.getAllReplicaSetsAndSyncRevision()
+	return c.afterRevisionSyncOnChange(c.getAllReplicaSetsAndSyncRevision())
+}
+
+// afterRevisionSyncOnChange is what the first stage of the canary pipeline makes of the result of the sync that
+// a changed pod template or changed steps ask for: the new ReplicaSet as the sync left it and a stop that goes on
+// to the status sync, or, when the sync failed, the end of the pass with the error.
+func (c *rolloutContext) afterRevisionSyncOnChange(newRS *appsv1.ReplicaSet, err error) stageResult {
 	if err != nil {
 		// Leave c.newRS untouched and skip the status sync: syncing now would evaluate
 		// PodTemplateOrStepsChanged against a nil newRS and persist a reset status (cleared
@@ -107,7 +114,12 @@ func canaryStageSyncRevisionOnChange(c *rolloutContext) stageResult {
 }
 
 func canaryStageSyncReplicaSets(c *rolloutContext) stageResult {
-	newRS, err := c.getAllReplicaSetsAndSyncRevision()
+	return c.afterRevisionSync(c.getAllReplicaSetsAndSyncRevision())
+}
+
+// afterRevisionSync is what the second stage of the canary pipeline makes of the result of its sync: the new
+// ReplicaSet as the sync left it, or, when the sync failed, the end of the pass with the error.
+func (c *rolloutContext) afterRevisionSync(newRS *appsv1.ReplicaSet, err error) stageResult {
 	if err != nil {
 		// Leave c.newRS untouched and skip the status sync: syncing now would compute replica
 		// counts from a nil newRS (e.g. UpdatedReplicas flapping to 0 on a transient API error).

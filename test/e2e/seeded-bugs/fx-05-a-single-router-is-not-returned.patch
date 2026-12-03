@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..2647effc 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -99,7 +99,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
+ 	}
+ 
+ 	// ensure that the trafficReconcilers is a healthy list and its not empty
+-	if len(trafficReconcilers) > 0 {
++	if len(trafficReconcilers) > 1 {
+ 		return trafficReconcilers, nil
+ 	}
+ 

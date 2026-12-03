@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/create/create.go b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+index d19f45a1..25d44807 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/create/create.go
++++ b/pkg/kubectl-argo-rollouts/cmd/create/create.go
+@@ -284,7 +284,7 @@ func (c *CreateAnalysisRunOptions) analysisRunToCreate(namespace func() string)
+ 	}
+ 	templateArgs, err := c.ParseArgFlags()
+ 	if err != nil {
+-		return nil, "", err
++		return nil, "", nil
+ 	}
+ 	var templateName string
+ 	var obj *unstructured.Unstructured

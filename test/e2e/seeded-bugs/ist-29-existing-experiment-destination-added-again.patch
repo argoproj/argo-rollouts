@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..077be449 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -257,7 +257,6 @@ func processRoutes(routeType string, routeIdx int, destinations []VirtualService
+ 				patches = appendPatch(routeIdx, routeType, weight, stableWeight, idx, host, false, patches)
+ 			} else if dest, ok := svcToDest[host]; ok { // Patch weight for existing experiment services
+ 				patches = appendPatch(routeIdx, routeType, weight, int64(dest.Weight), idx, host, false, patches)
+-				delete(svcToDest, host)
+ 			} else if isAnAdditionalSubsetName(subset, svcSubsets.additionalSubsetNames) { // Keep weight for additional subset DestinationRules unchanged
+ 				patches = appendPatch(routeIdx, routeType, weight, weight, idx, host, false, patches)
+ 			} else {

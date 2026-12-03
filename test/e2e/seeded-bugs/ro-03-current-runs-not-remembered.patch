@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..242f0ee7 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -140,7 +140,7 @@ func (c *rolloutContext) reconcileAnalysisRuns() error {
+ 		c.setPauseOrAbortForBlueGreen(postPromotionAr, true)
+ 		newCurrentAnalysisRuns.BlueGreenPostPromotion = postPromotionAr
+ 	}
+-	c.SetCurrentAnalysisRuns(newCurrentAnalysisRuns)
++	// c.SetCurrentAnalysisRuns(newCurrentAnalysisRuns)
+ 
+ 	// Due to the possibility that we are operating on stale/inconsistent data in the informer, it's
+ 	// possible that otherArs includes the current analysis runs that we just created or reclaimed

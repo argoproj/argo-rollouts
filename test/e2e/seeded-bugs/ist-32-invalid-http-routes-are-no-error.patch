@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..3e079bbf 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -319,7 +319,7 @@ func (r *Reconciler) reconcileVirtualService(obj *unstructured.Unstructured, vsv
+ 			return nil, false, err
+ 		}
+ 		if err = ValidateHTTPRoutes(r.rollout, vsvcRouteNames, httpRoutes); err != nil {
+-			return nil, false, err
++			return nil, false, nil
+ 		}
+ 	}
+ 

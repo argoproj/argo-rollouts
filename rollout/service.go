@@ -91,14 +91,19 @@ func (c *rolloutContext) reconcilePreviewService(previewSvc *corev1.Service) err
 	return nil
 }
 
-func (c *rolloutContext) reconcileActiveService(activeSvc *corev1.Service) error {
+// activeServiceTarget returns the pod template hash that the active Service of a blue-green Rollout is to
+// select after this pass. ok is false when the Service is to be left alone: the Rollout is paused by its spec
+// or for an inconclusive analysis, or the new ReplicaSet is not ready yet. The hash is the one the Service has
+// already, unless the update is fast-tracked or its pause and its pre-promotion analysis are over, in which
+// case it is that of the new ReplicaSet; for an aborted Rollout it is that of the stable ReplicaSet.
+func (c *rolloutContext) activeServiceTarget(activeSvc *corev1.Service) (hash string, ok bool) {
 	if haltReason := c.haltProgress(); haltReason != "" {
 		c.log.Infof("Skipping active service reconciliation: %s", haltReason)
-		return nil
+		return "", false
 	}
 	if !replicasetutil.ReadyForPause(c.rollout, c.newRS, c.allRSs) || !annotations.IsSaturated(c.rollout, c.newRS) {
 		c.log.Infof("skipping active service switch: New RS '%s' is not fully saturated", c.newRS.Name)
-		return nil
+		return "", false
 	}
 
 	newPodHash := activeSvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]
@@ -111,6 +116,14 @@ func (c *rolloutContext) reconcileActiveService(activeSvc *corev1.Service) error
 
 	if c.rollout.Status.Abort {
 		newPodHash = c.rollout.Status.StableRS
+	}
+	return newPodHash, true
+}
+
+func (c *rolloutContext) reconcileActiveService(activeSvc *corev1.Service) error {
+	newPodHash, ok := c.activeServiceTarget(activeSvc)
+	if !ok {
+		return nil
 	}
 
 	err := c.switchServiceSelector(activeSvc, newPodHash, c.rollout)
@@ -139,7 +152,7 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 
 	ctx := context.TODO()
 	// find all TargetGroupBindings in the namespace which reference the service name + port
-	tgBindings, err := aws.GetTargetGroupBindingsByService(ctx, c.dynamicclientset, *svc)
+	tgBindings, err := c.targetGroupBindingsOf(ctx, *svc)
 	if err != nil {
 		return err
 	}
@@ -151,7 +164,7 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 	c.targetsVerified = ptr.To[bool](false)
 
 	// get endpoints of service
-	endpoints, err := c.kubeclientset.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	endpoints, err := c.endpointsOf(ctx, svc)
 	if err != nil {
 		return err
 	}
@@ -161,8 +174,18 @@ func (c *rolloutContext) awsVerifyTargetGroups(svc *corev1.Service) error {
 		return err
 	}
 
+	return c.noteTargetGroupVerification(svc, tgBindings, func(tgb aws.TargetGroupBinding) (*aws.TargetGroupVerifyResult, error) {
+		return aws.VerifyTargetGroupBinding(ctx, c.log, awsClnt, tgb, endpoints, svc)
+	})
+}
+
+// noteTargetGroupVerification asks verify about each TargetGroupBinding of the Service in turn and notes what
+// it says: an event for each answer, the request to look at the Rollout again when a target group does not have
+// all the endpoints yet, and, when every one has them, that the targets are verified. It stops at the first
+// binding that is not verified or cannot be verified.
+func (c *rolloutContext) noteTargetGroupVerification(svc *corev1.Service, tgBindings []aws.TargetGroupBinding, verify func(aws.TargetGroupBinding) (*aws.TargetGroupVerifyResult, error)) error {
 	for _, tgb := range tgBindings {
-		verifyRes, err := aws.VerifyTargetGroupBinding(ctx, c.log, awsClnt, tgb, endpoints, svc)
+		verifyRes, err := verify(tgb)
 		if err != nil {
 			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: conditions.TargetGroupVerifyErrorReason}, conditions.TargetGroupVerifyErrorMessage, svc.Name, tgb.Spec.TargetGroupARN, err)
 			return err
@@ -261,11 +284,26 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
 		return err
 	}
 
-	if c.pauseContext != nil && c.pauseContext.IsAborted() && c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
-		err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
-		if err != nil {
-			return err
+	err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.canaryServiceTarget(), true)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// canaryServiceTarget returns the ReplicaSet that the canary Service of the Rollout is to select, or nil when
+// the Service is to be left as it is in this pass.
+func (c *rolloutContext) canaryServiceTarget() *appsv1.ReplicaSet {
+	if c.pauseContext != nil && c.pauseContext.IsAborted() {
+		if c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
+			// Without traffic routing this is the only place that moves the canary Service back
+			// to stable.
+			return c.stableRS
 		}
+		// With traffic routing, reconcileTrafficRouting moves the canary Service back to stable:
+		// at once, or with dynamicStableScale when the abort weight has reached zero. Pointing
+		// it at the canary ReplicaSet here would undo that on every reconcile for as long as the
+		// canary has pods, and the Service would flap between the two.
 		return nil
 	}
 
@@ -279,12 +317,7 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
 			c.rollout.Spec.Strategy.Canary.CanaryService, currSelector, replicasetutil.GetPodTemplateHash(c.newRS), c.newRS.Name)
 		return nil
 	}
-
-	err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.newRS, true)
-	if err != nil {
-		return err
-	}
-	return nil
+	return c.newRS
 }
 
 // ensureSVCTargets updates the service with the given name to point to the given ReplicaSet,
@@ -293,44 +326,77 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
 // of the pods availability. We will not switch service selector but still go and reconcile the traffic router, setting the
 // stable weight to zero. This really only affects dynamic stable scale.
 func (c *rolloutContext) ensureSVCTargets(svcName string, rs *appsv1.ReplicaSet, checkRsAvailability bool) error {
-	if rs == nil || svcName == "" {
-		return nil
-	}
-	svc, err := c.servicesLister.Services(c.rollout.Namespace).Get(svcName)
+	planned, err := c.plannedServiceSwitch(svcName, rs, checkRsAvailability)
 	if err != nil {
 		return err
 	}
+	return c.carryOutServiceSwitch(planned)
+}
+
+// serviceSwitch is a switch of the selector of a Service that a pass has decided on: the Service, and the pod
+// template hash it is to select.
+type serviceSwitch struct {
+	service *corev1.Service
+	hash    string
+}
+
+// plannedServiceSwitch returns the switch of the Service with the given name to the given ReplicaSet when it is
+// due now, and nil when the Service is to be left as it is: for no ReplicaSet or no name, and when the switch is
+// not due (see serviceSwitchIsDue). It reads the Service and writes nothing.
+func (c *rolloutContext) plannedServiceSwitch(svcName string, rs *appsv1.ReplicaSet, checkRsAvailability bool) (*serviceSwitch, error) {
+	if rs == nil || svcName == "" {
+		return nil, nil
+	}
+	svc, err := c.servicesLister.Services(c.rollout.Namespace).Get(svcName)
+	if err != nil {
+		return nil, err
+	}
+	if c.serviceSwitchIsDue(svc, rs, checkRsAvailability) {
+		return &serviceSwitch{service: svc, hash: rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]}, nil
+	}
+	return nil, nil
+}
+
+// carryOutServiceSwitch makes the switch that was decided on, if there is one.
+func (c *rolloutContext) carryOutServiceSwitch(planned *serviceSwitch) error {
+	if planned == nil {
+		return nil
+	}
+	return c.switchServiceSelector(planned.service, planned.hash, c.rollout)
+}
+
+// serviceSwitchIsDue says whether the Service is to be switched to the ReplicaSet now: it does not select the
+// ReplicaSet yet, and, when the availability of the ReplicaSet is to be looked at, the ReplicaSet has what it
+// takes: all its pods available for a Service that the Rollout does not manage yet, one pod for a Service that
+// it manages.
+func (c *rolloutContext) serviceSwitchIsDue(svc *corev1.Service, rs *appsv1.ReplicaSet, checkRsAvailability bool) bool {
 	currSelector := svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]
 	desiredSelector := rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
 	logCtx := c.log.WithField(logutil.ServiceKey, svc.Name)
 
-	if currSelector != desiredSelector {
-		if _, ok := svc.Annotations[v1alpha1.ManagedByRolloutsKey]; !ok {
-			// This block will be entered only when adopting a service that already exists, because the current annotation
-			// will be empty at that point. When we are adopting a service, we want to make sure that the replicaset is fully
-			// available before we start routing traffic to it, so we do not overload it.
-			// See PR: https://github.com/argoproj/argo-rollouts/pull/1777
-
-			// ensure ReplicaSet is fully available, otherwise we will point the service to nothing or an underprovisioned ReplicaSet
-			if checkRsAvailability && !replicasetutil.IsReplicaSetAvailable(rs) {
-				logCtx.Infof("delaying service switch from %s to %s: ReplicaSet not fully available", currSelector, desiredSelector)
-				return nil
-			}
-			logCtx.Infof("adopting service %s", svc.Name)
-		}
-
-		// When we are at the end of a rollout we generally will have enough capacity to handle the traffic, so we do not
-		// need to check the full availability of the ReplicaSet. We do still want to make sure we have at least one pod
-		// available, so we do not point the service to nothing, but losing a pod or two should be tolerable to still switch service selectors.
-		if checkRsAvailability && !replicasetutil.IsReplicaSetPartiallyAvailable(rs) {
-			logCtx.Infof("delaying service switch from %s to %s: ReplicaSet has zero availability", currSelector, desiredSelector)
-			return nil
-		}
-
-		err = c.switchServiceSelector(svc, desiredSelector, c.rollout)
-		if err != nil {
-			return err
-		}
+	if currSelector == desiredSelector {
+		return false
 	}
-	return nil
+	if _, ok := svc.Annotations[v1alpha1.ManagedByRolloutsKey]; !ok {
+		// This block will be entered only when adopting a service that already exists, because the current annotation
+		// will be empty at that point. When we are adopting a service, we want to make sure that the replicaset is fully
+		// available before we start routing traffic to it, so we do not overload it.
+		// See PR: https://github.com/argoproj/argo-rollouts/pull/1777
+
+		// ensure ReplicaSet is fully available, otherwise we will point the service to nothing or an underprovisioned ReplicaSet
+		if checkRsAvailability && !replicasetutil.IsReplicaSetAvailable(rs) {
+			logCtx.Infof("delaying service switch from %s to %s: ReplicaSet not fully available", currSelector, desiredSelector)
+			return false
+		}
+		logCtx.Infof("adopting service %s", svc.Name)
+	}
+
+	// When we are at the end of a rollout we generally will have enough capacity to handle the traffic, so we do not
+	// need to check the full availability of the ReplicaSet. We do still want to make sure we have at least one pod
+	// available, so we do not point the service to nothing, but losing a pod or two should be tolerable to still switch service selectors.
+	if checkRsAvailability && !replicasetutil.IsReplicaSetPartiallyAvailable(rs) {
+		logCtx.Infof("delaying service switch from %s to %s: ReplicaSet has zero availability", currSelector, desiredSelector)
+		return false
+	}
+	return true
 }

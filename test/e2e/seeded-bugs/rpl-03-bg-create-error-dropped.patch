@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/analysis.go b/rolloutplugin/analysis.go
+index 91baf30d..bf368596 100644
+--- a/rolloutplugin/analysis.go
++++ b/rolloutplugin/analysis.go
+@@ -332,7 +332,7 @@ func (r *RolloutPluginReconciler) reconcileBackgroundAnalysisRun(ctx context.Con
+ 		if err == nil {
+ 			logCtx.Infof("Created background AnalysisRun '%s'", newAr.Name)
+ 		}
+-		return newAr, "", err
++		return newAr, "", nil
+ 	}
+ 
+ 	// Phase switch — set pause, or report an abort request, based on AR result

@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..5e82e344 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -210,7 +210,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
+ 			}
+ 			progressDeadlineSeconds := defaults.GetExperimentProgressDeadlineSecondsOrDefault(ec.ex)
+ 			deadline := from.Add(time.Duration(progressDeadlineSeconds) * time.Second)
+-			if now.Time.After(deadline) {
++			if deadline.IsZero() {
+ 				templateStatus.Status = v1alpha1.TemplateStatusFailed
+ 				templateStatus.Message = fmt.Sprintf("Template '%s' exceeded its progressDeadlineSeconds (%d)", template.Name, progressDeadlineSeconds)
+ 			} else if ec.isTerminating {

@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..034c2eba 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -585,7 +585,7 @@ func (c *rolloutContext) calculateStatusDuration(newStatus *v1alpha1.RolloutStat
+ 		}
+ 	}
+ 
+-	if durationStatus == nil {
++	if durationStatus != nil {
+ 		// This might happen if the CRD is not up to date and duration cannot be persisted
+ 		c.log.Debug("Duration is nil, skipping duration tracking")
+ 		return nil

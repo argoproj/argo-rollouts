@@ -1,0 +1,13 @@
+diff --git a/experiments/replicaset.go b/experiments/replicaset.go
+index cd23345f..a80d9ba9 100644
+--- a/experiments/replicaset.go
++++ b/experiments/replicaset.go
+@@ -289,7 +289,7 @@ func (ec *experimentContext) scaleReplicaSetAndRecordEvent(rs *appsv1.ReplicaSet
+ 	}
+ 	scaled, newRS, err := ec.scaleReplicaSet(rs, newScale, scalingOperation)
+ 	if err != nil {
+-		if k8serrors.IsConflict(err) {
++		if k8serrors.IsGone(err) {
+ 			ec.log.Warnf("Retrying scaling of ReplicaSet '%s': %s", rs.Name, err)
+ 			ec.enqueueExperimentAfter(ec.ex, time.Second)
+ 			return false, nil, nil

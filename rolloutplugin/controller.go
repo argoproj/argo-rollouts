@@ -62,6 +62,11 @@ type RolloutPluginReconciler struct {
 	// literals get it without a constructor.
 	versionTrackerOnce sync.Once
 	versionTracker     *resourceversion.Tracker
+
+	// callsOnce lazily builds calls, the calls to the API server and the manager's caches, from
+	// the clients above (see api).
+	callsOnce sync.Once
+	calls     *apiCalls
 }
 
 type PluginManager interface {
@@ -274,7 +279,7 @@ func (r *RolloutPluginReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	// Fetch the RolloutPlugin instance
 	rolloutPlugin := &v1alpha1.RolloutPlugin{}
-	if err := r.Get(ctx, req.NamespacedName, rolloutPlugin); err != nil {
+	if err := r.api().getRolloutPlugin(ctx, req.NamespacedName, rolloutPlugin); err != nil {
 		if apierrors.IsNotFound(err) {
 			r.getVersionTracker().Forget(key)
 			if r.MetricsServer != nil {
@@ -365,7 +370,7 @@ func (r *RolloutPluginReconciler) handleDeletion(ctx context.Context, rolloutPlu
 func (r *RolloutPluginReconciler) setFinalizers(ctx context.Context, rolloutPlugin *v1alpha1.RolloutPlugin, finalizers []string) error {
 	patch := client.MergeFromWithOptions(rolloutPlugin.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	rolloutPlugin.Finalizers = finalizers
-	if err := r.Patch(ctx, rolloutPlugin, patch); err != nil {
+	if err := r.api().patchRolloutPlugin(ctx, rolloutPlugin, patch); err != nil {
 		return err
 	}
 	r.recordWrite(rolloutPlugin)
@@ -496,7 +501,7 @@ func (r *RolloutPluginReconciler) reconcile(ctx context.Context, rolloutPlugin *
 			logCtx.Info("Clearing spec.paused as part of PromoteFull")
 			patch := client.MergeFrom(rolloutPlugin.DeepCopy())
 			rolloutPlugin.Spec.Paused = false
-			if err := r.Patch(ctx, rolloutPlugin, patch); err != nil {
+			if err := r.api().patchRolloutPlugin(ctx, rolloutPlugin, patch); err != nil {
 				logCtx.WithError(err).Error("Failed to clear spec.paused during PromoteFull")
 				return ctrl.Result{}, err
 			}
@@ -1447,13 +1452,13 @@ func (r *RolloutPluginReconciler) fetchAnalysisTemplates(ctx context.Context, rp
 
 	for _, templateRef := range analysisSpec.Templates {
 		if templateRef.ClusterScope == nil || !*templateRef.ClusterScope {
-			template, err := r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisTemplates(rp.Namespace).Get(ctx, templateRef.TemplateName, metav1.GetOptions{})
+			template, err := r.api().getAnalysisTemplate(ctx, rp.Namespace, templateRef.TemplateName)
 			if err != nil {
 				return nil, fmt.Errorf("AnalysisTemplate '%s' not found: %w", templateRef.TemplateName, err)
 			}
 			templates = append(templates, template)
 		} else {
-			clusterTemplate, err := r.ArgoProjClientset.ArgoprojV1alpha1().ClusterAnalysisTemplates().Get(ctx, templateRef.TemplateName, metav1.GetOptions{})
+			clusterTemplate, err := r.api().getClusterAnalysisTemplate(ctx, templateRef.TemplateName)
 			if err != nil {
 				return nil, fmt.Errorf("ClusterAnalysisTemplate '%s' not found: %w", templateRef.TemplateName, err)
 			}
@@ -1493,7 +1498,7 @@ func (r *RolloutPluginReconciler) updateStatus(ctx context.Context, rolloutPlugi
 	patch := client.MergeFromWithOptions(rolloutPlugin.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	rolloutPlugin.Status = *newStatus
 
-	if err := r.Status().Patch(ctx, rolloutPlugin, patch); err != nil {
+	if err := r.api().patchRolloutPluginStatus(ctx, rolloutPlugin, patch); err != nil {
 		if apierrors.IsConflict(err) {
 			// Returning the error requeues and re-reads on the next reconcile
 			logCtx.WithError(err).Warn("Status update conflict, will retry with a fresh read")
@@ -1555,7 +1560,7 @@ func newWorkloadMetadata(gvk schema.GroupVersionKind) *metav1.PartialObjectMetad
 func (r *RolloutPluginReconciler) getWorkload(ctx context.Context, rolloutPlugin *v1alpha1.RolloutPlugin, gvk schema.GroupVersionKind) (*metav1.PartialObjectMetadata, error) {
 	workload := newWorkloadMetadata(gvk)
 	key := client.ObjectKey{Namespace: rolloutPlugin.Namespace, Name: rolloutPlugin.Spec.WorkloadRef.Name}
-	if err := r.Client.Get(ctx, key, workload); err != nil {
+	if err := r.api().getWorkload(ctx, key, workload); err != nil {
 		return nil, err
 	}
 	return workload, nil

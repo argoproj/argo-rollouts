@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..8df1fd74 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -336,7 +336,7 @@ func (ec *experimentContext) createReplicaSetForTemplate(template v1alpha1.Templ
+ 	rs, err := ec.createReplicaSet(template, templateStatus.CollisionCount)
+ 	if err != nil {
+ 		logCtx.Warnf("Failed to create ReplicaSet: %v", err)
+-		if !k8serrors.IsAlreadyExists(err) {
++		if k8serrors.IsAlreadyExists(err) {
+ 			templateStatus.Status = v1alpha1.TemplateStatusError
+ 			templateStatus.Message = fmt.Sprintf("Failed to create ReplicaSet for template '%s': %v", template.Name, err)
+ 		}

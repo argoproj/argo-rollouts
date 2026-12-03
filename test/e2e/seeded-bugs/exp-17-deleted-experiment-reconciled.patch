@@ -1,0 +1,13 @@
+diff --git a/experiments/controller.go b/experiments/controller.go
+index c1fc105e..bd2cfb63 100644
+--- a/experiments/controller.go
++++ b/experiments/controller.go
+@@ -267,7 +267,7 @@ func (ec *Controller) syncHandler(ctx context.Context, key string) error {
+ 		logCtx.WithField("time_ms", duration.Seconds()*1e3).Info("Reconciliation completed")
+ 	}()
+ 
+-	if experiment.DeletionTimestamp != nil {
++	if false {
+ 		logCtx.Info("No reconciliation as experiment marked for deletion")
+ 		return nil
+ 	}

@@ -1,7 +1,6 @@
 package record
 
 import (
-	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/argoproj/notifications-engine/pkg/api"
@@ -23,11 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	k8sinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/kubectl/pkg/scheme"
 	"sigs.k8s.io/yaml"
@@ -106,110 +101,6 @@ func NewEventRecorder(kubeclientset kubernetes.Interface, rolloutEventCounter *p
 	}
 	recorder.eventf = recorder.defaultEventf
 	return recorder
-}
-
-// FakeEventRecorder wraps EventRecorderAdapter but with a convenience function to get all the event
-// reasons which were emitted
-type FakeEventRecorder struct {
-	EventRecorderAdapter
-	// acquire eventsLock before using events
-	events     []string
-	eventsLock sync.Mutex
-}
-
-func (e *FakeEventRecorder) appendEvents(events ...string) {
-	e.eventsLock.Lock()
-	defer e.eventsLock.Unlock()
-
-	e.events = append(e.events, events...)
-}
-
-// Events returns a list of received events, with thread safety
-func (e *FakeEventRecorder) Events() []string {
-
-	e.eventsLock.Lock()
-	defer e.eventsLock.Unlock()
-
-	if e.events == nil {
-		return nil
-	}
-
-	return append(make([]string, 0), e.events...)
-}
-
-func NewFakeApiFactory() api.Factory {
-	var (
-		settings = api.Settings{ConfigMapName: "my-config-map", SecretName: "my-secret", InitGetVars: func(cfg *api.Config, configMap *corev1.ConfigMap, secret *corev1.Secret) (api.GetVars, error) {
-			return func(obj map[string]any, dest services.Destination) map[string]any {
-				return map[string]any{"obj": obj}
-			}, nil
-		}}
-	)
-
-	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-config-map", Namespace: "default"},
-		Data: map[string]string{
-			"service.slack": `{"token": "abc"}`,
-		},
-	}
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-secret", Namespace: "default"},
-	}
-
-	clientset := k8sfake.NewSimpleClientset(cm, secret)
-	informerFactory := k8sinformers.NewSharedInformerFactory(clientset, time.Minute)
-
-	secrets := informerFactory.Core().V1().Secrets().Informer()
-	configMaps := informerFactory.Core().V1().ConfigMaps().Informer()
-	apiFactory := api.NewFactory(settings, "default", secrets, configMaps)
-	go informerFactory.Start(context.Background().Done())
-	if !cache.WaitForCacheSync(context.Background().Done(), configMaps.HasSynced, secrets.HasSynced) {
-		log.Info("failed to sync informers")
-	}
-
-	return apiFactory
-}
-
-func NewFakeEventRecorder() *FakeEventRecorder {
-	recorder := NewEventRecorder(
-		k8sfake.NewSimpleClientset(),
-		prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "rollout_events_total",
-			},
-			[]string{"name", "namespace", "type", "reason"},
-		),
-		prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "notification_send_error",
-			},
-			[]string{"name", "namespace", "type", "reason"},
-		),
-		prometheus.NewCounterVec(
-			prometheus.CounterOpts{
-				Name: "notification_send_success",
-			},
-			[]string{"name", "namespace", "type", "reason"},
-		),
-		prometheus.NewHistogramVec(
-			prometheus.HistogramOpts{
-				Name:    "notification_send_performance",
-				Help:    "Notification send performance.",
-				Buckets: []float64{0.01, 0.15, .25, .5, 1},
-			},
-			[]string{"namespace", "name"},
-		),
-		NewFakeApiFactory(),
-		false,
-	).(*EventRecorderAdapter)
-	recorder.Recorder = record.NewFakeRecorder(1000)
-	fakeRecorder := &FakeEventRecorder{}
-	recorder.eventf = func(object runtime.Object, warn bool, opts EventOptions, messageFmt string, args ...any) {
-		recorder.defaultEventf(object, warn, opts, messageFmt, args...)
-		fakeRecorder.appendEvents(opts.EventReason)
-	}
-	fakeRecorder.EventRecorderAdapter = *recorder
-	return fakeRecorder
 }
 
 func (e *EventRecorderAdapter) Eventf(object runtime.Object, opts EventOptions, messageFmt string, args ...any) {

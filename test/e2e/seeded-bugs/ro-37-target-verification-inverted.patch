@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..601fe81d 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -1333,7 +1333,7 @@ func (c *rolloutContext) shouldFullPromote(newStatus v1alpha1.RolloutStatus) str
+ 			// active selector still pointing to previous RS, don't update stable yet
+ 			return ""
+ 		}
+-		if !c.areTargetsVerified() {
++		if c.areTargetsVerified() {
+ 			// active selector is pointing to desired RS, but we have not verify the target group yet
+ 			return ""
+ 		}

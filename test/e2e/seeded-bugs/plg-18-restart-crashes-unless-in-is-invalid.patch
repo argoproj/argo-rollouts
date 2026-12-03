@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/restart/restart.go b/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
+index fd073a3c..57fbf3e4 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
++++ b/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
+@@ -45,7 +45,7 @@ func NewCmdRestart(o *options.ArgoRolloutsOptions) *cobra.Command {
+ 				return o.UsageErr(c)
+ 			}
+ 			restartAt, delay, err := restartTime(o.Now().Time, in)
+-			if err != nil {
++			if err == nil {
+ 				panic(err)
+ 			}
+ 			name := args[0]

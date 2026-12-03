@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/appmesh.go b/rollout/trafficrouting/appmesh/appmesh.go
+index ff69d882..2262ba19 100644
+--- a/rollout/trafficrouting/appmesh/appmesh.go
++++ b/rollout/trafficrouting/appmesh/appmesh.go
+@@ -339,7 +339,7 @@ func virtualNodeWithHash(uVnode *unstructured.Unstructured, rolloutName string,
+ 		delete(ml, v1alpha1.DefaultRolloutUniqueLabelKey)
+ 	}
+ 
+-	err = setPodSelectorMatchLabels(newVnode, ml)
++	err = setPodSelectorMatchLabels(uVnode, ml)
+ 	if err != nil {
+ 		return nil, err
+ 	}

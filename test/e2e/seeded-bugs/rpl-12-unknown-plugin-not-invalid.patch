@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..c54e673a 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -414,7 +414,7 @@ func (r *RolloutPluginReconciler) reconcile(ctx context.Context, rolloutPlugin *
+ 			return ctrl.Result{RequeueAfter: 1 * time.Second}, r.updateStatus(ctx, rolloutPlugin, newStatus, logCtx)
+ 		}
+ 		r.setInvalidSpec(rolloutPlugin, newStatus, fmt.Sprintf("Plugin '%s' not found. Ensure the plugin is registered in the argo-rollouts-config ConfigMap under 'resourcePlugins'", rolloutPlugin.Spec.Plugin.Name))
+-		return ctrl.Result{}, r.updateStatus(ctx, rolloutPlugin, newStatus, logCtx)
++		return ctrl.Result{}, err
+ 	}
+ 
+ 	err = plugin.Validate(ctx, rolloutPlugin)

@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..cef8b567 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -652,7 +652,7 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
+ 	if experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, ec.newStatus) && analysisutil.IsWorse(worstStatus, v1alpha1.AnalysisPhaseRunning) {
+ 		return v1alpha1.AnalysisPhaseSuccessful, requiredAnalysisCompletedMessage
+ 	}
+-	if worstStatus == v1alpha1.AnalysisPhasePending {
++	if false {
+ 		// since this will be used as experiment status, we should return Running instead of Pending
+ 		worstStatus = v1alpha1.AnalysisPhaseRunning
+ 	}

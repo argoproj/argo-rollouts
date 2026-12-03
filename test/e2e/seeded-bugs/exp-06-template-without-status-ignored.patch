@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..b4b74bc4 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -612,7 +612,7 @@ func (ec *experimentContext) assessTemplates() (v1alpha1.AnalysisPhase, string)
+ 	for _, template := range ec.ex.Spec.Templates {
+ 		templateStatus := experimentutil.GetTemplateStatus(*ec.newStatus, template.Name)
+ 		if templateStatus == nil {
+-			worstStatus = experimentutil.Worst(worstStatus, v1alpha1.TemplateStatusProgressing)
++			_ = worstStatus
+ 		} else {
+ 			if experimentutil.TemplateIsWorse(worstStatus, templateStatus.Status) {
+ 				worstStatus = templateStatus.Status

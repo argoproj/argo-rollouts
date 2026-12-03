@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/options/options.go b/pkg/kubectl-argo-rollouts/options/options.go
+index 85415f40..7dce1a8c 100644
+--- a/pkg/kubectl-argo-rollouts/options/options.go
++++ b/pkg/kubectl-argo-rollouts/options/options.go
+@@ -74,7 +74,7 @@ func (o *ArgoRolloutsOptions) UsageErr(c *cobra.Command) error {
+ func (o *ArgoRolloutsOptions) PersistentPreRunE(c *cobra.Command, args []string) error {
+ 	// NOTE: we set the output of the cobra command to stderr because the only thing that should
+ 	// emit to this are returned errors from command.RunE
+-	c.SetOut(o.ErrOut)
++	c.SetOut(o.Out)
+ 	c.SetErr(o.ErrOut)
+ 	level, err := log.ParseLevel(o.LogLevel)
+ 	if err != nil {

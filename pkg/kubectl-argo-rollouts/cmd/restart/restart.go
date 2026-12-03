@@ -44,15 +44,9 @@ func NewCmdRestart(o *options.ArgoRolloutsOptions) *cobra.Command {
 			if len(args) != 1 {
 				return o.UsageErr(c)
 			}
-			restartAt := o.Now().UTC()
-			if in != "" {
-				duration, err := v1alpha1.DurationString(in).Duration()
-				if err != nil {
-					panic(err)
-				}
-				restartAt = restartAt.Add(duration)
-			} else {
-				in = "0s"
+			restartAt, delay, err := restartTime(o.Now().Time, in)
+			if err != nil {
+				panic(err)
 			}
 			name := args[0]
 			rolloutIf := o.RolloutsClientset().ArgoprojV1alpha1().Rollouts(o.Namespace())
@@ -60,7 +54,7 @@ func NewCmdRestart(o *options.ArgoRolloutsOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(o.Out, "rollout '%s' restarts in %s\n", ro.Name, in)
+			fmt.Fprintf(o.Out, "rollout '%s' restarts in %s\n", ro.Name, delay)
 			return nil
 		},
 		ValidArgsFunction: completionutil.RolloutNameCompletionFunc(o),
@@ -69,13 +63,36 @@ func NewCmdRestart(o *options.ArgoRolloutsOptions) *cobra.Command {
 	return cmd
 }
 
+// restartTime says when a restart asked for at the time now is due: now, or as much later as the
+// value of --in says. The time is in UTC. The second result is how the command words the delay,
+// "0s" when none was asked for. A value that is no duration is an error.
+func restartTime(now time.Time, in string) (time.Time, string, error) {
+	restartAt := now.UTC()
+	if in != "" {
+		duration, err := v1alpha1.DurationString(in).Duration()
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		restartAt = restartAt.Add(duration)
+	} else {
+		in = "0s"
+	}
+	return restartAt, in, nil
+}
+
 // RestartRollout restarts a rollout
 func RestartRollout(rolloutIf clientset.RolloutInterface, name string, restartAt *time.Time) (*v1alpha1.Rollout, error) {
 	ctx := context.TODO()
+	return rolloutIf.Patch(ctx, name, types.MergePatchType, restartAtPatch(restartAt), metav1.PatchOptions{})
+}
+
+// restartAtPatch is the merge patch that sets the time at which a rollout restarts its pods: the
+// time given, to the second, or the current time in UTC when none is given.
+func restartAtPatch(restartAt *time.Time) []byte {
 	if restartAt == nil {
 		t := timeutil.Now().UTC()
 		restartAt = &t
 	}
 	patch := fmt.Sprintf(restartPatch, restartAt.Format(time.RFC3339))
-	return rolloutIf.Patch(ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+	return []byte(patch)
 }

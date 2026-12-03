@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/appmesh/resource_client.go b/rollout/trafficrouting/appmesh/resource_client.go
+index bcd9d352..d187d829 100644
+--- a/rollout/trafficrouting/appmesh/resource_client.go
++++ b/rollout/trafficrouting/appmesh/resource_client.go
+@@ -50,7 +50,7 @@ func (rc *ResourceClient) UpdateVirtualNodeCR(ctx context.Context, obj *unstruct
+ }
+ 
+ func (rc *ResourceClient) GetVirtualRouterCRForVirtualService(ctx context.Context, uVsvc *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+-	namespace, name, err := virtualRouterOf(uVsvc)
++	name, namespace, err := virtualRouterOf(uVsvc)
+ 	if err != nil {
+ 		return nil, err
+ 	}

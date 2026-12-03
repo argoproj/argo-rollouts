@@ -1,0 +1,10 @@
+rollout/trafficrouting/smi
+the old tests execute 74 blocks (114 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+rollout/trafficrouting/appmesh
+the old tests execute 106 blocks (175 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+rollout/trafficrouting/ambassador
+the old tests execute 56 blocks (104 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+rollout/trafficrouting/apisix
+the old tests execute 120 blocks (195 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+rollout/trafficrouting/traefik
+the old tests execute 32 blocks (56 statements); 0 blocks (0 statements) of those are executed by none of the new profiles

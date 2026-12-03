@@ -44,6 +44,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/appmesh"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
 	analysisutil "github.com/argoproj/argo-rollouts/utils/analysis"
+	"github.com/argoproj/argo-rollouts/utils/aws"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	controllerutil "github.com/argoproj/argo-rollouts/utils/controller"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
@@ -150,6 +151,10 @@ type reconcilerBase struct {
 	enqueueRollout              func(obj any)                                                                  //nolint:structcheck
 	enqueueRolloutAfter         func(obj any, duration time.Duration)                                          //nolint:structcheck
 	newTrafficRoutingReconciler func(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) //nolint:structcheck
+	// targetGroupBindingsOf and endpointsOf are what the verification of the target groups of a Service reads from
+	// the cluster: the TargetGroupBindings of its namespace that refer to it, and its Endpoints.
+	targetGroupBindingsOf func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) //nolint:structcheck
+	endpointsOf           func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error)       //nolint:structcheck
 
 	// recorder is an event recorder for recording Event resources to the Kubernetes API.
 	recorder                    record.EventRecorder
@@ -239,6 +244,8 @@ func NewController(cfg ControllerConfig) *Controller {
 		DestinationRuleInformer: cfg.IstioDestinationRuleInformer,
 	})
 	controller.newTrafficRoutingReconciler = controller.NewTrafficRoutingReconciler
+	controller.targetGroupBindingsOf = targetGroupBindingsReader(cfg.DynamicClientSet)
+	controller.endpointsOf = endpointsReader(cfg.KubeClientSet)
 
 	log.Info("Setting up event handlers")
 	// Set up an event handler for when rollout resources change
@@ -497,22 +504,84 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 		return nil, err
 	}
 
-	newRS := replicasetutil.FindNewReplicaSet(rollout, rsList)
-	olderRSs := replicasetutil.FindOldReplicaSets(rollout, rsList, newRS)
-	stableRS := replicasetutil.GetStableRS(rollout, newRS, olderRSs)
-	otherRSs := replicasetutil.GetOtherRSs(rollout, newRS, stableRS, rsList)
-
 	exList, err := c.getExperimentsForRollout(rollout)
 	if err != nil {
 		return nil, err
 	}
-	currentEx := experimentutil.GetCurrentExperiment(rollout, exList)
-	otherExs := experimentutil.GetOldExperiments(rollout, exList)
 
 	arList, err := c.getAnalysisRunsForRollout(rollout)
 	if err != nil {
 		return nil, err
 	}
+
+	roCtx := c.assembleRolloutContext(rollout, rsList, exList, arList)
+
+	if resolveErr != nil {
+		err := roCtx.createInvalidRolloutCondition(resolveErr, rollout)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create invalid rollout condition when resolving the rollout: %w", err)
+		}
+
+		return roCtx, validation.InvalidWorkloadRef(roCtx.rollout, resolveErr)
+	}
+
+	// Get Rollout Validation errors
+	err = roCtx.getRolloutValidationErrors()
+	if err != nil {
+		if vErr, ok := err.(*field.Error); ok {
+			err := roCtx.createInvalidRolloutCondition(vErr, roCtx.rollout)
+			if err != nil {
+				return nil, err
+			}
+			return nil, vErr
+		}
+		return nil, err
+	}
+
+	if roCtx.newRS == nil {
+		roCtx.newRS, err = roCtx.createDesiredReplicaSet()
+		if err != nil {
+			return nil, err
+		}
+		roCtx.olderRSs = replicasetutil.FindOldReplicaSets(roCtx.rollout, rsList, roCtx.newRS)
+		roCtx.stableRS = replicasetutil.GetStableRS(roCtx.rollout, roCtx.newRS, roCtx.olderRSs)
+		roCtx.otherRSs = replicasetutil.GetOtherRSs(roCtx.rollout, roCtx.newRS, roCtx.stableRS, rsList)
+		roCtx.allRSs = append(rsList, roCtx.newRS)
+	}
+
+	roCtx.beginPass(rollout)
+	return roCtx, nil
+}
+
+// beginPass is the last of the preparations of a pass: an abort that is left on a Rollout which is fully promoted
+// is taken off, and the weights the traffic had are carried over into the status the pass builds, for a canary
+// Rollout only. rollout is the Rollout as the pass found it.
+func (c *rolloutContext) beginPass(rollout *v1alpha1.Rollout) {
+	if rolloututil.IsFullyPromoted(rollout) && c.pauseContext.IsAborted() {
+		c.log.Warnf("Removing abort condition from fully promoted rollout")
+		c.pauseContext.RemoveAbort()
+	}
+	// carry over existing recorded weights. Only the canary strategy uses them; dropping them
+	// otherwise clears weights left over from a switch to blue-green, which would keep the old
+	// stable ReplicaSet referenced and prevent it from being scaled down.
+	if rollout.Spec.Strategy.Canary != nil {
+		c.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+	}
+}
+
+// assembleRolloutContext builds the context of a pass from the Rollout and from the ReplicaSets, Experiments and
+// AnalysisRuns that are its own: which ReplicaSet is the new one, which the stable one, which runs and which
+// Experiment are the current ones, and the status the pass starts from. It reads nothing else and writes
+// nothing.
+func (c *Controller) assembleRolloutContext(rollout *v1alpha1.Rollout, rsList []*appsv1.ReplicaSet, exList []*v1alpha1.Experiment, arList []*v1alpha1.AnalysisRun) *rolloutContext {
+	newRS := replicasetutil.FindNewReplicaSet(rollout, rsList)
+	olderRSs := replicasetutil.FindOldReplicaSets(rollout, rsList, newRS)
+	stableRS := replicasetutil.GetStableRS(rollout, newRS, olderRSs)
+	otherRSs := replicasetutil.GetOtherRSs(rollout, newRS, stableRS, rsList)
+
+	currentEx := experimentutil.GetCurrentExperiment(rollout, exList)
+	otherExs := experimentutil.GetOldExperiments(rollout, exList)
+
 	currentArs, otherArs := analysisutil.FilterCurrentRolloutAnalysisRuns(arList, rollout)
 
 	logCtx := logutil.WithRollout(rollout)
@@ -559,51 +628,7 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 			roCtx.newRSWithinDelay = true
 		}
 	}
-
-	if resolveErr != nil {
-		err := roCtx.createInvalidRolloutCondition(resolveErr, rollout)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create invalid rollout condition when resolving the rollout: %w", err)
-		}
-
-		return &roCtx, validation.InvalidWorkloadRef(roCtx.rollout, resolveErr)
-	}
-
-	// Get Rollout Validation errors
-	err = roCtx.getRolloutValidationErrors()
-	if err != nil {
-		if vErr, ok := err.(*field.Error); ok {
-			err := roCtx.createInvalidRolloutCondition(vErr, roCtx.rollout)
-			if err != nil {
-				return nil, err
-			}
-			return nil, vErr
-		}
-		return nil, err
-	}
-
-	if roCtx.newRS == nil {
-		roCtx.newRS, err = roCtx.createDesiredReplicaSet()
-		if err != nil {
-			return nil, err
-		}
-		roCtx.olderRSs = replicasetutil.FindOldReplicaSets(roCtx.rollout, rsList, roCtx.newRS)
-		roCtx.stableRS = replicasetutil.GetStableRS(roCtx.rollout, roCtx.newRS, roCtx.olderRSs)
-		roCtx.otherRSs = replicasetutil.GetOtherRSs(roCtx.rollout, roCtx.newRS, roCtx.stableRS, rsList)
-		roCtx.allRSs = append(rsList, roCtx.newRS)
-	}
-
-	if rolloututil.IsFullyPromoted(rollout) && roCtx.pauseContext.IsAborted() {
-		logCtx.Warnf("Removing abort condition from fully promoted rollout")
-		roCtx.pauseContext.RemoveAbort()
-	}
-	// carry over existing recorded weights. Only the canary strategy uses them; dropping them
-	// otherwise clears weights left over from a switch to blue-green, which would keep the old
-	// stable ReplicaSet referenced and prevent it from being scaled down.
-	if rollout.Spec.Strategy.Canary != nil {
-		roCtx.newStatus.Canary.Weights = rollout.Status.Canary.Weights
-	}
-	return &roCtx, nil
+	return &roCtx
 }
 
 func (c *rolloutContext) getRolloutValidationErrors() error {
@@ -706,10 +731,35 @@ func (c *rolloutContext) getRolloutReferencedResources() (*validation.Referenced
 	return &refResources, nil
 }
 
+// targetGroupBindingsReader is the read of the TargetGroupBindings that refer to a Service, through this client.
+func targetGroupBindingsReader(client dynamic.Interface) func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
+	return func(ctx context.Context, svc corev1.Service) ([]aws.TargetGroupBinding, error) {
+		return aws.GetTargetGroupBindingsByService(ctx, client, svc)
+	}
+}
+
+// endpointsReader is the read of the Endpoints of a Service, through this client.
+func endpointsReader(client kubernetes.Interface) func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
+	return func(ctx context.Context, svc *corev1.Service) (*corev1.Endpoints, error) {
+		return client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	}
+}
+
 func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstructured, error) {
-	ctx := context.TODO()
-	appmeshClient := appmesh.NewResourceClient(c.dynamicclientset)
-	rollout := c.rollout
+	return referencedAppMeshResources(context.TODO(), c.rollout, appmesh.NewResourceClient(c.dynamicclientset))
+}
+
+// appMeshReader reads the two App Mesh objects that a Rollout with App Mesh traffic routing refers to: its
+// VirtualService, and the VirtualRouter of that VirtualService.
+type appMeshReader interface {
+	GetVirtualServiceCR(ctx context.Context, namespace string, name string) (*unstructured.Unstructured, error)
+	GetVirtualRouterCRForVirtualService(ctx context.Context, uVsvc *unstructured.Unstructured) (*unstructured.Unstructured, error)
+}
+
+// referencedAppMeshResources returns the VirtualRouter of the VirtualService that the Rollout names for App Mesh
+// traffic routing, and nothing for a Rollout without it. A VirtualService or a VirtualRouter that does not exist
+// is an invalid value of the field that names the VirtualService; any other error of a read is returned as it is.
+func referencedAppMeshResources(ctx context.Context, rollout *v1alpha1.Rollout, appmeshClient appMeshReader) ([]unstructured.Unstructured, error) {
 	refResources := []unstructured.Unstructured{}
 	if rollout.Spec.Strategy.Canary != nil {
 		canary := rollout.Spec.Strategy.Canary
@@ -720,17 +770,17 @@ func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstruc
 				return nil, field.Invalid(fldPath, nil, "must provide virtual-service")
 			}
 
-			vsvc, err := appmeshClient.GetVirtualServiceCR(ctx, c.rollout.Namespace, tr.VirtualService.Name)
+			vsvc, err := appmeshClient.GetVirtualServiceCR(ctx, rollout.Namespace, tr.VirtualService.Name)
 			if err != nil {
 				if k8serrors.IsNotFound(err) {
-					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, c.rollout.Namespace), err.Error())
+					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, rollout.Namespace), err.Error())
 				}
 				return nil, err
 			}
 			vr, err := appmeshClient.GetVirtualRouterCRForVirtualService(ctx, vsvc)
 			if err != nil {
 				if k8serrors.IsNotFound(err) {
-					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, c.rollout.Namespace), err.Error())
+					return nil, field.Invalid(fldPath, fmt.Sprintf("%s.%s", tr.VirtualService.Name, rollout.Namespace), err.Error())
 				}
 				return nil, err
 			}

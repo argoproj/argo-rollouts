@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..b12b9b0d 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -294,7 +294,7 @@ func (r *Reconciler) ingressesToVerify(desiredWeight int32) ([]string, bool) {
+ func (r *Reconciler) VerifyWeightPerIngress(desiredWeight int32, ingresses []string, additionalDestinations ...v1alpha1.WeightDestination) (*bool, error) {
+ 	var numVerifiedWeights int
+ 	numVerifiedWeights = 0
+-	for i, ingress := range ingresses {
++	for i, ingress := range ingresses[:1] {
+ 		ctx := context.TODO()
+ 		rollout := r.cfg.Rollout
+ 		ingressName := ingress

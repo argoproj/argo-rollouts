@@ -1,0 +1,15 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index e176d658..759b935e 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -903,9 +903,7 @@ func analysisRunTtl(run *v1alpha1.AnalysisRun) (int32, bool) {
+ 		return 0, false
+ 	}
+ 	var ttlSeconds *int32
+-	if run.Status.Phase == v1alpha1.AnalysisPhaseSuccessful && run.Spec.TTLStrategy.SecondsAfterSuccess != nil {
+-		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterSuccess
+-	} else if run.Status.Phase == v1alpha1.AnalysisPhaseFailed && run.Spec.TTLStrategy.SecondsAfterFailure != nil {
++	if run.Status.Phase == v1alpha1.AnalysisPhaseFailed && run.Spec.TTLStrategy.SecondsAfterFailure != nil {
+ 		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterFailure
+ 	} else if run.Spec.TTLStrategy.SecondsAfterCompletion != nil {
+ 		ttlSeconds = run.Spec.TTLStrategy.SecondsAfterCompletion

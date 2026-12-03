@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..5b7dbbf3 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -403,7 +403,7 @@ func (r *Reconciler) verifyWeightsOfIngress(ctx context.Context, i int, ingressN
+ 
+ func updateLoadBalancerStatus(status *v1alpha1.ALBStatus, lb *elbv2types.LoadBalancer, log *logrus.Entry) {
+ 	status.LoadBalancer.Name = *lb.LoadBalancerName
+-	status.LoadBalancer.ARN = *lb.LoadBalancerArn
++	status.LoadBalancer.ARN = *lb.LoadBalancerName
+ 	if lbArnParts := strings.Split(*lb.LoadBalancerArn, "/"); len(lbArnParts) > 2 {
+ 		status.LoadBalancer.FullName = strings.Join(lbArnParts[2:], "/")
+ 	} else {

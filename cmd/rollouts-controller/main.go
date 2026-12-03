@@ -1,64 +1,28 @@
 package main
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
-	notificationapi "github.com/argoproj/notifications-engine/pkg/api"
-	notificationcontroller "github.com/argoproj/notifications-engine/pkg/controller"
-	"github.com/argoproj/pkg/kubeclientmetrics"
-	"github.com/go-logr/logr"
-	smiclientset "github.com/servicemeshinterface/smi-sdk-go/pkg/gen/client/split/clientset/versioned"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/labels"
-	k8sruntime "k8s.io/apimachinery/pkg/runtime"
-	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/client-go/discovery"
-	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/dynamic/dynamicinformer"
-	kubeinformers "k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/azure"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/oidc"
 	"k8s.io/client-go/tools/clientcmd"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	"github.com/argoproj/argo-rollouts/metricproviders"
 	"github.com/argoproj/argo-rollouts/rollout"
-	"github.com/argoproj/argo-rollouts/rolloutplugin"
-	statefulset "github.com/argoproj/argo-rollouts/rolloutplugin/plugins/statefulset"
 	"github.com/argoproj/argo-rollouts/utils/errors"
-	"github.com/argoproj/argo-rollouts/utils/record"
 
 	"github.com/argoproj/argo-rollouts/analysis"
 	"github.com/argoproj/argo-rollouts/controller"
-	"github.com/argoproj/argo-rollouts/controller/metrics"
-	jobprovider "github.com/argoproj/argo-rollouts/metricproviders/job"
-	v1alpha1 "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	clientset "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned"
 	"github.com/argoproj/argo-rollouts/pkg/signals"
-	rolloutsConfig "github.com/argoproj/argo-rollouts/utils/config"
-	controllerutil "github.com/argoproj/argo-rollouts/utils/controller"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
-	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
-	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
-	"github.com/argoproj/argo-rollouts/utils/tolerantinformer"
 	"github.com/argoproj/argo-rollouts/utils/version"
 )
 
@@ -70,24 +34,11 @@ const (
 
 	controllerAnalysis      = "analysis"
 	controllerRolloutPlugin = "rolloutplugin"
-	listenAddr              = "0.0.0.0:%d"
 )
 
 var supportedControllers = map[string]bool{
 	controllerAnalysis:      true,
 	controllerRolloutPlugin: true,
-}
-
-// newRolloutPluginScheme builds the runtime scheme used by the RolloutPlugin
-// controller-runtime manager. It also points controller-runtime at a null logger so its
-// "log.SetLogger never called" warning is suppressed (we use logrus for our own logging).
-func newRolloutPluginScheme() *k8sruntime.Scheme {
-	ctrl.SetLogger(logr.New(ctrllog.NullLogSink{}))
-
-	scheme := k8sruntime.NewScheme()
-	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(v1alpha1.AddToScheme(scheme))
-	return scheme
 }
 
 func newCommand() *cobra.Command {
@@ -185,98 +136,6 @@ func newCommand() *cobra.Command {
 				"healthzPort": healthzPort,
 			}).Info("Argo Rollouts controller starting")
 
-			k8sRequestProvider := &metrics.K8sRequestsCountProvider{}
-			kubeclientmetrics.AddMetricsTransportWrapper(config, k8sRequestProvider.IncKubernetesRequest)
-
-			kubeClient, err := kubernetes.NewForConfig(config)
-			errors.CheckError(err)
-			argoprojClient, err := clientset.NewForConfig(config)
-			errors.CheckError(err)
-			dynamicClient, err := dynamic.NewForConfig(config)
-			errors.CheckError(err)
-			discoveryClient, err := discovery.NewDiscoveryClientForConfig(config)
-			errors.CheckError(err)
-			smiClient, err := smiclientset.NewForConfig(config)
-			errors.CheckError(err)
-			resyncDuration := time.Duration(rolloutResyncPeriod) * time.Second
-			kubeInformerFactory := kubeinformers.NewSharedInformerFactoryWithOptions(
-				kubeClient,
-				resyncDuration,
-				kubeinformers.WithNamespace(namespace))
-			// replicaSetInformerFactory uses a label selector to limit the ReplicaSets cached to only
-			// those managed by Rollouts. This reduces memory usage significantly on clusters with large
-			// numbers of ReplicaSets from Deployments or other controllers.
-			replicaSetInformerFactory := kubeinformers.NewSharedInformerFactoryWithOptions(
-				kubeClient,
-				resyncDuration,
-				kubeinformers.WithNamespace(namespace),
-				kubeinformers.WithTweakListOptions(func(options *metav1.ListOptions) {
-					options.LabelSelector = v1alpha1.DefaultRolloutUniqueLabelKey
-				}))
-			instanceIDSelector := controllerutil.InstanceIDRequirement(instanceID)
-			instanceIDTweakListFunc := func(options *metav1.ListOptions) {
-				options.LabelSelector = instanceIDSelector.String()
-			}
-			jobKubeClient, _, err := metricproviders.GetAnalysisJobClientset(kubeClient)
-			errors.CheckError(err)
-			jobNs := metricproviders.GetAnalysisJobNamespace()
-			if jobNs == "" {
-				// if not set explicitly use the configured ns
-				jobNs = namespace
-			}
-			jobInformerFactory := kubeinformers.NewSharedInformerFactoryWithOptions(
-				jobKubeClient,
-				resyncDuration,
-				kubeinformers.WithNamespace(jobNs),
-				kubeinformers.WithTweakListOptions(func(options *metav1.ListOptions) {
-					options.LabelSelector = jobprovider.AnalysisRunUIDLabelKey
-				}))
-			// We need three dynamic informer factories:
-			// 1. The first is the dynamic informer for rollouts, analysisruns, analysistemplates, experiments
-			dynamicInformerFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynamicClient, resyncDuration, namespace, instanceIDTweakListFunc)
-			// 2. The second is for the clusteranalysistemplate. Notice we must instantiate this with
-			// metav1.NamespaceAll. The reason why we need a cluster specific dynamic informer factory
-			// is to support the mode when the rollout controller is started and only operating against
-			// a single namespace (i.e. rollouts-controller --namespace foo).
-			clusterDynamicInformerFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynamicClient, resyncDuration, metav1.NamespaceAll, instanceIDTweakListFunc)
-			// 3. We finally need an istio dynamic informer factory which does not use a tweakListFunc.
-			_, istioPrimaryDynamicClient := istioutil.GetPrimaryClusterDynamicClient(kubeClient, namespace)
-			if istioPrimaryDynamicClient == nil {
-				istioPrimaryDynamicClient = dynamicClient
-			}
-			istioDynamicInformerFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(istioPrimaryDynamicClient, resyncDuration, namespace, nil)
-
-			var notificationConfigNamespace string
-			if selfServiceNotificationEnabled {
-				notificationConfigNamespace = metav1.NamespaceAll
-			} else {
-				notificationConfigNamespace = defaults.Namespace()
-			}
-			notificationSecretInformerFactory := kubeinformers.NewSharedInformerFactoryWithOptions(
-				kubeClient,
-				resyncDuration,
-				kubeinformers.WithNamespace(notificationConfigNamespace),
-				kubeinformers.WithTweakListOptions(func(options *metav1.ListOptions) {
-					options.Kind = "Secret"
-					options.FieldSelector = fmt.Sprintf("metadata.name=%s", record.NotificationSecret)
-				}),
-			)
-
-			notificationConfigMapInformerFactory := kubeinformers.NewSharedInformerFactoryWithOptions(
-				kubeClient,
-				resyncDuration,
-				kubeinformers.WithNamespace(notificationConfigNamespace),
-				kubeinformers.WithTweakListOptions(func(options *metav1.ListOptions) {
-					options.Kind = "ConfigMap"
-					options.FieldSelector = fmt.Sprintf("metadata.name=%s", record.NotificationConfigMap)
-				}),
-			)
-
-			mode, err := ingressutil.DetermineIngressMode(ingressVersion, kubeClient.DiscoveryClient)
-			errors.CheckError(err)
-			ingressWrapper, err := ingressutil.NewIngressWrapper(mode, kubeClient, kubeInformerFactory)
-			errors.CheckError(err)
-
 			if pprofAddress != "" {
 				mux := controller.NewPProfServer()
 				go func() { log.Println(http.ListenAndServe(pprofAddress, mux)) }()
@@ -285,332 +144,42 @@ func newCommand() *cobra.Command {
 			enabledControllers, err := getEnabledControllers(controllersEnabled)
 			errors.CheckError(err)
 
-			// Create shared MetricsServer that will be used by all controllers
-			log.Info("Creating shared metrics server")
-			metricsServerConfig := metrics.ServerConfig{
-				Addr:                          fmt.Sprintf(listenAddr, metricsPort),
-				AnalysisRunLister:             tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory).Lister(),
-				AnalysisTemplateLister:        tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory).Lister(),
-				ClusterAnalysisTemplateLister: tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory).Lister(),
-				K8SRequestProvider:            k8sRequestProvider,
+			opts := controller.Options{
+				RESTConfig:                     config,
+				Namespace:                      namespace,
+				Namespaced:                     namespaced,
+				InstanceID:                     instanceID,
+				ResyncPeriod:                   time.Duration(rolloutResyncPeriod) * time.Second,
+				MetricsPort:                    metricsPort,
+				HealthzPort:                    healthzPort,
+				RolloutThreads:                 rolloutThreads,
+				ExperimentThreads:              experimentThreads,
+				AnalysisThreads:                analysisThreads,
+				ServiceThreads:                 serviceThreads,
+				IngressThreads:                 ingressThreads,
+				EphemeralMetadataThreads:       ephemeralMetadataThreads,
+				EphemeralMetadataPodRetries:    ephemeralMetadataPodRetries,
+				NginxIngressClasses:            nginxIngressClasses,
+				ALBIngressClasses:              albIngressClasses,
+				IngressAPIVersion:              ingressVersion,
+				SelfServiceNotificationEnabled: selfServiceNotificationEnabled,
+				AnalysisSharedSecretNamespace:  analysisSharedSecretNamespace,
+				AnalysisSharedSecretMode:       analysis.SharedSecretMode(analysisSharedSecretMode),
+				AnalysisOnly:                   enabledControllers[controllerAnalysis],
+				RolloutPlugin:                  enabledControllers[controllerRolloutPlugin],
+				LeaderElection:                 *electOpts,
 			}
-			if !enabledControllers[controllerAnalysis] {
-				metricsServerConfig.RolloutLister = tolerantinformer.NewTolerantRolloutInformer(dynamicInformerFactory).Lister()
-				metricsServerConfig.ExperimentLister = tolerantinformer.NewTolerantExperimentInformer(dynamicInformerFactory).Lister()
+			cm, err := controller.NewManagerFromOptions(opts)
+			errors.CheckError(err)
+			if err = cm.RunWithOptions(ctx, opts); err != nil {
+				log.Fatalf("Error running controller: %s", err.Error())
 			}
-			if enabledControllers[controllerRolloutPlugin] {
-				metricsServerConfig.RolloutPluginLister = tolerantinformer.NewTolerantRolloutPluginInformer(dynamicInformerFactory).Lister()
-			}
-			metricsServer := metrics.NewMetricsServer(metricsServerConfig)
-
-			var cm *controller.Manager
-
-			// currently only supports running analysis controller independently
-			if enabledControllers[controllerAnalysis] {
-				log.Info("Running only analysis controller")
-				cm = controller.NewAnalysisManager(
-					namespace,
-					kubeClient,
-					argoprojClient,
-					jobInformerFactory.Batch().V1().Jobs(),
-					jobInformerFactory.Core().V1().Pods(),
-					tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory),
-					resyncDuration,
-					metricsServer,
-					healthzPort,
-					dynamicInformerFactory,
-					clusterDynamicInformerFactory,
-					namespaced,
-					kubeInformerFactory,
-					jobInformerFactory,
-					analysisSharedSecretNamespace,
-					analysis.SharedSecretMode(analysisSharedSecretMode),
-				)
-			} else {
-				cm = controller.NewManager(
-					namespace,
-					kubeClient,
-					argoprojClient,
-					dynamicClient,
-					smiClient,
-					discoveryClient,
-					replicaSetInformerFactory.Apps().V1().ReplicaSets(),
-					kubeInformerFactory.Core().V1().Services(),
-					ingressWrapper,
-					jobInformerFactory.Batch().V1().Jobs(),
-					jobInformerFactory.Core().V1().Pods(),
-					tolerantinformer.NewTolerantRolloutInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantExperimentInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantAnalysisTemplateInformer(dynamicInformerFactory),
-					tolerantinformer.NewTolerantClusterAnalysisTemplateInformer(clusterDynamicInformerFactory),
-					istioPrimaryDynamicClient,
-					istioDynamicInformerFactory.ForResource(istioutil.GetIstioVirtualServiceGVR()).Informer(),
-					istioDynamicInformerFactory.ForResource(istioutil.GetIstioDestinationRuleGVR()).Informer(),
-					notificationConfigMapInformerFactory,
-					notificationSecretInformerFactory,
-					resyncDuration,
-					instanceID,
-					metricsServer,
-					healthzPort,
-					nginxIngressClasses,
-					albIngressClasses,
-					dynamicInformerFactory,
-					clusterDynamicInformerFactory,
-					istioDynamicInformerFactory,
-					namespaced,
-					kubeInformerFactory,
-					replicaSetInformerFactory,
-					jobInformerFactory,
-					ephemeralMetadataThreads,
-					ephemeralMetadataPodRetries,
-					selfServiceNotificationEnabled,
-					analysisSharedSecretNamespace,
-					analysis.SharedSecretMode(analysisSharedSecretMode))
-			}
-
-			// Setup RolloutPlugin Controller if enabled (uses controller-runtime)
-			if enabledControllers[controllerRolloutPlugin] {
-				log.Info("Setting up RolloutPlugin controller")
-
-				// Determine leader election namespace
-				leaderElectionNamespace := electOpts.LeaderElectionNamespace
-				if leaderElectionNamespace == "" {
-					if namespaced && namespace != metav1.NamespaceAll {
-						leaderElectionNamespace = namespace
-					} else {
-						leaderElectionNamespace = defaults.Namespace()
-					}
-					// Update electOpts with the computed namespace for standard controllers
-					electOpts.LeaderElectionNamespace = leaderElectionNamespace
-				}
-
-				rolloutPluginCacheByObject := cache.ByObject{
-					Label: labels.NewSelector().Add(instanceIDSelector),
-				}
-				mgrOpts := ctrl.Options{
-					Scheme: newRolloutPluginScheme(),
-					Metrics: metricsserver.Options{
-						BindAddress: "0", // Disable metrics server, use standard controller's metrics
-					},
-					HealthProbeBindAddress: "0", // Disable health probe, use standard controller's healthz
-					// Leave controller-runtime's own leader election disabled. Instead, this manager is
-					// started only after the standard controllers win leadership (see the onStartedLeading
-					// hook passed to cm.Run below), so the RolloutPlugin controller runs on the same leader
-					// as the rest of the controllers using a single lease rather than a competing one.
-					LeaderElection: false,
-					Cache: cache.Options{
-						ByObject: map[client.Object]cache.ByObject{
-							&v1alpha1.RolloutPlugin{}: rolloutPluginCacheByObject,
-						},
-						// Workload watches cache only metadata, whose largest part is often
-						// managedFields, which the controller never reads.
-						DefaultTransform: func(obj any) (any, error) {
-							if workload, ok := obj.(*metav1.PartialObjectMetadata); ok {
-								workload.SetManagedFields(nil)
-							}
-							return obj, nil
-						},
-					},
-				}
-				if namespaced && namespace != metav1.NamespaceAll {
-					log.WithField("namespace", namespace).Info("RolloutPlugin controller running in namespaced mode")
-					mgrOpts.Cache.DefaultNamespaces = map[string]cache.Config{
-						namespace: {},
-					}
-				} else {
-					log.Info("RolloutPlugin controller running in cluster-scoped mode")
-				}
-
-				mgr, err := ctrl.NewManager(config, mgrOpts)
-				if err != nil {
-					log.Fatalf("Failed to create controller-runtime manager: %s", err.Error())
-				}
-
-				// Get the singleton plugin manager instance, seeded with the controller's
-				// watch namespace so lazily loaded external RPC plugins get the right namespace.
-				pluginManager := rolloutplugin.GetGlobalPluginManager(namespace)
-
-				// Built-in plugins are opt-in via the argo-rollouts-config ConfigMap (resourcePlugins),
-				// the same as external plugins. An entry with a builtin:// location (e.g.
-				// "builtin://statefulset") registers the corresponding in-process plugin below.
-				builtinFactories := map[string]rolloutplugin.BuiltinPluginFactory{
-					"statefulset": func(logCtx *log.Entry, args []string) (rolloutplugin.ResourcePlugin, error) {
-						return statefulset.NewPlugin(logCtx, config, args)
-					},
-				}
-				cfg, err := rolloutsConfig.GetConfig()
-				if err != nil {
-					log.Fatalf("Failed to get config for built-in plugin registration: %s", err.Error())
-				}
-				if err := pluginManager.RegisterBuiltinPlugins(cfg.GetAllPlugins(), builtinFactories); err != nil {
-					log.Fatalf("Failed to register built-in plugins: %s", err.Error())
-				}
-
-				// Create EventRecorder for RolloutPlugin notifications
-				rolloutPluginApiFactory := notificationapi.NewFactory(
-					record.NewAPIFactorySettingsForRolloutPlugin(tolerantinformer.NewTolerantAnalysisRunInformer(dynamicInformerFactory)),
-					defaults.Namespace(),
-					notificationSecretInformerFactory.Core().V1().Secrets().Informer(),
-					notificationConfigMapInformerFactory.Core().V1().ConfigMaps().Informer(),
-				)
-				rolloutPluginRecorder := record.NewEventRecorder(
-					kubeClient,
-					metrics.MetricRolloutPluginEventsTotal,
-					metrics.MetricNotificationFailedTotal,
-					metrics.MetricNotificationSuccessTotal,
-					metrics.MetricNotificationSend,
-					rolloutPluginApiFactory,
-					selfServiceNotificationEnabled,
-				)
-
-				// Create NotificationController for RolloutPlugin for custom triggers.
-				newRolloutPluginNotificationController := notificationcontroller.NewController
-				if selfServiceNotificationEnabled {
-					newRolloutPluginNotificationController = notificationcontroller.NewControllerWithNamespaceSupport
-				}
-				rolloutPluginNotificationsController := newRolloutPluginNotificationController(
-					dynamicClient.Resource(v1alpha1.RolloutPluginGVR),
-					tolerantinformer.NewTolerantRolloutPluginInformer(dynamicInformerFactory).Informer(),
-					rolloutPluginApiFactory,
-					notificationcontroller.WithToUnstructured(func(obj metav1.Object) (*unstructured.Unstructured, error) {
-						data, err := json.Marshal(obj)
-						if err != nil {
-							return nil, err
-						}
-						res := &unstructured.Unstructured{}
-						err = json.Unmarshal(data, res)
-						if err != nil {
-							return nil, err
-						}
-						return res, nil
-					}),
-				)
-
-				// Set up the RolloutPlugin controller
-				if err = (&rolloutplugin.RolloutPluginReconciler{
-					Client:            mgr.GetClient(),
-					Scheme:            mgr.GetScheme(),
-					KubeClientset:     kubeClient,
-					ArgoProjClientset: argoprojClient,
-					DynamicClientset:  dynamicClient,
-					PluginManager:     pluginManager,
-					InstanceID:        instanceID,
-					MetricsServer:     metricsServer,
-					Recorder:          rolloutPluginRecorder,
-				}).SetupWithManager(mgr); err != nil {
-					log.Fatalf("Failed to setup RolloutPlugin controller: %s", err.Error())
-				}
-
-				// Run the standard controllers and the RolloutPlugin controller concurrently.
-				var wg sync.WaitGroup
-
-				// leadingCh receives the leader context once the standard controllers win leadership
-				// (or immediately, in single-instance mode). The RolloutPlugin controller-runtime
-				// manager and notifications controller are started only after this fires, so they run
-				// exclusively on the leader pod and share the standard controllers' lease instead of
-				// running on every replica.
-				leadingCh := make(chan context.Context, 1)
-
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					log.Info("Starting standard controllers")
-					onStartedLeading := func(leaderCtx context.Context) {
-						leadingCh <- leaderCtx
-					}
-					if err := cm.Run(ctx, rolloutThreads, serviceThreads, ingressThreads, experimentThreads, analysisThreads, electOpts, onStartedLeading); err != nil {
-						log.WithError(err).Error("Error running standard controllers")
-						os.Exit(1)
-					}
-					log.Info("Standard controllers stopped")
-				}()
-
-				// Wait until this instance becomes leader, then start the RolloutPlugin controllers
-				// using the leader context so they shut down if leadership is lost.
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					var leaderCtx context.Context
-					select {
-					case leaderCtx = <-leadingCh:
-						log.Info("Became leader, starting RolloutPlugin controllers")
-					case <-ctx.Done():
-						return // shutting down before we ever led
-					}
-
-					// The analysis-only manager (--controllers=analysis,rolloutplugin) does not start the
-					// notification informers, so start them here. Start is a no-op for already started ones.
-					for _, factory := range []kubeinformers.SharedInformerFactory{notificationConfigMapInformerFactory, notificationSecretInformerFactory} {
-						factory.Start(leaderCtx.Done())
-						for informerType, synced := range factory.WaitForCacheSync(leaderCtx.Done()) {
-							if !synced {
-								if leaderCtx.Err() != nil {
-									return // leadership lost or shutting down
-								}
-								log.Errorf("Failed to wait for RolloutPlugin notification %v cache to sync", informerType)
-								os.Exit(1)
-							}
-						}
-					}
-
-					// Plugins create their clients and start their watches only on the leader.
-					if err := pluginManager.Start(leaderCtx); err != nil {
-						log.WithError(err).Error("Failed to start RolloutPlugin plugins")
-						os.Exit(1)
-					}
-
-					var pluginWg sync.WaitGroup
-
-					// Start NotificationController for RolloutPlugin.
-					pluginWg.Add(1)
-					go func() {
-						defer pluginWg.Done()
-						log.Info("Starting RolloutPlugin notifications controller")
-						rolloutPluginNotificationsController.Run(rolloutThreads, leaderCtx.Done())
-						log.Info("RolloutPlugin notifications controller stopped")
-					}()
-
-					// Start controller-runtime manager for RolloutPlugin
-					pluginWg.Add(1)
-					go func() {
-						defer pluginWg.Done()
-						log.Info("Starting RolloutPlugin controller (controller-runtime)")
-						if err := mgr.Start(leaderCtx); err != nil {
-							log.WithError(err).Error("Error running RolloutPlugin controller")
-							os.Exit(1)
-						}
-						log.Info("RolloutPlugin controller stopped")
-					}()
-
-					pluginWg.Wait()
-				}()
-
-				log.Info("All controllers started successfully")
-
-				// wg unblocks both on graceful shutdown (ctx cancelled) and on losing
-				// leadership.
-				wg.Wait()
-				log.Info("All controllers stopped")
-			} else {
-				// RolloutPlugin controller is disabled, run only standard controllers
-				log.Info("RolloutPlugin controller disabled, running only standard controllers")
-				log.Info("Starting standard controllers")
-				if err := cm.Run(ctx, rolloutThreads, serviceThreads, ingressThreads, experimentThreads, analysisThreads, electOpts, nil); err != nil {
-					log.WithError(err).Error("Error running standard controllers")
-					return err
-				}
-				log.Info("Standard controllers stopped gracefully")
-			}
-
 			return nil
 		},
 	}
 
-	defaultALBIngressClass := []string{"alb"}
-	defaultNGINXIngressClass := []string{"nginx"}
+	defaultALBIngressClass := []string{controller.DefaultALBIngressClass}
+	defaultNGINXIngressClass := []string{controller.DefaultNGINXIngressClass}
 
 	clientConfig = addKubectlFlagsToCmd(&command)
 	command.Flags().Int64Var(&rolloutResyncPeriod, "rollout-resync", controller.DefaultRolloutResyncPeriod, "Time period in seconds for rollouts resync.")

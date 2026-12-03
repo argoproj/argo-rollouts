@@ -1,0 +1,15 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 2daf9e41..788f6cb1 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -621,10 +621,6 @@ func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadine
+ 				log.Infof("I am the new leader: %s", id)
+ 				leadOnce.Do(func() {
+ 					leadErr = c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading)
+-					if leadErr != nil {
+-						// A leader that runs no controllers must not keep renewing the lease.
+-						stopLeading()
+-					}
+ 				})
+ 			},
+ 			OnStoppedLeading: func() {

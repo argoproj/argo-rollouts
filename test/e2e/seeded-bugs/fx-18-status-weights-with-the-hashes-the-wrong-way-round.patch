@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..060e46ae 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -357,7 +357,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 			return err
+ 		}
+ 
+-		if modified, newWeights := calculateWeightStatus(c.rollout, canaryHash, stableHash, desiredWeight, weightDestinations...); modified {
++		if modified, newWeights := calculateWeightStatus(c.rollout, stableHash, canaryHash, desiredWeight, weightDestinations...); modified {
+ 			c.log.Infof("Previous weights: %v", c.rollout.Status.Canary.Weights)
+ 			c.log.Infof("New weights: %v", newWeights)
+ 			c.recorder.Eventf(c.rollout, record.EventOptions{EventReason: conditions.TrafficWeightUpdatedReason}, trafficWeightUpdatedMessage(c.rollout.Status.Canary.Weights, newWeights))

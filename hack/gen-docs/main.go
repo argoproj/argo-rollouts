@@ -17,7 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/cmd"
-	options "github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/fake"
+	"github.com/argoproj/argo-rollouts/pkg/kubectl-argo-rollouts/options/optionstest"
 )
 
 func main() {
@@ -52,13 +52,12 @@ func generateNotificationsDocs() {
 }
 
 func generatePluginsDocs() {
-	tf, o := options.NewFakeArgoRolloutsOptions()
+	o := optionstest.New()
 
 	// Set static config dir so that gen docs does not change depending on what machine it is ran on
 	configDir := "$HOME/.kube/cache"
 	o.ConfigFlags.CacheDir = &configDir
 
-	defer tf.Cleanup()
 	cmd := cmd.NewCmdArgoRollouts(o)
 
 	os.RemoveAll("./docs/generated/kubectl-argo-rollouts")

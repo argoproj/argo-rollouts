@@ -3,7 +3,6 @@ package experiment
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,7 +11,6 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	rolloutsclient "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/typed/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
-	"github.com/argoproj/argo-rollouts/utils/hash"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
 
@@ -126,24 +124,6 @@ func GetTemplateStatusMapping(status v1alpha1.ExperimentStatus) map[string]v1alp
 		mapping[template.Name] = template
 	}
 	return mapping
-}
-
-func GetCollisionCountForTemplate(experiment *v1alpha1.Experiment, template v1alpha1.TemplateSpec) *int32 {
-	templateStatuses := GetTemplateStatusMapping(experiment.Status)
-	templateStatus := templateStatuses[template.Name]
-	var collisionCount *int32
-	if templateStatus.CollisionCount != nil {
-		collisionCount = templateStatus.CollisionCount
-	}
-	return collisionCount
-}
-
-// ReplicasetNameFromExperiment gets the replicaset name based off of the experiment and the template
-func ReplicasetNameFromExperiment(experiment *v1alpha1.Experiment, template v1alpha1.TemplateSpec) string {
-	// todo: review this method for deletion as it's not using
-	collisionCount := GetCollisionCountForTemplate(experiment, template)
-	podTemplateSpecHash := hash.ComputePodTemplateHash(&template.Template, collisionCount)
-	return fmt.Sprintf("%s-%s-%s", experiment.Name, template.Name, podTemplateSpecHash)
 }
 
 // ExperimentByCreationTimestamp sorts a list of experiment by creation timestamp (earliest to latest), using their name as a tie breaker.

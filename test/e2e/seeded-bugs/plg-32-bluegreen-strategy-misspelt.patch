@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/rollout_info.go b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+index 9510474a..a6e49fbe 100644
+--- a/pkg/kubectl-argo-rollouts/info/rollout_info.go
++++ b/pkg/kubectl-argo-rollouts/info/rollout_info.go
+@@ -77,7 +77,7 @@ func NewRolloutInfo(
+ 			}
+ 		}
+ 	} else if ro.Spec.Strategy.BlueGreen != nil {
+-		roInfo.Strategy = "BlueGreen"
++		roInfo.Strategy = "blueGreen"
+ 	}
+ 	phase, message := rolloututil.GetRolloutPhase(ro)
+ 	roInfo.Status = string(phase)

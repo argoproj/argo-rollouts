@@ -50,16 +50,27 @@ func (rc *ResourceClient) UpdateVirtualNodeCR(ctx context.Context, obj *unstruct
 }
 
 func (rc *ResourceClient) GetVirtualRouterCRForVirtualService(ctx context.Context, uVsvc *unstructured.Unstructured) (*unstructured.Unstructured, error) {
-	virtualRouterRefMap, found, err := unstructured.NestedMap(uVsvc.Object, "spec", "provider", "virtualRouter", "virtualRouterRef")
-	if !found {
-		return nil, errors.New(ErrVirtualServiceNotUsingVirtualRouter)
-	}
+	namespace, name, err := virtualRouterOf(uVsvc)
 	if err != nil {
 		return nil, err
 	}
+	return rc.GetVirtualRouterCR(ctx, namespace, name)
+}
+
+// virtualRouterOf is the namespace and the name of the virtual router that a
+// virtual service names as its provider. The namespace is the one of the
+// virtual service when the reference has none.
+func virtualRouterOf(uVsvc *unstructured.Unstructured) (string, string, error) {
+	virtualRouterRefMap, found, err := unstructured.NestedMap(uVsvc.Object, "spec", "provider", "virtualRouter", "virtualRouterRef")
+	if !found {
+		return "", "", errors.New(ErrVirtualServiceNotUsingVirtualRouter)
+	}
+	if err != nil {
+		return "", "", err
+	}
 	namespace := defaultIfEmpty(virtualRouterRefMap["namespace"], uVsvc.GetNamespace())
 	name := virtualRouterRefMap["name"].(string)
-	return rc.GetVirtualRouterCR(ctx, namespace, name)
+	return namespace, name, nil
 }
 
 func defaultIfEmpty(strI any, defaultStr string) string {

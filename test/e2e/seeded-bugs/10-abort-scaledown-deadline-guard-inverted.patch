@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index dd2a0215..a3619892 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -204,7 +204,7 @@ func (c *rolloutContext) newReplicaSetPlan(newReplicasCount int32) newReplicaSet
+ 		// With dynamicStableScale this holds once the abort weight has stepped down to
+ 		// zero (see GetDesiredCanaryWeight). >= tolerates stable transiently exceeding
+ 		// spec.Replicas (e.g. HPA scale-in).
+-		if c.stableRS.Status.AvailableReplicas >= *c.rollout.Spec.Replicas {
++		if c.stableRS.Status.AvailableReplicas < *c.rollout.Spec.Replicas {
+ 			plan.addDeadline = abortScaleDownDelaySeconds
+ 		}
+ 	}

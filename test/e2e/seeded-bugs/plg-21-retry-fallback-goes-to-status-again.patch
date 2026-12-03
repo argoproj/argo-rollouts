@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/retry/retry.go b/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
+index aa110da3..b111ebdb 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
++++ b/pkg/kubectl-argo-rollouts/cmd/retry/retry.go
+@@ -88,7 +88,7 @@ func RetryRollout(rolloutIf clientset.RolloutInterface, name string) (*v1alpha1.
+ 	// attempt using status subresource, first
+ 	ro, err := rolloutIf.Patch(ctx, name, types.MergePatchType, []byte(retryRolloutPatch), metav1.PatchOptions{}, "status")
+ 	if err != nil && k8serrors.IsNotFound(err) {
+-		ro, err = rolloutIf.Patch(ctx, name, types.MergePatchType, []byte(retryRolloutPatch), metav1.PatchOptions{})
++		ro, err = rolloutIf.Patch(ctx, name, types.MergePatchType, []byte(retryRolloutPatch), metav1.PatchOptions{}, "status")
+ 	}
+ 	return ro, err
+ }

@@ -63,7 +63,7 @@ spec:
                         description: Traffic weight value of this backend.
                         type: number
     - name: v1alpha3
-      served: false
+      served: true
       storage: false
       additionalPrinterColumns:
         - name: Service
@@ -112,7 +112,7 @@ spec:
                         description: Traffic weight value of this backend.
                         type: number
     - name: v1alpha2
-      served: false
+      served: true
       storage: false
       additionalPrinterColumns:
         - name: Service
@@ -145,3 +145,39 @@ spec:
                       weight:
                         description: Traffic weight value of this backend.
                         type: number
+    # v1alpha1 is the version Argo Rollouts asks for unless it is started with
+    # --traffic-split-api-version. A weight is a quantity there, which the
+    # controller sends as a string. The schema is the one of the SMI project
+    # for this version, without its descriptions and its status subresource.
+    - name: v1alpha1
+      served: true
+      storage: false
+      additionalPrinterColumns:
+        - name: Service
+          type: string
+          description: The apex service of this split.
+          jsonPath: .spec.service
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                service:
+                  type: string
+                backends:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      service:
+                        type: string
+                      weight:
+                        anyOf:
+                          - type: integer
+                          - type: string
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+            status:
+              type: object

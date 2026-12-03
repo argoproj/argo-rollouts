@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..8f0e0a72 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -1178,7 +1178,7 @@ func (r *RolloutPluginReconciler) processCanaryRollout(ctx context.Context, roll
+ 	if currentStep.Pause != nil {
+ 		logCtx.Info("Processing pause step")
+ 
+-		if pCtx.CompletedCanaryPauseStep(*currentStep.Pause) {
++		if !pCtx.CompletedCanaryPauseStep(*currentStep.Pause) {
+ 			// Pause step completed (user promoted or duration elapsed)
+ 
+ 			// Record resume event

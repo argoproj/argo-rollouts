@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	log "github.com/sirupsen/logrus"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -23,6 +24,13 @@ func NewSecretFinder(kubeclientset kubernetes.Interface, secretName string, name
 	}
 }
 
+// getSecret reads a Secret of the credentials. It is a variable, like
+// unixNow, so that a unit test can answer the read itself and see which
+// Secret is asked for.
+var getSecret = func(kubeclientset kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
+	return kubeclientset.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+}
+
 type secretFinder struct {
 	kubeclientset kubernetes.Interface
 	secretName    string
@@ -31,7 +39,7 @@ type secretFinder struct {
 
 func (sf *secretFinder) FindCredentials(logCtx log.Entry) (string, string, string) {
 	address := ""
-	secret, err := sf.kubeclientset.CoreV1().Secrets(sf.namespace).Get(context.TODO(), sf.secretName, metav1.GetOptions{})
+	secret, err := getSecret(sf.kubeclientset, sf.namespace, sf.secretName)
 	if err != nil {
 		logCtx.Debugf("error searching for secret %s in namespace %s: %s", sf.secretName, sf.namespace, err.Error())
 		return "", "", ""

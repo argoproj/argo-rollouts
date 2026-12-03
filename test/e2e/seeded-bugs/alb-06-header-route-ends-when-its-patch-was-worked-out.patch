@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..b06465f7 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -187,7 +187,7 @@ func (r *Reconciler) SetHeaderRoutePerIngress(headerRoute *v1alpha1.SetHeaderRou
+ 		if _, notBuilt := err.(patchNotBuilt); notBuilt {
+ 			return nil
+ 		}
+-		if err != nil {
++		if err == nil {
+ 			return err
+ 		}
+ 		if !modified {

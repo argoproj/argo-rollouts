@@ -133,6 +133,10 @@ func NewLeaderElectionOptions() *LeaderElectionOptions {
 
 // Manager is the controller implementation for Argo-Rollout resources
 type Manager struct {
+	// rolloutPlugin is the RolloutPlugin controller, when it is enabled (Options.RolloutPlugin).
+	// RunWithOptions starts it on the leader.
+	rolloutPlugin *rolloutPluginController
+
 	wg                      *sync.WaitGroup
 	metricsServer           *metrics.MetricsServer
 	healthzServer           *http.Server
@@ -185,9 +189,28 @@ type Manager struct {
 	istioPrimaryDynamicClient            dynamic.Interface
 
 	onlyAnalysisMode bool
+
+	// The two things that leading asks of the cluster outside of the informers and the
+	// controllers. They are functions so that a test of Run can answer them itself; the
+	// constructors set them to ask the cluster.
+
+	// newLeaseLock returns the lock that leader election is held with.
+	newLeaseLock func(name, namespace, identity string) resourcelock.Interface
+	// istioExists reports whether the cluster has Istio. Not used in analysis-only mode.
+	istioExists func() bool
 }
 
-func NewAnalysisManager(
+// clusterLeaseLock is the lock of the controllers that share a cluster: a Lease of that name.
+func (c *Manager) clusterLeaseLock(name, namespace, identity string) resourcelock.Interface {
+	return &resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Name: name, Namespace: namespace},
+		Client:     c.kubeClientSet.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
+	}
+}
+
+// newAnalysisManager returns a new manager that only runs the analysis controller.
+func newAnalysisManager(
 	namespace string,
 	kubeclientset kubernetes.Interface,
 	argoprojclientset clientset.Interface,
@@ -206,8 +229,10 @@ func NewAnalysisManager(
 	jobInformerFactory kubeinformers.SharedInformerFactory,
 	analysisSharedSecretNamespace string,
 	analysisSharedSecretMode analysis.SharedSecretMode,
-) *Manager {
-	runtime.Must(rolloutscheme.AddToScheme(scheme.Scheme))
+) (*Manager, error) {
+	if err := rolloutscheme.AddToScheme(scheme.Scheme); err != nil {
+		return nil, err
+	}
 	log.Info("Creating event broadcaster")
 
 	healthzServer := NewHealthzServer(fmt.Sprintf(listenAddr, healthzPort))
@@ -247,22 +272,23 @@ func NewAnalysisManager(
 		jobInformerFactory:            jobInformerFactory,
 		onlyAnalysisMode:              true,
 	}
+	cm.newLeaseLock = cm.clusterLeaseLock
 
 	_, err := rolloutsConfig.InitializeConfig(kubeclientset, defaults.DefaultRolloutsConfigMapName)
 	if err != nil {
-		log.Fatalf("Failed to init config: %v", err)
+		return nil, fmt.Errorf("Failed to init config: %w", err)
 	}
 
 	err = plugin.DownloadPlugins(plugin.FileDownloaderImpl{}, kubeclientset)
 	if err != nil {
-		log.Fatalf("Failed to download plugins: %v", err)
+		return nil, fmt.Errorf("Failed to download plugins: %w", err)
 	}
 
-	return cm
+	return cm, nil
 }
 
-// NewManager returns a new manager to manage all the controllers
-func NewManager(
+// newManager returns a new manager to manage all the controllers.
+func newManager(
 	namespace string,
 	kubeclientset kubernetes.Interface,
 	argoprojclientset clientset.Interface,
@@ -302,8 +328,10 @@ func NewManager(
 	selfServiceNotificationEnabled bool,
 	analysisSharedSecretNamespace string,
 	analysisSharedSecretMode analysis.SharedSecretMode,
-) *Manager {
-	runtime.Must(rolloutscheme.AddToScheme(scheme.Scheme))
+) (*Manager, error) {
+	if err := rolloutscheme.AddToScheme(scheme.Scheme); err != nil {
+		return nil, err
+	}
 	log.Info("Creating event broadcaster")
 
 	healthzServer := NewHealthzServer(fmt.Sprintf(listenAddr, healthzPort))
@@ -396,9 +424,10 @@ func NewManager(
 	})
 
 	ingressController := ingress.NewController(ingress.ControllerConfig{
-		Client:           kubeclientset,
-		IngressWrap:      ingressWrap,
-		IngressWorkQueue: ingressWorkqueue,
+		Client:            kubeclientset,
+		Argoprojclientset: argoprojclientset,
+		IngressWrap:       ingressWrap,
+		IngressWorkQueue:  ingressWorkqueue,
 
 		RolloutsInformer: rolloutsInformer,
 		RolloutWorkQueue: rolloutWorkqueue,
@@ -451,18 +480,20 @@ func NewManager(
 		notificationConfigMapInformerFactory: notificationConfigMapInformerFactory,
 		notificationSecretInformerFactory:    notificationSecretInformerFactory,
 	}
+	cm.newLeaseLock = cm.clusterLeaseLock
+	cm.istioExists = func() bool { return istioutil.DoesIstioExist(cm.istioPrimaryDynamicClient, cm.namespace) }
 
 	_, err := rolloutsConfig.InitializeConfig(kubeclientset, defaults.DefaultRolloutsConfigMapName)
 	if err != nil {
-		log.Fatalf("Failed to init config: %v", err)
+		return nil, fmt.Errorf("Failed to init config: %w", err)
 	}
 
 	err = plugin.DownloadPlugins(plugin.FileDownloaderImpl{}, kubeclientset)
 	if err != nil {
-		log.Fatalf("Failed to download plugins: %v", err)
+		return nil, fmt.Errorf("Failed to download plugins: %w", err)
 	}
 
-	return cm
+	return cm, nil
 }
 
 // objectToUnstructured is the notifications-engine `WithToUnstructured` opt: it converts a typed
@@ -482,6 +513,11 @@ func objectToUnstructured(obj metav1.Object) (*unstructured.Unstructured, error)
 // Run will sync informer caches and start controllers. It will block until stopCh
 // is closed, at which point it will shutdown the workqueue and wait for
 // controllers to finish processing their current work items.
+//
+// Run does not exit the process. When it cannot lead, because leader election cannot be set up or
+// because the informer caches do not sync, it shuts down what it started and returns the error.
+// It returns nil when ctx is done and, with leader election, when the lease is lost.
+//
 // The optional onStartedLeading hook is invoked with
 // the leader context once this instance becomes the leader (or immediately, in single-instance
 // mode). It lets callers start auxiliary controllers — e.g. the RolloutPlugin controller-runtime
@@ -508,51 +544,8 @@ func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadines
 		}
 	}()
 
-	if !electOpts.LeaderElect {
-		log.Info("Leader election is turned off. Running in single-instance mode")
-		go c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading)
-		<-ctx.Done()
-	} else {
-		// id used to distinguish between multiple controller manager instances
-		id, err := os.Hostname()
-		if err != nil {
-			log.Fatalf("Error getting hostname for leader election %v", err)
-		}
+	runErr := c.lead(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, electOpts, onStartedLeading)
 
-		if electOpts.LeaderElectionNamespace == "" {
-			log.Fatalf("Error LeaderElectionNamespace is empty")
-		}
-
-		// add a uniquifier so that two processes on the same host don't accidentally both become active
-		id = id + "_" + string(uuid.NewUUID())
-		log.Infof("Leaderelection get id %s", id)
-
-		lockName := leaseLockName(c.instanceID)
-		log.Infof("Using leader election lease lock name %s", lockName)
-		leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
-			Lock: &resourcelock.LeaseLock{
-				LeaseMeta: metav1.ObjectMeta{Name: lockName, Namespace: electOpts.LeaderElectionNamespace}, Client: c.kubeClientSet.CoordinationV1(),
-				LockConfig: resourcelock.ResourceLockConfig{Identity: id},
-			},
-			ReleaseOnCancel: false, // We can not set this to true because our context is sent on sig which means our code
-			// is still running prior to calling cancel. We would need to shut down and then call cancel in order to set this to true.
-			LeaseDuration: electOpts.LeaderElectionLeaseDuration,
-			RenewDeadline: electOpts.LeaderElectionRenewDeadline,
-			RetryPeriod:   electOpts.LeaderElectionRetryPeriod,
-			Callbacks: leaderelection.LeaderCallbacks{
-				OnStartedLeading: func(ctx context.Context) {
-					log.Infof("I am the new leader: %s", id)
-					c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading)
-				},
-				OnStoppedLeading: func() {
-					log.Infof("OnStoppedLeading called, shutting down: %s, context err: %s", id, ctx.Err())
-				},
-				OnNewLeader: func(identity string) {
-					log.Infof("New leader elected: %s", identity)
-				},
-			},
-		})
-	}
 	log.Info("Shutting down workers")
 	goPlugin.CleanupClients()
 
@@ -572,10 +565,91 @@ func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadines
 
 	c.wg.Wait()
 
-	return nil
+	return runErr
 }
 
-func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, onStartedLeading func(leaderCtx context.Context)) {
+// lead calls startLeading, either directly or once leader election made this instance the leader,
+// and then blocks until ctx is done or the leader election lease is lost. It returns the error
+// that kept it from leading, if any. What it started is stopped when it returns.
+func (c *Manager) lead(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, electOpts *LeaderElectionOptions, onStartedLeading func(leaderCtx context.Context)) error {
+	// startLeading and the leader election run under leadCtx, so that nothing they started is
+	// left running when lead returns, whatever made it return.
+	leadCtx, stopLeading := context.WithCancel(ctx)
+	defer stopLeading()
+
+	if !electOpts.LeaderElect {
+		log.Info("Leader election is turned off. Running in single-instance mode")
+		if err := c.startLeading(leadCtx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return nil
+	}
+
+	// id used to distinguish between multiple controller manager instances
+	id, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("Error getting hostname for leader election %w", err)
+	}
+
+	if electOpts.LeaderElectionNamespace == "" {
+		return fmt.Errorf("Error LeaderElectionNamespace is empty")
+	}
+
+	// add a uniquifier so that two processes on the same host don't accidentally both become active
+	id = id + "_" + string(uuid.NewUUID())
+	log.Infof("Leaderelection get id %s", id)
+
+	lockName := leaseLockName(c.instanceID)
+	log.Infof("Using leader election lease lock name %s", lockName)
+
+	// The leader elector calls OnStartedLeading on a goroutine of its own and does not wait for
+	// it. leadOnce is what lets lead wait for startLeading and return its error.
+	var (
+		leadOnce sync.Once
+		leadErr  error
+	)
+	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+		Lock:            c.newLeaseLock(lockName, electOpts.LeaderElectionNamespace, id),
+		ReleaseOnCancel: false, // We can not set this to true because our context is sent on sig which means our code
+		// is still running prior to calling cancel. We would need to shut down and then call cancel in order to set this to true.
+		LeaseDuration: electOpts.LeaderElectionLeaseDuration,
+		RenewDeadline: electOpts.LeaderElectionRenewDeadline,
+		RetryPeriod:   electOpts.LeaderElectionRetryPeriod,
+		Callbacks: leaderelection.LeaderCallbacks{
+			OnStartedLeading: func(ctx context.Context) {
+				log.Infof("I am the new leader: %s", id)
+				leadOnce.Do(func() {
+					leadErr = c.startLeading(ctx, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness, onStartedLeading)
+					if leadErr != nil {
+						// A leader that runs no controllers must not keep renewing the lease.
+						stopLeading()
+					}
+				})
+			},
+			OnStoppedLeading: func() {
+				log.Infof("OnStoppedLeading called, shutting down: %s, context err: %s", id, ctx.Err())
+			},
+			OnNewLeader: func(identity string) {
+				log.Infof("New leader elected: %s", identity)
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("Error creating leader elector: %w", err)
+	}
+	elector.Run(leadCtx)
+
+	// Do returns once a startLeading that had begun has returned, and keeps one that had not
+	// begun from beginning now that the leader election is over. leadErr is final after it.
+	leadOnce.Do(func() {})
+	return leadErr
+}
+
+// startLeading starts the informers and, once their caches are synced, the controllers. It
+// returns an error, without starting any controller, when ctx is done before the caches are synced.
+// Once the controllers are started it calls onStartedLeading, if it is not nil, with ctx.
+func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceThreadiness, ingressThreadiness, experimentThreadiness, analysisThreadiness int, onStartedLeading func(leaderCtx context.Context)) error {
 	defer runtime.HandleCrash()
 	// Start the informer factories to begin populating the informer caches
 	log.Info("Starting Controllers")
@@ -596,12 +670,12 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
 	if c.onlyAnalysisMode {
 		log.Info("Waiting for controller's informer caches to sync")
 		if ok := cache.WaitForCacheSync(ctx.Done(), c.analysisRunSynced, c.analysisTemplateSynced, c.jobSynced, c.jobPodsSynced); !ok {
-			log.Fatalf("failed to wait for caches to sync, exiting")
+			return fmt.Errorf("failed to wait for caches to sync: %w", ctx.Err())
 		}
 		// only wait for cluster scoped informers to sync if we are running in cluster-wide mode
 		if c.namespace == metav1.NamespaceAll {
 			if ok := cache.WaitForCacheSync(ctx.Done(), c.clusterAnalysisTemplateSynced); !ok {
-				log.Fatalf("failed to wait for cluster-scoped caches to sync, exiting")
+				return fmt.Errorf("failed to wait for cluster-scoped caches to sync: %w", ctx.Err())
 			}
 		}
 		c.wg.Add(1)
@@ -614,23 +688,23 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
 		c.notificationConfigMapInformerFactory.Start(ctx.Done())
 		c.notificationSecretInformerFactory.Start(ctx.Done())
 		if ok := cache.WaitForCacheSync(ctx.Done(), c.configMapSynced, c.secretSynced); !ok {
-			log.Fatalf("failed to wait for configmap/secret caches to sync, exiting")
+			return fmt.Errorf("failed to wait for configmap/secret caches to sync: %w", ctx.Err())
 		}
 
 		// Check if Istio installed on cluster before starting dynamicInformerFactory
-		if istioutil.DoesIstioExist(c.istioPrimaryDynamicClient, c.namespace) {
+		if c.istioExists() {
 			c.istioDynamicInformerFactory.Start(ctx.Done())
 		}
 
 		// Wait for the caches to be synced before starting workers
 		log.Info("Waiting for controller's informer caches to sync")
 		if ok := cache.WaitForCacheSync(ctx.Done(), c.serviceSynced, c.ingressSynced, c.jobSynced, c.jobPodsSynced, c.rolloutSynced, c.experimentSynced, c.analysisRunSynced, c.analysisTemplateSynced, c.replicasSetSynced, c.configMapSynced, c.secretSynced); !ok {
-			log.Fatalf("failed to wait for caches to sync, exiting")
+			return fmt.Errorf("failed to wait for caches to sync: %w", ctx.Err())
 		}
 		// only wait for cluster scoped informers to sync if we are running in cluster-wide mode
 		if c.namespace == metav1.NamespaceAll {
 			if ok := cache.WaitForCacheSync(ctx.Done(), c.clusterAnalysisTemplateSynced); !ok {
-				log.Fatalf("failed to wait for cluster-scoped caches to sync, exiting")
+				return fmt.Errorf("failed to wait for cluster-scoped caches to sync: %w", ctx.Err())
 			}
 		}
 
@@ -674,4 +748,5 @@ func (c *Manager) startLeading(ctx context.Context, rolloutThreadiness, serviceT
 	if onStartedLeading != nil {
 		onStartedLeading(ctx)
 	}
+	return nil
 }

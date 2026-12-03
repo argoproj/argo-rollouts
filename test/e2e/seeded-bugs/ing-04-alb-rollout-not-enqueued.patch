@@ -1,0 +1,12 @@
+diff --git a/ingress/alb.go b/ingress/alb.go
+index 9f13e4ad..3d806685 100644
+--- a/ingress/alb.go
++++ b/ingress/alb.go
+@@ -27,7 +27,6 @@ func (c *Controller) syncALBIngress(ingress *ingressutil.Ingress, rollouts []*v1
+ 		rollout := rollouts[i]
+ 		if _, ok := managedActions[rollout.Name]; ok {
+ 			actionHasExistingRollout[rollout.Name] = true
+-			c.enqueueRollout(rollout)
+ 		}
+ 	}
+ 	newIngress := ingress.DeepCopy()

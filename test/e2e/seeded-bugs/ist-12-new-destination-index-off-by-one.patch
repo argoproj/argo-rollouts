@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..76bbf33d 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -123,7 +123,7 @@ func (patches virtualServicePatches) patchVirtualService(httpRoutes []any, tlsRo
+ 		if !ok {
+ 			return fmt.Errorf(invalidCasting, patch.routeType+"[].route", "[]interface")
+ 		}
+-		if patch.destinationIndex < len(destinations) {
++		if patch.destinationIndex <= len(destinations) {
+ 			destination, ok := destinations[patch.destinationIndex].(map[string]any)
+ 			if !ok {
+ 				return fmt.Errorf(invalidCasting, patch.routeType+"[].route[].destination", "map[string]interface")

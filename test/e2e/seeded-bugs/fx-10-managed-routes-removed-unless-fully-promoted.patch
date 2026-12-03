@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..36edf81c 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -242,7 +242,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
+ 			// The previous desired is remembered in Status.Canary.Weights.Canary.PodTemplateHash.
+ 			// See: https://github.com/argoproj/argo-rollouts/issues/3020
+ 			canaryHash = prevDesiredHash
+-		} else if rolloututil.IsFullyPromoted(c.rollout) {
++		} else if !rolloututil.IsFullyPromoted(c.rollout) {
+ 			err := reconciler.RemoveManagedRoutes()
+ 			if err != nil {
+ 				return err

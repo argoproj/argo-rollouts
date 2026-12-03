@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/ambassador/ambassador.go b/rollout/trafficrouting/ambassador/ambassador.go
+index 06466535..0f108419 100644
+--- a/rollout/trafficrouting/ambassador/ambassador.go
++++ b/rollout/trafficrouting/ambassador/ambassador.go
+@@ -92,7 +92,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 			defer wg.Done()
+ 			err := r.handleCanaryMapping(ctx, baseMappingName, desiredWeight)
+ 			if err != nil {
+-				errChan <- err
++				r.Log.Errorf("error setting the weight of the canary mapping of %q: %s", baseMappingName, err)
+ 			}
+ 		}(baseMappingName)
+ 	}

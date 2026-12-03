@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/get/get.go b/pkg/kubectl-argo-rollouts/cmd/get/get.go
+index 35764845..8db29f66 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/get/get.go
++++ b/pkg/kubectl-argo-rollouts/cmd/get/get.go
+@@ -181,7 +181,7 @@ func getPrefixes(isLast bool, subPrefix string) (string, string) {
+ 		childSubpfx = subPrefix + "│  "
+ 	} else {
+ 		childPrefix = subPrefix + "└──"
+-		childSubpfx = subPrefix + "   "
++		childSubpfx = subPrefix + "│  "
+ 	}
+ 	return childPrefix, childSubpfx
+ }

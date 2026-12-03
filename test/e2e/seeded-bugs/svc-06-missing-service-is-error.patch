@@ -1,0 +1,13 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..a2e02753 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -181,7 +181,7 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
+ 	}
+ 	svc, err := c.servicesLister.Services(namespace).Get(name)
+ 	if errors.IsNotFound(err) {
+-		return nil
++		return err
+ 	}
+ 	if err != nil {
+ 		return err

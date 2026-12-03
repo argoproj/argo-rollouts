@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..69b121fe 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -1222,7 +1222,7 @@ func (r *RolloutPluginReconciler) processCanaryRollout(ctx context.Context, roll
+ 		// Pause condition exists but not yet completed — check for timed requeue.
+ 		if currentStep.Pause.Duration != nil {
+ 			durationStr := currentStep.Pause.Duration.String()
+-			seconds := currentStep.Pause.DurationSeconds()
++			seconds := currentStep.Pause.Duration.IntVal
+ 			if seconds < 0 {
+ 				err := fmt.Errorf("invalid pause duration %q", durationStr)
+ 				logCtx.WithError(err).WithField("duration", durationStr).Error("Failed to parse pause duration")

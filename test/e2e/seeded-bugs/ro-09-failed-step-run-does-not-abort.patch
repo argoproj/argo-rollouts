@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..bfcfd55b 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -501,7 +501,7 @@ func (c *rolloutContext) stepAnalysisRunAction() analysisRunAction {
+ 		if currentAr.Status.Message != "" {
+ 			message += ": " + currentAr.Status.Message
+ 		}
+-		c.pauseContext.AddAbort(message)
++		_ = message
+ 	}
+ 
+ 	return keepAnalysisRun

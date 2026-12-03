@@ -1,0 +1,13 @@
+diff --git a/rollout/restart.go b/rollout/restart.go
+index 01afc970..1e1f61cc 100644
+--- a/rollout/restart.go
++++ b/rollout/restart.go
+@@ -44,7 +44,7 @@ type RolloutPodRestarter struct {
+ func (p RolloutPodRestarter) checkEnqueueRollout(roCtx *rolloutContext) {
+ 	logCtx := roCtx.log.WithField("Reconciler", "PodRestarter")
+ 	now := nowFn().UTC()
+-	if roCtx.rollout.Spec.RestartAt == nil || now.After(roCtx.rollout.Spec.RestartAt.Time) {
++	if roCtx.rollout.Spec.RestartAt == nil || now.Before(roCtx.rollout.Spec.RestartAt.Time) {
+ 		return
+ 	}
+ 	nextResync := now.Add(p.resyncPeriod)

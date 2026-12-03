@@ -1,0 +1,46 @@
+# Unit test of rollout/ -> reason its body is allowed to differ from the
+# baseline. Read by
+#   go run ./hack/testmigration bodydiff -dir rollout -renames "" \
+#     -exceptions test/migration-reports/rollout/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# The comparison is of the tests that exist at the baseline and now, under
+# rollout/ and the packages below it. The tests of rollout/ that stay as
+# they were have the bodies they had, with these exceptions. The first eight
+# have one line changed, the same in each: the event recorder of the context was
+# record.NewFakeEventRecorder(), which is built on a fake clientset, and is
+# &eventLog{} (rollout/status_logic_test.go), a list of the events in the
+# test. None of the eight looked at the events.
+TestPingPongCanaryPromoteStable: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_Aborted: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_FailedReconciliation: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_FullyPromoted: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_ReconciliationError: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_Retry_After_Abort: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_RunningReconciliation: the event recorder is a list in the test instead of one on a fake clientset
+Test_stepPluginContext_reconcile_SuccessfulReconciliation: the event recorder is a list in the test instead of one on a fake clientset
+
+# The smaller traffic routers. 17 tests that stay called nothing on the fake
+# or mock client they built, or were handed one they never used: a method
+# that does nothing for this router, or one that answers from the Rollout
+# alone. The lines that built the client and the recorder are gone from
+# them, and nothing was added. With no client, a call to the API in one of
+# these methods is a nil pointer. An entry names its test by directory and
+# name, because several of these packages have a test of the same name.
+rollout/trafficrouting/smi:TestType: the fake clientset and recorder it built and never called are gone
+rollout/trafficrouting/smi:TestUnsupportedTrafficSplitApiVersionError: the fake clientset and recorder it built and never called are gone
+rollout/trafficrouting/smi:TestReconcileSetHeaderRoute: the fake clientset and recorder it built are gone, with the two lines that counted no actions on it
+rollout/trafficrouting/smi:TestReconcileSetMirrorRoute: the fake clientset and recorder it built are gone, with the two lines that counted no actions on it
+rollout/trafficrouting/appmesh:TestSetHeaderRoute: the fake dynamic client and recorder it built are gone, with the two lines that counted no actions on it
+rollout/trafficrouting/appmesh:TestSetMirrorRoute: the fake dynamic client and recorder it built are gone, with the two lines that counted no actions on it
+rollout/trafficrouting/ambassador:TestReconcilerSetHeaderRoute: the mock client and recorder it built and never called are gone
+rollout/trafficrouting/ambassador:TestReconcilerSetMirrorRoute: the mock client and recorder it built and never called are gone
+rollout/trafficrouting/apisix:TestUpdateHash: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/apisix:TestVerifyWeight: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/apisix:TestType: the mock client it handed the router and the object it set for it are gone
+rollout/trafficrouting/traefik:TestUpdateHash: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/traefik:TestSetHeaderRoute: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/traefik:TestSetMirrorRoute: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/traefik:TestVerifyWeight: the mock client it handed the router, which the method does not call, is gone
+rollout/trafficrouting/traefik:TestType: the mock client it handed the router and the object it set for it are gone
+rollout/trafficrouting/traefik:TestGetService: the entry of a wrong type it puts into the list is a struct of the test, where it was one of the mock package

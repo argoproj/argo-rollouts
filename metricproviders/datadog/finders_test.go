@@ -8,9 +8,6 @@ import (
 	"github.com/tj/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	kubetesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -54,15 +51,14 @@ func TestRunSuit(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		fakeClient := k8sfake.NewSimpleClientset()
-		fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
 			if tc.expectError {
-				return true, nil, fmt.Errorf("api error")
+				return nil, fmt.Errorf("api error")
 			}
-			return true, tc.secret, nil
+			return tc.secret, nil
 		})
 
-		secretFinder := NewSecretFinder(fakeClient, "", "")
+		secretFinder := NewSecretFinder(nil, "", "")
 		t.Run(tc.name, func(t *testing.T) {
 			logCtx := *log.WithField("test", "test")
 

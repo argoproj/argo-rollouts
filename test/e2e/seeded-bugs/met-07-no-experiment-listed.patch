@@ -1,0 +1,13 @@
+diff --git a/controller/metrics/experiments.go b/controller/metrics/experiments.go
+index fcb0c5b6..405b97bc 100644
+--- a/controller/metrics/experiments.go
++++ b/controller/metrics/experiments.go
+@@ -27,7 +27,7 @@ func (c *experimentCollector) Describe(ch chan<- *prometheus.Desc) {
+ 
+ // Collect implements the prometheus.Collector interface
+ func (c *experimentCollector) Collect(ch chan<- prometheus.Metric) {
+-	experiments, err := c.store.List(labels.NewSelector())
++	experiments, err := c.store.List(labels.Nothing())
+ 	if err != nil {
+ 		log.Warnf("Failed to collect experiments: %v", err)
+ 		return

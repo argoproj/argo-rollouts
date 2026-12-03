@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"time"
 
@@ -332,7 +333,7 @@ func (w *When) UpdateResource(gvr schema.GroupVersionResource, name string, upda
 		client := w.dynamicClient.Resource(gvr).Namespace(w.namespace)
 		res, err := client.Get(w.Context, name, metav1.GetOptions{})
 		w.CheckError(err)
-		err = update(res)
+		w.guard(func() { err = update(res) })
 		w.CheckError(err)
 		_, err = client.Update(w.Context, res, metav1.UpdateOptions{})
 		return err
@@ -517,6 +518,14 @@ func (w *When) WaitForRolloutReplicas(count int32, timeout ...time.Duration) *Wh
 	return w.WaitForRolloutCondition(checkStatus, fmt.Sprintf("status.replicas=%d", count), timeout...)
 }
 
+// WaitForRolloutCanaryWeight waits until the rollout reports the given canary traffic weight.
+func (w *When) WaitForRolloutCanaryWeight(weight int32, timeout ...time.Duration) *When {
+	checkStatus := func(ro *rov1.Rollout) bool {
+		return ro.Status.Canary.Weights != nil && ro.Status.Canary.Weights.Canary.Weight == weight
+	}
+	return w.WaitForRolloutCondition(checkStatus, fmt.Sprintf("status.canary.weights.canary.weight=%d", weight), timeout...)
+}
+
 func (w *When) WaitForActiveRevision(revision string, timeout ...time.Duration) *When {
 	rs := w.GetReplicaSetByRevision(revision)
 	checkStatus := func(ro *rov1.Rollout) bool {
@@ -561,12 +570,20 @@ func (w *When) WaitForRolloutCondition(test func(ro *rov1.Rollout) bool, conditi
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// The watch begins with the rollout as it is and then reports its
+	// changes. Now and then a change does not arrive: the rollout is in the
+	// state that is waited for, as the dump after the timeout shows, and the
+	// wait has not seen it. So whenever the watch has been silent for a
+	// while, look at the rollout itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			ro, ok := event.Object.(*rov1.Rollout)
 			if ok {
-				if test(ro) {
+				if w.guardBool(func() bool { return test(ro) }) {
 					//w.PrintRollout(ro)
 					w.log.Infof("Condition '%s' met after %v", condition, time.Since(start).Truncate(time.Second))
 					return w
@@ -574,10 +591,34 @@ func (w *When) WaitForRolloutCondition(test func(ro *rov1.Rollout) bool, conditi
 			} else {
 				w.t.Fatal("not ok")
 			}
+		case <-quiet.C:
+			if w.rolloutConditionHolds(test) {
+				w.log.Warnf("Condition '%s' holds, and the watch has not reported it: nothing came from the watch for %v", condition, waitQuietCheck)
+				return w
+			}
 		case <-timeoutCh:
 			w.t.Fatalf("timeout after %v waiting for condition %s", timeout, condition)
 		}
 	}
+}
+
+// waitQuietCheck is how long WaitForRolloutCondition lets its watch be silent
+// before it looks at the rollout as it is.
+const waitQuietCheck = 15 * time.Second
+
+// rolloutConditionHolds reports whether the condition holds for the rollout as
+// it is now. It does not hold for a rollout whose controller has not yet seen
+// its latest spec: that status is about the spec before.
+func (w *When) rolloutConditionHolds(test func(ro *rov1.Rollout) bool) bool {
+	ro, err := w.rolloutClient.ArgoprojV1alpha1().Rollouts(w.namespace).Get(w.Context, w.rollout.GetName(), metav1.GetOptions{})
+	if err != nil {
+		w.log.Warnf("could not look at the rollout: %v", err)
+		return false
+	}
+	if ro.Status.ObservedGeneration != strconv.FormatInt(ro.Generation, 10) {
+		return false
+	}
+	return w.guardBool(func() bool { return test(ro) })
 }
 
 // WaitForRolloutConditionToNotExist this function will check for the condition to exist for the given duration, if it is found
@@ -606,7 +647,7 @@ func (w *When) WaitForRolloutConditionToNotExist(test func(ro *rov1.Rollout) boo
 		case event := <-retryWatcher.ResultChan():
 			ro, ok := event.Object.(*rov1.Rollout)
 			if ok {
-				if test(ro) {
+				if w.guardBool(func() bool { return test(ro) }) {
 					//w.PrintRollout(ro)
 					w.log.Infof("Condition '%s' met after %v", condition, time.Since(start).Truncate(time.Second))
 					w.t.Fatal("not ok")
@@ -617,6 +658,77 @@ func (w *When) WaitForRolloutConditionToNotExist(test func(ro *rov1.Rollout) boo
 			return w
 		}
 	}
+}
+
+// WaitFor waits until the condition holds, checking it four times a second,
+// and fails the test when it does not within E2E_WAIT_TIMEOUT. It is for a
+// state that none of the other Wait helpers covers. What is said about the
+// condition goes into the log and into the failure.
+func (w *When) WaitFor(what string, condition func(w *When) bool) *When {
+	w.t.Helper()
+	w.log.Infof("Waiting for: %s", what)
+	start := time.Now()
+	for {
+		if w.guardBool(func() bool { return condition(w) }) {
+			w.log.Infof("'%s' met after %v", what, time.Since(start).Truncate(time.Second))
+			return w
+		}
+		if time.Since(start) > E2EWaitTimeout {
+			w.t.Fatalf("timeout after %v waiting for: %s", E2EWaitTimeout, what)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// WaitForUnchanged waits until what state returns has been the same for the
+// given time, looking four times a second. It fails the test when that does
+// not happen within E2E_WAIT_TIMEOUT.
+//
+// A test calls it before it changes an object behind the back of a Rollout
+// that is to be at rest, with the resource versions of the Rollout and of the
+// objects the Rollout writes to as the state. "Healthy" is not "at rest": a
+// Rollout goes on writing to its Services and Ingresses after it is Healthy,
+// and each of those writes makes it reconcile once more. A change made in
+// between can be put right by a reconcile that was coming anyway, and the
+// test then says nothing about what the change set off. Unlike
+// WaitForControllerQuiet this needs no controller inside the test binary. It
+// cannot see a reconcile that is queued and writes nothing; such a reconcile
+// is over in less than the time given here unless the controller is far
+// behind.
+func (w *When) WaitForUnchanged(what string, unchanged time.Duration, state func(w *When) string) *When {
+	w.t.Helper()
+	w.log.Infof("Waiting for %s to be unchanged for %v", what, unchanged)
+	start := time.Now()
+	var last string
+	var since time.Time
+	for {
+		var now string
+		w.guard(func() { now = state(w) })
+		if since.IsZero() || now != last {
+			last, since = now, time.Now()
+		} else if time.Since(since) >= unchanged {
+			w.log.Infof("%s unchanged for %v, %v after the wait began", what, unchanged, time.Since(start).Truncate(time.Second))
+			return w
+		}
+		if time.Since(start) > E2EWaitTimeout {
+			w.t.Fatalf("timeout after %v waiting for %s to be unchanged for %v", E2EWaitTimeout, what, unchanged)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// WaitForControllerQuiet waits until the controller has made no write to the
+// API server in the test's namespace for the given time: until it is done with
+// what it has to do, for now. A write that a fault made fail counts as a
+// write. It fails the test when that does not happen within E2E_WAIT_TIMEOUT.
+//
+// It needs the controller inside the test binary and skips the test without.
+func (w *When) WaitForControllerQuiet(quiet time.Duration) *When {
+	w.t.Helper()
+	RequireInProcessController(w.t)
+	w.log.Infof("Waiting for the controller to make no write for %v", quiet)
+	w.waitForControllerQuiet(quiet)
+	return w
 }
 
 func (w *When) DeleteRollout() *When {
@@ -650,7 +762,7 @@ func (w *When) WaitForExperimentCondition(name string, test func(ex *rov1.Experi
 		case event := <-retryWatcher.ResultChan():
 			ex, ok := event.Object.(*rov1.Experiment)
 			if ok {
-				if test(ex) {
+				if w.guardBool(func() bool { return test(ex) }) {
 					w.log.Infof("Condition '%s' met after %v", condition, time.Since(start).Truncate(time.Second))
 					return w
 				}
@@ -687,7 +799,7 @@ func (w *When) WaitForAnalysisRunCondition(name string, test func(ar *rov1.Analy
 		case event := <-retryWatcher.ResultChan():
 			ar, ok := event.Object.(*rov1.AnalysisRun)
 			if ok {
-				if test(ar) {
+				if w.guardBool(func() bool { return test(ar) }) {
 					w.log.Infof("Condition '%s' met after %v", condition, time.Since(start).Truncate(time.Second))
 					return w
 				}
@@ -724,6 +836,27 @@ func (w *When) WaitForBackgroundAnalysisRunPhase(phase string) *When {
 func (w *When) WaitForInlineAnalysisRunPhase(phase string) *When {
 	arun := w.GetInlineAnalysisRun()
 	return w.WaitForAnalysisRunCondition(arun.Name, checkAnalysisRunPhase(phase), fmt.Sprintf("phase=%s", phase), E2EWaitTimeout)
+}
+
+// WaitForPrePromotionAnalysisRun waits until the rollout owns a pre-promotion
+// AnalysisRun. WaitForPrePromotionAnalysisRunPhase looks the run up once and
+// fails the test when it is not there yet; a test that cannot know how long
+// the controller takes to create it calls this first.
+func (w *When) WaitForPrePromotionAnalysisRun() *When {
+	w.t.Helper()
+	w.log.Info("Waiting for the pre-promotion AnalysisRun")
+	deadline := time.Now().Add(E2EWaitTimeout)
+	for {
+		for _, arun := range w.GetRolloutAnalysisRuns().Items {
+			if arun.Labels[rov1.RolloutTypeLabel] == rov1.RolloutTypePrePromotionLabel {
+				return w
+			}
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("timeout after %v waiting for the pre-promotion AnalysisRun", E2EWaitTimeout)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func (w *When) WaitForPrePromotionAnalysisRunPhase(phase string) *When {
@@ -1048,9 +1181,14 @@ func (w *When) WaitForRolloutPluginCanaryStepIndex(index int32, timeouts ...time
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// As in WaitForRolloutCondition: when the watch has been silent for a
+	// while, look at the RolloutPlugin itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			rp, ok := event.Object.(*rov1.RolloutPlugin)
 			if ok {
 				actualIndex = rp.Status.CurrentStepIndex
@@ -1060,6 +1198,11 @@ func (w *When) WaitForRolloutPluginCanaryStepIndex(index int32, timeouts ...time
 				}
 			} else {
 				w.t.Fatal("not ok")
+			}
+		case <-quiet.C:
+			if w.rolloutPluginConditionHolds(checkStatus) {
+				w.log.Warnf("RolloutPlugin condition 'status.currentStepIndex=%d' holds, and the watch has not reported it: nothing came from the watch for %v", index, waitQuietCheck)
+				return w
 			}
 		case <-timeoutCh:
 			if actualIndex != nil {
@@ -1103,9 +1246,14 @@ func (w *When) WaitForRolloutPluginCondition(test func(rp *rov1.RolloutPlugin) b
 		time.Sleep(timeout)
 		timeoutCh <- true
 	}()
+	// As in WaitForRolloutCondition: when the watch has been silent for a
+	// while, look at the RolloutPlugin itself.
+	quiet := time.NewTicker(waitQuietCheck)
+	defer quiet.Stop()
 	for {
 		select {
 		case event := <-retryWatcher.ResultChan():
+			quiet.Reset(waitQuietCheck)
 			rp, ok := event.Object.(*rov1.RolloutPlugin)
 			if ok {
 				if test(rp) {
@@ -1115,9 +1263,49 @@ func (w *When) WaitForRolloutPluginCondition(test func(rp *rov1.RolloutPlugin) b
 			} else {
 				w.t.Fatal("not ok")
 			}
+		case <-quiet.C:
+			if w.rolloutPluginConditionHolds(test) {
+				w.log.Warnf("RolloutPlugin condition '%s' holds, and the watch has not reported it: nothing came from the watch for %v", condition, waitQuietCheck)
+				return w
+			}
 		case <-timeoutCh:
 			w.t.Fatalf("timeout after %v waiting for RolloutPlugin condition %s", timeout, condition)
 		}
+	}
+}
+
+// rolloutPluginConditionHolds reports whether the condition holds for the
+// RolloutPlugin as it is now. It does not hold for one whose controller has
+// not yet seen its latest spec: that status is about the spec before.
+func (w *When) rolloutPluginConditionHolds(test func(rp *rov1.RolloutPlugin) bool) bool {
+	rp, err := w.rolloutClient.ArgoprojV1alpha1().RolloutPlugins(w.namespace).Get(w.Context, w.rolloutPlugin.GetName(), metav1.GetOptions{})
+	if err != nil {
+		w.log.Warnf("could not look at the RolloutPlugin: %v", err)
+		return false
+	}
+	if rp.Status.ObservedGeneration != rp.Generation {
+		return false
+	}
+	return test(rp)
+}
+
+// WaitForRolloutPluginEvent waits until the event watch of the test
+// (StartEventWatch) has an event of this reason about the RolloutPlugin. The
+// controller records an event after the status write it goes with, and the
+// event reaches the API server later still: a status seen by a wait does not
+// mean its event is there to be read.
+func (w *When) WaitForRolloutPluginEvent(reason string) *When {
+	w.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		reasons := w.GetRolloutPluginEventReasons()
+		if slices.Contains(reasons, reason) {
+			return w
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("no event %s about the RolloutPlugin after 10s; events: %v", reason, reasons)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

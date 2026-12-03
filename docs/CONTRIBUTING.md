@@ -85,28 +85,61 @@ To run unit tests:
 make test
 ```
 
+## Writing Tests
+
+There are two kinds of test, and a change usually wants both:
+
+* **Unit tests of logic.** They call a function with values and look at what it returns. They use
+  no fake of Kubernetes: no fake clientset, fake dynamic or discovery client, or reactor. Where code
+  reads or writes through a client and also decides something, the part that decides is a function
+  of its own, and the unit test calls that; see the `*_logic_test.go` files, for example
+  `rollout/canary_logic_test.go`. Where a test only needs a few objects to read, a lister over an
+  in-memory `cache.Indexer` or a function field set in place of one call does the job. A stand-in
+  for an API that is not Kubernetes (the AWS SDK, an HTTP metrics service in an `httptest.Server`, a
+  plugin's RPC) is fine.
+* **Tests on a cluster**, in [test/e2e](https://github.com/argoproj/argo-rollouts/tree/master/test/e2e).
+  Anything about what the API server does with a call (names that are taken, conflicts, what a patch
+  does, objects that are not there, calls that are refused) is tested against a real one. A
+  *scenario* creates objects and looks at what the controller does with them. A *component test*
+  builds one part of the product, such as a traffic router or a command of the kubectl plugin, with
+  clients for its own namespace and calls it directly (`test/e2e/istio_router_test.go`,
+  `test/e2e/plugin_commands_test.go`); `test/fixtures/component.go` gives it clients that record the
+  writes they send and clients of a user without rights, for calls the API server refuses. A custom
+  resource that nothing in the cluster acts on needs only a CRD without a schema in
+  `test/e2e/crds`, which CI applies (`targetgroupbinding.yaml`, `traefik.yaml`).
+
+Behaviour that looks wrong is not changed in a test-only change: a test row pins what the code does,
+with a comment that begins `What the code does.`, and a fix comes with its own change.
+
+`test/migration-ledger.yaml` lists, for every unit test that was replaced when the project moved off
+fake clients, where its behaviour is asserted now. CI checks that every test named there exists, so
+renaming or deleting one of those tests means changing its row too.
+
 ## Running E2E tests
 
-The end-to-end tests need to run against a kubernetes cluster with the Argo Rollouts controller
-running.
+The end-to-end tests run against a kubernetes cluster. They run the Argo Rollouts controller
+themselves, inside the test process, built from your working tree.
 
 Start and prepare your cluster for e2e tests:
 
 ```
-k3d cluster create
+k3d cluster create --k3s-arg '--kubelet-arg=max-pods=250@server:*'
 kubectl create ns argo-rollouts
 kubectl apply --server-side -k manifests/crds
 kubectl apply --server-side -f test/e2e/crds
 ```
 
-The rollout controller can be started with the command:
+The tests run several at a time, each in a namespace of its own. A node takes 110 pods by default,
+which is not enough for that; the `max-pods` setting raises the limit.
+
+Build the e2e plugins the tests use (a step plugin and a resource plugin of RolloutPlugins) and
+register them, and the built-in StatefulSet plugin, in the `argo-rollouts-config` ConfigMap; it also
+installs the RolloutPlugin CRD. Without this the step plugin tests skip themselves and the
+RolloutPlugin tests fail:
 
 ```
-make start-e2e
+make setup-e2e E2E_K8S_CONTEXT=$(kubectl config current-context)
 ```
-
-The `StepPluginSuite` and RolloutPlugin suites also need the e2e plugins. Run `make setup-e2e` before
-`make start-e2e` to build them and register them in the `argo-rollouts-config` ConfigMap.
 
 Then run the e2e tests:
 
@@ -114,30 +147,55 @@ Then run the e2e tests:
 make test-e2e
 ```
 
-To run a subset of e2e tests, you need to specify the suite with `-run`, and the specific test regex with `-testify.m`.
+The controller's log goes to a file in the temporary directory; a failed test prints the last lines
+about its namespace and the name of the file. Set `E2E_CONTROLLER_LOG` to choose the file.
+
+To run the tests against a controller that you start yourself, for example under a debugger, start
+it with `make start-e2e` and tell the tests not to start their own:
 
 ```
-E2E_TEST_OPTIONS="-run 'TestCanarySuite' -testify.m 'TestCanaryScaleDownOnAbortNoTrafficRouting'" make test-e2e
+make start-e2e
+make test-e2e E2E_CONTROLLER=external
 ```
 
-Available test suites [are the following](https://github.com/argoproj/argo-rollouts/tree/master/test/e2e):
+A few tests make the controller's calls to the API server fail, or look at what it writes
+(`test/e2e/controller_faults_test.go` and some in the `*_controller_test.go` files). They only work with the
+controller inside the test process and skip themselves with `E2E_CONTROLLER=external`.
 
-* `TestBlueGreenSuite`
-* `TestCanarySuite`
-* `TestAnalysisSuite`
-* `TestExperimentSuite`
-* `TestFunctionalSuite`
-* `TestRollbackSuite`
-* `TestIstioSuite`
-* `TestHeaderRoutingSuite` (Istio only)
-* `TestMirrorRouteSuite` (Istio only)
-* `TestAPISIXSuite`
-* `TestAppMeshSuite`
-* `TestAWSSuite`
-* `StepPluginSuite`
-* `TestRolloutPluginSuite` and `TestRolloutPluginRpcSuite` (`make test-e2e-rolloutplugin` runs only these two)
-* `SMISuite` (SMI is [deprecated](https://www.cncf.io/blog/2023/10/03/cncf-archives-the-service-mesh-interface-smi-project/))
-* `SMIIngressSuite` (SMI is [deprecated](https://www.cncf.io/blog/2023/10/03/cncf-archives-the-service-mesh-interface-smi-project/))
+Every test creates a namespace named `e2e-<test name>-<random suffix>`, works only in it, and deletes
+it when it is done. `E2E_PARALLEL` is the number of tests that run at the same time (8 unless you
+set it):
+
+```
+make test-e2e E2E_PARALLEL=4
+```
+
+To run a subset of e2e tests, pass `-run` with a regular expression that matches the test names:
+
+```
+make test-e2e E2E_TEST_OPTIONS="-run TestCanaryScaleDownOnAbortNoTrafficRouting"
+make test-e2e E2E_TEST_OPTIONS="-run TestCanary"
+```
+
+The tests are plain Go test functions, grouped by file in
+[test/e2e](https://github.com/argoproj/argo-rollouts/tree/master/test/e2e). A test that needs
+something the cluster does not have skips itself: a CRD from `test/e2e/crds` (Istio, APISIX, SMI,
+App Mesh, Ambassador, Traefik), a real AWS load balancer, or the step plugin. A test that shows a
+known defect is held back with `fixtures.KnownFailure`: it runs when it is named in `-run`, or with
+`E2E_RUN_KNOWN_FAILURES=true`, and its reason names the plan for the fix under
+`test/migration-reports/fix-plans/`.
+CI fails when a test skips that is not listed in `test/e2e/expected-skips.txt`.
+
+When you add an e2e test:
+
+* Start it with the constructor of its file, for example `s := newCanaryTest(t)`, or with
+  `s := fixtures.New(t)`. That gives the test its namespace and makes it run in parallel with the
+  others.
+* Keep everything the test creates inside that namespace. A test that has to change something other
+  tests can see must not run beside them: create it with `fixtures.New(t, fixtures.Serial("why"))`.
+* Put assertions in the callbacks of the fixture functions (`Assert`, the `Expect...` and
+  `WaitFor...Condition` functions). A panic there fails only that test; a panic anywhere else in a
+  test stops the whole run.
 
 ## Running the UI
 
@@ -205,7 +263,6 @@ The controllers are:
 1. You can run the tests using a different kubeconfig by setting the `KUBECONFIG` environment variable:
 
 ```shell
-KUBECONFIG=~/.kube/minikube make start-e2e
 KUBECONFIG=~/.kube/minikube make test-e2e
 ```
 
@@ -213,8 +270,10 @@ KUBECONFIG=~/.kube/minikube make test-e2e
    (or test regex):
 
 ```shell
-make test-e2e E2E_TEST_OPTIONS="-testify.m ^TestRolloutRestart$"
+make test-e2e E2E_TEST_OPTIONS="-run TestRolloutRestart"
 ```
+
+   Set `E2E_DEBUG=true` as well to keep the test's namespace afterwards and look at what it left.
 
 3. The e2e tests are designed to run as quickly as possible, eliminating readiness and termination
    delays. However, it is often desired to artificially slow down the tests for debugging purposes,
@@ -241,17 +300,26 @@ make test-e2e E2E_WAIT_TIMEOUT=999999
    `argo-rollouts-e2e`), using the `E2E_INSTANCE_ID` environment variable:
 
 ```shell
-make start-e2e E2E_INSTANCE_ID=foo
 make test-e2e E2E_INSTANCE_ID=foo
 ```
 
-Alternatively, the e2e tests can be run against the system controller (i.e. without an instance id):
+Alternatively, the e2e tests can be run against the system controller (i.e. without an instance id
+and without starting a controller of their own):
 
 ```shell
-make start-e2e E2E_INSTANCE_ID=''
+make test-e2e E2E_CONTROLLER=external E2E_INSTANCE_ID=''
 ```
 
-6. Working on CRDs? While editing them directly works when you are finding the shape of things you want, the final CRDs are autogenerated. Make sure to regenerate them by running `make gen-crd` before submitting PRs. They are controlled by the relevant annotations in the types file:
+6. Four tests run the kubectl plugin as its users do, as a binary (`TestPluginBinary...`). They
+   build it with `go build` the first time one of them runs. To have them run a binary that is
+   built already, give its path in `E2E_KUBECTL_PLUGIN`:
+
+```shell
+go build -o dist/kubectl-argo-rollouts ./cmd/kubectl-argo-rollouts
+make test-e2e E2E_KUBECTL_PLUGIN=$PWD/dist/kubectl-argo-rollouts
+```
+
+7. Working on CRDs? While editing them directly works when you are finding the shape of things you want, the final CRDs are autogenerated. Make sure to regenerate them by running `make gen-crd` before submitting PRs. They are controlled by the relevant annotations in the types file:
 
 eg: Analysis Templates are controlled by annotations in `pkg/apis/rollouts/v1alpha1/analysis_types.go`.
 

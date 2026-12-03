@@ -1,0 +1,12 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..6f5c7431 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -496,7 +496,6 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+ 	if err != nil {
+ 		// We recorded a run in the experiment status, but it didn't appear in the lister.
+ 		// Perform a get to see if it truly exists.
+-		run, err = ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).Get(context.TODO(), prevStatus.AnalysisRun, metav1.GetOptions{})
+ 		if err == nil && run != nil {
+ 			logCtx.Infof("Found analysis run '%s' missing from informer cache", run.Name)
+ 		}

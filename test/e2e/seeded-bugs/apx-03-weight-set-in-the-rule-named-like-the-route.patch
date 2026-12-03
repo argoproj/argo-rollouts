@@ -1,0 +1,14 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..c2f488e8 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -106,7 +106,8 @@ func (r *Reconciler) processSetWeightRoutes(desiredWeight int32, apisixRoute *un
+ 		rules = append(rules, apisixRouteName)
+ 	}
+ 	for _, ruleName := range rules {
+-		httpRoute, err := GetHttpRoute(httpRoutes, ruleName)
++		httpRoute, err := GetHttpRoute(httpRoutes, apisixRouteName)
++		_ = ruleName
+ 		if err != nil {
+ 			return nil, err
+ 		}

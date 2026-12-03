@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/restart/restart.go b/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
+index fd073a3c..e75a1d16 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
++++ b/pkg/kubectl-argo-rollouts/cmd/restart/restart.go
+@@ -68,7 +68,7 @@ func NewCmdRestart(o *options.ArgoRolloutsOptions) *cobra.Command {
+ // "0s" when none was asked for. A value that is no duration is an error.
+ func restartTime(now time.Time, in string) (time.Time, string, error) {
+ 	restartAt := now.UTC()
+-	if in != "" {
++	if in == "" {
+ 		duration, err := v1alpha1.DurationString(in).Duration()
+ 		if err != nil {
+ 			return time.Time{}, "", err

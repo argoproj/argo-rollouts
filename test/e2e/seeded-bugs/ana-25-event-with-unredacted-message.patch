@@ -1,0 +1,12 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..571d5493 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -446,6 +446,7 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
+ 					metricResult.ConsecutiveError++
+ 					metricResult.ConsecutiveSuccess = 0
+ 					logger.Warnf("Measurement had error: %s", newMeasurement.Message)
++					c.recorder.Warnf(run, record.EventOptions{EventReason: "MeasurementError"}, "Measurement had error: %s", newMeasurement.Message)
+ 				}
+ 			}
+ 

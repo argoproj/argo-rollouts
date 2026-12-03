@@ -1,0 +1,12 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..ee57e05e 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -429,7 +429,6 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
+ 				case v1alpha1.AnalysisPhaseSuccessful:
+ 					metricResult.Successful++
+ 					metricResult.Count++
+-					metricResult.ConsecutiveError = 0
+ 					metricResult.ConsecutiveSuccess++
+ 				case v1alpha1.AnalysisPhaseFailed:
+ 					metricResult.Failed++

@@ -1,0 +1,13 @@
+diff --git a/rollout/controller.go b/rollout/controller.go
+index 153a590d..1905537c 100644
+--- a/rollout/controller.go
++++ b/rollout/controller.go
+@@ -975,7 +975,7 @@ func (c *rolloutContext) getReferencedNginxIngresses(canary *v1alpha1.CanaryStra
+ 		if err != nil {
+ 			return handleCacheError("nginx", []string{"stableIngress"}, canary.TrafficRouting.Nginx.StableIngress, err)
+ 		}
+-		ingresses = append(ingresses, *ingress)
++		_ = ingress
+ 	}
+ 
+ 	return &ingresses, nil

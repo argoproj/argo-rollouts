@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..f5840067 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -63,7 +63,7 @@ func (r *Reconciler) Type() string {
+ func (r *Reconciler) buildCanaryIngress(stableIngress *networkingv1.Ingress, name string, desiredWeight int32) (*ingressutil.Ingress, error) {
+ 	stableIngressName := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress
+ 	stableServiceName := r.cfg.Rollout.Spec.Strategy.Canary.StableService
+-	canaryServiceName := r.cfg.Rollout.Spec.Strategy.Canary.CanaryService
++	canaryServiceName := r.cfg.Rollout.Spec.Strategy.Canary.StableService
+ 	annotationPrefix := defaults.GetCanaryIngressAnnotationPrefixOrDefault(r.cfg.Rollout)
+ 
+ 	desiredCanaryIngress := &networkingv1.Ingress{

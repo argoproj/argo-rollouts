@@ -1,0 +1,365 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites>
+  <testsuite name="old Canary suite, fork run 46066775947">
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScale" time="21.890000" />
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScaleAbortScaleDownDelay" time="27.060000" />
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScaleRollbackToStable" time="10.960000" />
+    <testcase name="TestCanarySuite/TestCanaryProgressDeadlineExceededWithPause" time="128.030000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownDelay" time="9.960000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownDelayWithProgressDeadline" time="15.100000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownOnAbort" time="7.950000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownOnAbortNoTrafficRouting" time="9.050000" />
+    <testcase name="TestCanarySuite/TestCanarySetCanaryScale" time="11.870000" />
+    <testcase name="TestCanarySuite/TestCanaryUnScaleDownOnAbort" time="9.150000" />
+    <testcase name="TestCanarySuite/TestCanaryWithPausedRollout" time="100.060000" />
+    <testcase name="TestCanarySuite/TestCanaryWithSpecPause" time="38.890000" />
+    <testcase name="TestCanarySuite/TestEphemeralMetadata" time="14.970000" />
+    <testcase name="TestCanarySuite/TestReduceWeightAndHonorMaxUnavailable" time="26.450000" />
+    <testcase name="TestCanarySuite/TestRolloutScalingDuringUpdate" time="3.430000" />
+    <testcase name="TestCanarySuite/TestRolloutScalingWhenPaused" time="7.240000" />
+    <testcase name="TestCanarySuite/TestRolloutWithMaxSurgeScalingDuringUpdate" time="2.910000" />
+    <testcase name="TestCanarySuite" time="446.370000" />
+  </testsuite>
+  <testsuite name="old Canary suite, fork run 46092802495 (two reruns)">
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScale" time="21.050000" />
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScaleAbortScaleDownDelay" time="28.130000" />
+    <testcase name="TestCanarySuite/TestCanaryDynamicStableScaleRollbackToStable" time="12.980000" />
+    <testcase name="TestCanarySuite/TestCanaryProgressDeadlineExceededWithPause" time="128.430000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownDelay" time="11.570000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownDelayWithProgressDeadline" time="15.000000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownOnAbort" time="9.960000" />
+    <testcase name="TestCanarySuite/TestCanaryScaleDownOnAbortNoTrafficRouting" time="8.960000" />
+    <testcase name="TestCanarySuite/TestCanarySetCanaryScale" time="9.980000" />
+    <testcase name="TestCanarySuite/TestCanaryUnScaleDownOnAbort" time="7.130000" />
+    <testcase name="TestCanarySuite/TestCanaryWithPausedRollout" time="104.160000" />
+    <testcase name="TestCanarySuite/TestCanaryWithSpecPause" time="40.930000" />
+    <testcase name="TestCanarySuite/TestEphemeralMetadata" time="15.790000" />
+    <testcase name="TestCanarySuite/TestReduceWeightAndHonorMaxUnavailable" time="28.260000" />
+    <testcase name="TestCanarySuite/TestRolloutScalingDuringUpdate" time="3.750000" />
+    <testcase name="TestCanarySuite/TestRolloutScalingWhenPaused" time="6.350000" />
+    <testcase name="TestCanarySuite/TestRolloutWithMaxSurgeScalingDuringUpdate" time="5.650000" />
+    <testcase name="TestCanarySuite" time="460.220000" />
+  </testsuite>
+  <testsuite name="15 old suites, fork run 46066726568">
+    <testcase name="TestFunctionalSuite/TestBlueGreenToCanary" time="7.040000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite" time="436.630000">
+      <failure />
+    </testcase>
+    <testcase name="TestAppMeshSuite" time="0.100000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBBlueGreenUpdate" time="0.890000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBCanaryUpdate" time="0.040000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBCanaryUpdateMultiIngress" time="0.050000">
+      <skipped />
+    </testcase>
+    <testcase name="TestSMIIngressSuite" time="0.010000">
+      <skipped />
+    </testcase>
+    <testcase name="TestSMISuite" time="0.000000">
+      <skipped />
+    </testcase>
+    <testcase name="TestStepPluginSuite" time="0.010000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAnalysisSuite/TestAnalysisWithArgs" time="21.250000" />
+    <testcase name="TestAnalysisSuite/TestAnalysisWithSecret" time="9.850000" />
+    <testcase name="TestAnalysisSuite/TestAnalysisWithSharedSecret" time="10.260000" />
+    <testcase name="TestAnalysisSuite/TestBackgroundAnalysisWithArgs" time="8.700000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenAbortAndUpdate" time="18.950000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenAnalysis" time="28.080000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenKitchenSink" time="46.980000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenPostPromotionFail" time="13.980000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenPrePromotionFail" time="23.930000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysis" time="5.930000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisInvalidImageJob" time="8.140000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisLongRunningJob" time="4.130000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisLongRunningJobWithDeadline" time="48.270000" />
+    <testcase name="TestAnalysisSuite/TestCanaryFailInlineMultipleAnalysis" time="12.430000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInconclusiveBackgroundAnalysis" time="35.200000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysis" time="15.990000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysisInvalidImageJob" time="7.840000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysisLongRunningJobWithDeadline" time="49.980000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineMultipleAnalysis" time="16.280000" />
+    <testcase name="TestAnalysisSuite/TestMultipleAnalysis" time="3.010000" />
+    <testcase name="TestAnalysisSuite" time="390.950000" />
+    <testcase name="TestAPISIXSuite/TestAPISIXCanarySetHeaderStep" time="54.810000" />
+    <testcase name="TestAPISIXSuite/TestAPISIXCanaryStep" time="25.030000" />
+    <testcase name="TestAPISIXSuite" time="81.050000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStep" time="15.640000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepMultiIngress" time="17.000000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepNoSetWeight" time="17.940000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepNoSetWeightMultiIngress" time="18.070000" />
+    <testcase name="TestAWSSuite/TestALBMesh_PingPong_StableCanary_Update" time="9.970000" />
+    <testcase name="TestAWSSuite/TestALBPingPongUpdate" time="11.970000" />
+    <testcase name="TestAWSSuite/TestALBPingPongUpdateMultiIngress" time="11.090000" />
+    <testcase name="TestAWSSuite/TestAlbHeaderRoute" time="7.900000" />
+    <testcase name="TestAWSSuite/TestAlbHeaderRouteMultiIngress" time="22.120000" />
+    <testcase name="TestAWSSuite" time="133.080000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenPreviewReplicaCount" time="7.310000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenProgressDeadlineExceededWithPause" time="67.290000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenProgressDeadlineExceededWithoutPause" time="67.970000" />
+    <testcase name="TestBlueGreenSuite/TestEphemeralMetadata" time="17.900000" />
+    <testcase name="TestBlueGreenSuite" time="160.870000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_Abort" time="3.590000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_AutoPromotion" time="6.000000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_FullyPromoted" time="6.160000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_InitialRollout" time="5.840000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_ManualPromotion" time="4.220000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_Retry" time="7.940000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_RollbackInsideWindow" time="6.960000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_RollbackOutsideWindow" time="9.060000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_ScalingOnly" time="3.820000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SpecPaused" time="8.000000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollback" time="5.130000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollbackToStable" time="5.130000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollout" time="5.930000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_Abort" time="3.920000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_FullyPromoted" time="3.920000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_IndefinitePauseStep" time="6.130000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_InitialRollout" time="2.310000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_PauseStep" time="4.620000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_Retry" time="6.560000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_RollbackInsideWindow" time="6.340000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_RollbackOutsideWindow" time="8.320000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_ScalingOnly" time="2.130000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SpecPaused" time="5.630000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SupersededRollback" time="3.930000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SupersededRollout" time="5.990000" />
+    <testcase name="TestDurationSuite" time="138.120000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithDryRunMetrics" time="35.680000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithMeasurementRetentionMetrics" time="35.890000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithMultiportServiceAndScaleDownDelay" time="18.100000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithServiceAndScaleDownDelay" time="17.960000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithServiceNameAndScaleDownDelay" time="18.100000" />
+    <testcase name="TestExperimentSuite/TestRolloutWithExperimentAndAnalysis" time="8.050000" />
+    <testcase name="TestExperimentSuite" time="134.140000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenExceedProgressDeadlineAbort" time="13.410000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenPreviewReplicaCountPromoteFull" time="7.990000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenPromoteFull" time="9.960000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenScaleDownDelay" time="10.050000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenScaleDownOnAbort" time="8.950000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenUpdate" time="5.940000" />
+    <testcase name="TestFunctionalSuite/TestCanaryPromoteFull" time="11.960000" />
+    <testcase name="TestFunctionalSuite/TestCompleteRolloutRestart" time="23.030000" />
+    <testcase name="TestFunctionalSuite/TestContainerResourceFormats" time="3.320000" />
+    <testcase name="TestFunctionalSuite/TestControllerMetrics" time="0.080000" />
+    <testcase name="TestFunctionalSuite/TestFixInvalidSpec" time="1.930000" />
+    <testcase name="TestFunctionalSuite/TestKubectlWaitForCompleted" time="26.860000" />
+    <testcase name="TestFunctionalSuite/TestKubectlWaitForPaused" time="6.040000" />
+    <testcase name="TestFunctionalSuite/TestMalformedRollout" time="3.020000" />
+    <testcase name="TestFunctionalSuite/TestMalformedRolloutEphemeralCtr" time="2.830000" />
+    <testcase name="TestFunctionalSuite/TestNeverScaleDown" time="4.120000" />
+    <testcase name="TestFunctionalSuite/TestRolloutAbortRetryPromote" time="7.720000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToBadUpdate" time="24.440000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToGoodSetWeightUpdate" time="20.020000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToGoodUpdate" time="14.980000" />
+    <testcase name="TestFunctionalSuite/TestRolloutGoodToBadUpdate" time="24.950000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPDBRestart" time="48.060000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds" time="34.090000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPodVolumesItemsSpec" time="7.850000" />
+    <testcase name="TestFunctionalSuite/TestRolloutRestart" time="15.780000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownOnSuccess" time="9.830000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressively" time="9.060000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressivelyCompleted" time="18.060000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressivelyCompletedCanary" time="19.030000" />
+    <testcase name="TestFunctionalSuite/TestSpecAndReplicaChangeSameTime" time="20.930000" />
+    <testcase name="TestFunctionalSuite/TestWorkloadRef" time="11.050000" />
+    <testcase name="TestFunctionalSuite/TestWorkloadRefTemplate" time="2.870000" />
+    <testcase name="TestHeaderRoutingSuite/TestIstioHostHeaderRoute" time="10.770000" />
+    <testcase name="TestHeaderRoutingSuite" time="11.900000" />
+    <testcase name="TestIstioSuite/TestIstioAbortUpdate" time="7.700000" />
+    <testcase name="TestIstioSuite/TestIstioAbortUpdateDeleteAllCanaryPods" time="8.090000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplit" time="16.190000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplitExperimentStep" time="17.140000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplitOnlyTls" time="7.900000" />
+    <testcase name="TestIstioSuite/TestIstioPingPongUpdate" time="9.760000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplit" time="10.920000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitExperimentStep" time="17.460000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort" time="10.100000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitSingleRoute" time="7.440000" />
+    <testcase name="TestIstioSuite/TestIstioUpdateInMiddleZeroCanaryReplicas" time="6.140000" />
+    <testcase name="TestIstioSuite" time="119.850000" />
+    <testcase name="TestMirrorRouteSuite/TestIstioHostMirrorRoute" time="10.870000" />
+    <testcase name="TestMirrorRouteSuite" time="11.340000" />
+    <testcase name="TestRollbackSuite/TestRollbackAnalysisOutsideWindow" time="29.760000" />
+    <testcase name="TestRollbackSuite/TestRollbackAnalysisWithinWindow" time="19.800000" />
+    <testcase name="TestRollbackSuite" time="51.100000" />
+  </testsuite>
+  <testsuite name="15 old suites, fork run 46067372629 (two reruns)">
+    <testcase name="TestAWSSuite/TestALBExperimentStepNoSetWeightMultiIngress" time="18.010000">
+      <failure />
+    </testcase>
+    <testcase name="TestAWSSuite" time="137.750000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite/TestBlueGreenToCanary" time="6.030000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite" time="459.760000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite/TestBlueGreenToCanary" time="6.710000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite" time="8.000000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite/TestBlueGreenToCanary" time="6.740000">
+      <failure />
+    </testcase>
+    <testcase name="TestFunctionalSuite" time="9.840000">
+      <failure />
+    </testcase>
+    <testcase name="TestAppMeshSuite" time="0.030000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBBlueGreenUpdate" time="1.630000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBCanaryUpdate" time="0.090000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAWSSuite/TestALBCanaryUpdateMultiIngress" time="0.040000">
+      <skipped />
+    </testcase>
+    <testcase name="TestSMIIngressSuite" time="0.020000">
+      <skipped />
+    </testcase>
+    <testcase name="TestSMISuite" time="0.000000">
+      <skipped />
+    </testcase>
+    <testcase name="TestStepPluginSuite" time="0.000000">
+      <skipped />
+    </testcase>
+    <testcase name="TestAnalysisSuite/TestAnalysisWithArgs" time="20.490000" />
+    <testcase name="TestAnalysisSuite/TestAnalysisWithSecret" time="10.250000" />
+    <testcase name="TestAnalysisSuite/TestAnalysisWithSharedSecret" time="10.060000" />
+    <testcase name="TestAnalysisSuite/TestBackgroundAnalysisWithArgs" time="7.530000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenAbortAndUpdate" time="18.190000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenAnalysis" time="27.070000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenKitchenSink" time="49.970000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenPostPromotionFail" time="14.890000" />
+    <testcase name="TestAnalysisSuite/TestBlueGreenPrePromotionFail" time="26.150000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysis" time="6.030000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisInvalidImageJob" time="5.840000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisLongRunningJob" time="5.030000" />
+    <testcase name="TestAnalysisSuite/TestCanaryBackgroundAnalysisLongRunningJobWithDeadline" time="48.280000" />
+    <testcase name="TestAnalysisSuite/TestCanaryFailInlineMultipleAnalysis" time="12.870000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInconclusiveBackgroundAnalysis" time="32.990000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysis" time="14.780000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysisInvalidImageJob" time="5.910000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineAnalysisLongRunningJobWithDeadline" time="48.480000" />
+    <testcase name="TestAnalysisSuite/TestCanaryInlineMultipleAnalysis" time="18.530000" />
+    <testcase name="TestAnalysisSuite/TestMultipleAnalysis" time="6.250000" />
+    <testcase name="TestAnalysisSuite" time="391.330000" />
+    <testcase name="TestAPISIXSuite/TestAPISIXCanarySetHeaderStep" time="52.820000" />
+    <testcase name="TestAPISIXSuite/TestAPISIXCanaryStep" time="27.870000" />
+    <testcase name="TestAPISIXSuite" time="81.210000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStep" time="17.710000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepMultiIngress" time="17.990000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepNoSetWeight" time="20.010000" />
+    <testcase name="TestAWSSuite/TestALBMesh_PingPong_StableCanary_Update" time="11.930000" />
+    <testcase name="TestAWSSuite/TestALBPingPongUpdate" time="12.020000" />
+    <testcase name="TestAWSSuite/TestALBPingPongUpdateMultiIngress" time="10.060000" />
+    <testcase name="TestAWSSuite/TestAlbHeaderRoute" time="7.920000" />
+    <testcase name="TestAWSSuite/TestAlbHeaderRouteMultiIngress" time="20.010000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenPreviewReplicaCount" time="3.710000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenProgressDeadlineExceededWithPause" time="66.990000" />
+    <testcase name="TestBlueGreenSuite/TestBlueGreenProgressDeadlineExceededWithoutPause" time="68.990000" />
+    <testcase name="TestBlueGreenSuite/TestEphemeralMetadata" time="13.970000" />
+    <testcase name="TestBlueGreenSuite" time="153.970000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_Abort" time="3.790000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_AutoPromotion" time="5.030000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_FullyPromoted" time="3.920000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_InitialRollout" time="3.110000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_ManualPromotion" time="6.040000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_Retry" time="4.930000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_RollbackInsideWindow" time="6.040000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_RollbackOutsideWindow" time="9.870000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_ScalingOnly" time="2.960000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SpecPaused" time="7.300000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollback" time="4.820000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollbackToStable" time="4.019000" />
+    <testcase name="TestDurationSuite/TestBlueGreenDuration_SupersededRollout" time="7.140000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_Abort" time="2.810000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_FullyPromoted" time="3.900000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_IndefinitePauseStep" time="6.000000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_InitialRollout" time="2.410000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_PauseStep" time="3.240000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_Retry" time="5.630000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_RollbackInsideWindow" time="7.720000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_RollbackOutsideWindow" time="8.240000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_ScalingOnly" time="1.120000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SpecPaused" time="6.720000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SupersededRollback" time="4.620000" />
+    <testcase name="TestDurationSuite/TestCanaryDuration_SupersededRollout" time="6.310000" />
+    <testcase name="TestDurationSuite" time="128.289000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithDryRunMetrics" time="35.600000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithMeasurementRetentionMetrics" time="35.990000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithMultiportServiceAndScaleDownDelay" time="20.030000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithServiceAndScaleDownDelay" time="18.000000" />
+    <testcase name="TestExperimentSuite/TestExperimentWithServiceNameAndScaleDownDelay" time="18.900000" />
+    <testcase name="TestExperimentSuite/TestRolloutWithExperimentAndAnalysis" time="8.250000" />
+    <testcase name="TestExperimentSuite" time="138.010000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenExceedProgressDeadlineAbort" time="10.350000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenPreviewReplicaCountPromoteFull" time="7.130000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenPromoteFull" time="8.850000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenScaleDownDelay" time="10.050000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenScaleDownOnAbort" time="9.850000" />
+    <testcase name="TestFunctionalSuite/TestBlueGreenUpdate" time="4.230000" />
+    <testcase name="TestFunctionalSuite/TestCanaryPromoteFull" time="10.050000" />
+    <testcase name="TestFunctionalSuite/TestCompleteRolloutRestart" time="51.800000" />
+    <testcase name="TestFunctionalSuite/TestContainerResourceFormats" time="6.940000" />
+    <testcase name="TestFunctionalSuite/TestControllerMetrics" time="1.250000" />
+    <testcase name="TestFunctionalSuite/TestFixInvalidSpec" time="3.710000" />
+    <testcase name="TestFunctionalSuite/TestKubectlWaitForCompleted" time="25.940000" />
+    <testcase name="TestFunctionalSuite/TestKubectlWaitForPaused" time="6.000000" />
+    <testcase name="TestFunctionalSuite/TestMalformedRollout" time="2.410000" />
+    <testcase name="TestFunctionalSuite/TestMalformedRolloutEphemeralCtr" time="2.009000" />
+    <testcase name="TestFunctionalSuite/TestNeverScaleDown" time="3.830000" />
+    <testcase name="TestFunctionalSuite/TestRolloutAbortRetryPromote" time="10.750000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToBadUpdate" time="25.330000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToGoodSetWeightUpdate" time="22.070000" />
+    <testcase name="TestFunctionalSuite/TestRolloutBadToGoodUpdate" time="14.790000" />
+    <testcase name="TestFunctionalSuite/TestRolloutGoodToBadUpdate" time="25.820000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPDBRestart" time="47.990000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPauseDurationGreaterThanProgressDeadlineSeconds" time="35.010000" />
+    <testcase name="TestFunctionalSuite/TestRolloutPodVolumesItemsSpec" time="7.340000" />
+    <testcase name="TestFunctionalSuite/TestRolloutRestart" time="16.059000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownOnSuccess" time="8.740000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressively" time="10.050000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressivelyCompleted" time="16.010000" />
+    <testcase name="TestFunctionalSuite/TestScaleDownProgressivelyCompletedCanary" time="16.010000" />
+    <testcase name="TestFunctionalSuite/TestSpecAndReplicaChangeSameTime" time="19.220000" />
+    <testcase name="TestFunctionalSuite/TestWorkloadRef" time="10.660000" />
+    <testcase name="TestFunctionalSuite/TestWorkloadRefTemplate" time="2.110000" />
+    <testcase name="TestHeaderRoutingSuite/TestIstioHostHeaderRoute" time="9.660000" />
+    <testcase name="TestHeaderRoutingSuite" time="10.190000" />
+    <testcase name="TestIstioSuite/TestIstioAbortUpdate" time="6.450000" />
+    <testcase name="TestIstioSuite/TestIstioAbortUpdateDeleteAllCanaryPods" time="6.980000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplit" time="19.510000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplitExperimentStep" time="16.720000" />
+    <testcase name="TestIstioSuite/TestIstioHostSplitOnlyTls" time="9.950000" />
+    <testcase name="TestIstioSuite/TestIstioPingPongUpdate" time="10.860000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplit" time="11.960000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitExperimentStep" time="17.340000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort" time="10.140000" />
+    <testcase name="TestIstioSuite/TestIstioSubsetSplitSingleRoute" time="7.520000" />
+    <testcase name="TestIstioSuite/TestIstioUpdateInMiddleZeroCanaryReplicas" time="8.060000" />
+    <testcase name="TestIstioSuite" time="125.830000" />
+    <testcase name="TestMirrorRouteSuite/TestIstioHostMirrorRoute" time="9.550000" />
+    <testcase name="TestMirrorRouteSuite" time="10.100000" />
+    <testcase name="TestRollbackSuite/TestRollbackAnalysisOutsideWindow" time="29.320000" />
+    <testcase name="TestRollbackSuite/TestRollbackAnalysisWithinWindow" time="19.000000" />
+    <testcase name="TestRollbackSuite" time="50.030000" />
+    <testcase name="TestAWSSuite/TestALBExperimentStepNoSetWeightMultiIngress" time="19.700000" />
+    <testcase name="TestAWSSuite" time="20.080000" />
+  </testsuite>
+</testsuites>

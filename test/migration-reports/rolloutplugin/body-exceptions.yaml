@@ -1,0 +1,138 @@
+# Unit tests of rolloutplugin/ -> reason their body is allowed to differ from the baseline
+# c31a846d. For
+#   go run ./hack/testmigration bodydiff -base c31a846d -dir rolloutplugin -renames "" \
+#     -exceptions <this file>
+# (the directory also holds rolloutplugin/plugins/statefulset, whose entries are another
+# agent's).
+#
+# The 22 tests of rolloutplugin/controller_test.go kept their names. 14 bodies are unchanged. The
+# 8 here changed for two reasons:
+#
+# - the recorder: record.NewFakeEventRecorder, which wrapped a fake clientset, was deleted from
+#   utils/record before c31a846d was merged; the merge (3f27d1dc) gave the 7 tests that read
+#   events newEventLog() (rolloutplugin/events_test.go) on the same line. It keeps the reasons
+#   in order, which is all the tests read (Events()); it now also keeps "<Type> <Reason>:
+#   <message>" with the message formatted as the real recorder does, for the new tests
+#   (Entries());
+# - the harness: newReconcileHarness no longer builds a fake controller-runtime client and a
+#   fake argoproj clientset. The reconciler's calls to the API server are functions
+#   (rolloutplugin/apicalls.go) that the harness answers from what it holds
+#   (rolloutplugin/harness_test.go). Its methods are those of before: of the 21 tests on the
+#   harness, 18 did not have to change for it; 3 did, where a body called a fake itself
+#   (h.r.Get, h.r.Delete, h.argo.PrependReactor).
+#
+# What the tests lose with the fakes: the fake's JSON round trip of every read (the harness
+# round-trips the objects it patches, and h.now has no fraction of a second), and the code of
+# the twelve closures of clientCalls, which no unit test runs: a mistake there (the wrong
+# namespace, the wrong verb) is the e2e tests' to catch. What they gain: the list of
+# AnalysisRuns returns every run of the namespace, as the manager's cache does, where the fake
+# controller-runtime client returned none (the runs were in the other fake); the generation is
+# bumped by a change of the spec; a finalizer cannot be added to a RolloutPlugin being deleted.
+# No outcome of a test changed with that.
+
+rolloutplugin:TestManualPauseHoldsRollout: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestInvalidSpecReportedOnce: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAbortFailureReported: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAbortIgnoredWhenUpdatedPodsNotReady: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestSetWeightErrorReported: >-
+  The recorder line: record.NewFakeEventRecorder() became newEventLog() in the merge of
+  c31a846d (3f27d1dc). The test reads the reasons of the events as before.
+rolloutplugin:TestAnalysisRunCreateErrorResumesAtStep: >-
+  The recorder line, as above. And the creation of a run is refused by the harness instead of a
+  reactor of the fake argoproj clientset: h.argo.PrependReactor("create", "analysisruns", ...)
+  became h.state.createAnalysisRunErr = func(*v1alpha1.AnalysisRun) error {...}, with the same
+  error while deny is true. The reactor answered every create of a run in the fake; the harness
+  is asked before every create of a run, which is the one call the reactor stood for. The
+  assertions are as they were.
+rolloutplugin:TestPluginViewFence: >-
+  The resourceVersion of the workload was read from the fake client with
+  h.r.Get(context.Background(), client.ObjectKeyFromObject(workload), workload); it is read
+  from the harness with h.getWorkload(workload), which fills in the resourceVersion the
+  harness gives the StatefulSet (999, as the fake did). The rows and the assertions are as they
+  were; the five outcomes of pluginViewIsBehind are also rows of TestPluginViewIsBehind.
+rolloutplugin:TestBackgroundAnalysisCancelledWhenNotNeeded: >-
+  In both subtests the reconcile that ends the background analysis is one
+  reconcile, h.reconcileN(1), where it was two. On the fakes the second could
+  not hide a run left running: the list of AnalysisRuns of the fake
+  controller-runtime client never had the runs, which were in the fake
+  argoproj clientset. The harness lists every run, as the manager's cache
+  does, and a run dropped from status without being cancelled was cancelled
+  in the second reconcile as a run no longer in status, so the test passed
+  for that mistake (independent review, M3). With one reconcile it asserts
+  that the run is cancelled in the reconcile that drops it; both subtests fail
+  for that mistake. The assertions are as they were.
+
+# rolloutplugin/plugins/statefulset
+# Unit tests of rolloutplugin/plugins/statefulset whose bodies differ from the
+# baseline c31a846d, keyed <dir>:<Test>, with the reason. The other 6 of the
+# 12 tests of the package at the baseline have their bodies unchanged
+# (TestPromoteFull_SetsPartitionToZero, TestGetResourceStatus,
+# TestRestart_BlocksPartition, TestNewPlugin, TestNewPlugin_RejectsInvalidArgs,
+# TestValidate).
+#
+# The tests ran the plugin against the fake controller-runtime client. The
+# plugin's seven calls to the API server now go through apiServer, an
+# unexported interface on Plugin that Init sets to the two clients it builds
+# (commit "refactor(rolloutplugin): the StatefulSet plugin's calls to the API
+# server behind an interface"). The tests give it apiValues
+# (plugin_test.go): maps of what the cache and the API server hold, an error
+# per call, the UID and resourceVersion an apply answers with, and the list of
+# applies and pod deletes. It does not merge applies and knows nothing of
+# ownership, defaults or caches. newPlugin keeps its name and arguments, so
+# the tests built with it kept their bodies. What all of them lose: the
+# clients struct, the seam's default, is run by no unit test once
+# TestSetWeight_WarnsWhenPartitionOverridden is deleted; it is run on a
+# cluster by every RolloutPlugin test of test/e2e.
+
+rolloutplugin/plugins/statefulset:TestSetWeight: >-
+  A comment on the row "nil replicas defaults to 1": the API server always
+  stores spec.replicas (it defaults it to 1), so the plugin never reads a
+  StatefulSet without it; the row is kept for replicasOf's default. The lead
+  decided to keep the row (the survey suggested dropping it). Nothing else
+  changed.
+rolloutplugin/plugins/statefulset:TestVerifyWeight: >-
+  The row "canary pod created but not ready is not counted" has
+  CurrentRevision "stable" in its status. Without it the pods below the
+  partition were on another revision than the (empty) current one, so the row
+  returned false there and never looked at availability: it passed with
+  availability ignored (the survey's probe P1). With it, that mutant fails the
+  row. The lead's decision (survey C1). Nothing else changed.
+rolloutplugin/plugins/statefulset:TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch: >-
+  The fake client and its two interceptors became apiValues: the cached
+  StatefulSet has resourceVersion 1, and the apply answers with the
+  StatefulSet's UID and resourceVersion 2, as the interceptors made them. The
+  line `cachedRV = "2"` became a write of resourceVersion 2 to the cached
+  StatefulSet. Assertions unchanged.
+rolloutplugin/plugins/statefulset:TestDeletionCleanup: >-
+  The fake client with managedFields, its interceptors and the set-up applies
+  became apiValues: the live StatefulSet has a managedFields entry per
+  manager, and the read and apply errors are errors of apiValues. Rows 1 and
+  2 asserted what the fake's server-side apply made of the release (the
+  partition removed, or kept for the other manager, the annotation gone, the
+  plugin's entry gone); they now assert the release itself: one apply of
+  apiVersion, kind, name and namespace only, not forced, and their names say
+  so. What the API server makes of it is asserted on a cluster by
+  test/e2e:TestRolloutPluginDeletionReleasesPartition and
+  ...DeletionKeepsSharedPartition, which now also assert that the annotation
+  is gone. The column wantPartition and the read-back went with the fake.
+  Rows 3 to 7 assert what they did (no apply, or the error, and the one
+  failed apply in row 7), with assert.JSONEq on the apply's body in place of
+  the patch type.
+rolloutplugin/plugins/statefulset:TestAbort_PatchesPartitionBeforeDeletingPods: >-
+  The fake client became apiValues. After the first call the test asserts the
+  partition applied (MaxInt32) from the list of applies instead of reading the
+  StatefulSet back, and asserts, new, that the first call deletes no pod: the
+  test is named for it and did not assert it, so Abort going on after the
+  apply passed (the survey's probe P2; it fails now). apiValues does not merge
+  the apply, so the test gives the cached StatefulSet the blocked partition
+  before the second call. After the second call it asserts that the deleted
+  pods are exactly sts-1, that sts-0 is not among them, and that nothing more
+  was applied, instead of reading the two pods back.

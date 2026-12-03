@@ -1,0 +1,13 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 06a9ebfc..ff881dea 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -281,7 +281,7 @@ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.
+ // server, the create of a run and the get of the run that has its name, given as functions.
+ func createWithCollisionCounter(logCtx *log.Entry, create func(run *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error), get func(name string) (*v1alpha1.AnalysisRun, error), run v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
+ 	newControllerRef := metav1.GetControllerOf(&run)
+-	if newControllerRef == nil {
++	if newControllerRef != nil {
+ 		return nil, errors.New("Supplied run does not have an owner reference")
+ 	}
+ 	collisionCount := 1

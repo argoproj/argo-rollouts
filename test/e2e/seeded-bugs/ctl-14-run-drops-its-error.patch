@@ -1,0 +1,14 @@
+diff --git a/controller/controller.go b/controller/controller.go
+index 43f1212c..e9362ae7 100644
+--- a/controller/controller.go
++++ b/controller/controller.go
+@@ -721,7 +721,8 @@ func (c *Manager) Run(ctx context.Context, rolloutThreadiness, serviceThreadines
+ 
+ 	c.wg.Wait()
+ 
+-	return runErr
++	_ = runErr
++	return nil
+ }
+ 
+ // lead calls startLeading, either directly or once leader election made this instance the leader,

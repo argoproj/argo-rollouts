@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..d0e50849 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -508,7 +508,7 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
+ 	}
+ 
+ 	if ec.isTerminating {
+-		if !run.Status.Phase.Completed() && !run.Spec.Terminate {
++		if false {
+ 			ec.recorder.Eventf(ec.ex, record.EventOptions{EventReason: "AnalysisRunTerminating"}, "Terminating %s (%s)", analysis.Name, run.Name)
+ 			analysisRunIf := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace)
+ 			err := analysisutil.TerminateRun(analysisRunIf, run.Name)

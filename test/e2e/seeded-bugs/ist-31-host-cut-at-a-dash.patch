@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..404e0ffd 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -284,7 +284,7 @@ func processRoutes(routeType string, routeIdx int, destinations []VirtualService
+ 
+ func getHost(destination VirtualServiceRouteDestination) string {
+ 	var host string
+-	if idx := strings.Index(destination.Destination.Host, "."); idx > 0 {
++	if idx := strings.Index(destination.Destination.Host, "-"); idx > 0 {
+ 		host = destination.Destination.Host[:idx]
+ 	} else if idx < 0 {
+ 		host = destination.Destination.Host

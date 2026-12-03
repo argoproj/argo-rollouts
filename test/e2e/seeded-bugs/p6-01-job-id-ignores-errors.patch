@@ -1,0 +1,13 @@
+diff --git a/metricproviders/job/job.go b/metricproviders/job/job.go
+index f39b8440..e80e9e38 100644
+--- a/metricproviders/job/job.go
++++ b/metricproviders/job/job.go
+@@ -102,7 +102,7 @@ func getJobIDSuffix(run *v1alpha1.AnalysisRun, metricName string) int {
+ 	if res == nil {
+ 		return 1
+ 	}
+-	return int(res.Count + res.Error + 1)
++	return int(res.Count + 1)
+ }
+ 
+ func newMetricJob(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric, jobNS string, customJobKubeconfig bool) (*batchv1.Job, error) {

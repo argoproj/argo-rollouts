@@ -1,0 +1,17 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..7999b613 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -151,11 +151,7 @@ func (c *Controller) newTrafficRouter(router trafficRouter, roCtx *rolloutContex
+ 		ac := ambassador.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
+ 		return ambassador.NewReconciler(rollout, ac, c.recorder), nil
+ 	case appmesh.Type:
+-		return appmesh.NewReconciler(appmesh.ReconcilerConfig{
+-			Rollout:  rollout,
+-			Client:   c.dynamicclientset,
+-			Recorder: c.recorder,
+-		}), nil
++		return ambassador.NewReconciler(rollout, ambassador.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace()), c.recorder), nil
+ 	case traefik.Type:
+ 		dynamicClient := traefik.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
+ 		return traefik.NewReconciler(&traefik.ReconcilerConfig{

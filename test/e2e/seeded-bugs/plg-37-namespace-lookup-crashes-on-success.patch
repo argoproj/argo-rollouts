@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/options/options.go b/pkg/kubectl-argo-rollouts/options/options.go
+index 85415f40..e4e80e58 100644
+--- a/pkg/kubectl-argo-rollouts/options/options.go
++++ b/pkg/kubectl-argo-rollouts/options/options.go
+@@ -153,7 +153,7 @@ func (o *ArgoRolloutsOptions) DynamicClientset() dynamic.Interface {
+ // Namespace returns the namespace based on client flags or kube context
+ func (o *ArgoRolloutsOptions) Namespace() string {
+ 	namespace, _, err := o.RESTClientGetter.ToRawKubeConfigLoader().Namespace()
+-	if err != nil {
++	if err == nil {
+ 		panic(err)
+ 	}
+ 	return namespace

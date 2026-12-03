@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/plugins/statefulset/plugin.go b/rolloutplugin/plugins/statefulset/plugin.go
+index 32f6cdd0..66920c15 100644
+--- a/rolloutplugin/plugins/statefulset/plugin.go
++++ b/rolloutplugin/plugins/statefulset/plugin.go
+@@ -805,7 +805,7 @@ func (p *Plugin) Restart(ctx context.Context, rolloutPlugin *v1alpha1.RolloutPlu
+ 		"namespace": sts.Namespace,
+ 	}).Info("Restarting StatefulSet for restart")
+ 
+-	if _, err := p.blockPartition(ctx, sts); err != nil {
++	if _, err := p.blockPartition(ctx, sts); err == nil {
+ 		return fmt.Errorf("failed to restart StatefulSet: %w", err)
+ 	}
+ 

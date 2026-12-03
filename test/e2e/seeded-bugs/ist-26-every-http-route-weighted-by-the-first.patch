@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..cf3fb475 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -197,7 +197,7 @@ func (r *Reconciler) generateVirtualServicePatches(rolloutVsvcRouteNames []strin
+ 		if len(httpRoutes) <= routeIdx {
+ 			break
+ 		}
+-		patches = processRoutes(Http, routeIdx, httpRoutes[routeIdx].Route, desiredWeight, svcSubsets, patches, additionalDestinations...)
++		patches = processRoutes(Http, routeIdx, httpRoutes[0].Route, desiredWeight, svcSubsets, patches, additionalDestinations...)
+ 	}
+ 	// Process TLS Routes
+ 	for _, routeIdx := range tlsRouteIndexesToPatch {

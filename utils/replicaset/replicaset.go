@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -303,6 +304,32 @@ func MaxRevision(allRSs []*appsv1.ReplicaSet) int64 {
 		}
 	}
 	return max
+}
+
+// CreatedBefore reports whether ReplicaSet a was created before ReplicaSet b.
+//
+// Creation timestamps have a resolution of one second. Two ReplicaSets of the same second are told
+// apart by the revision each of them was created as: revisions are handed out in the order the
+// ReplicaSets are created. A ReplicaSet that was gone back to has a newer revision by now, and its
+// earlier ones, the first of them first, in the revision-history annotation. When the timestamps
+// are equal and a revision cannot be read, the answer is false.
+func CreatedBefore(a, b *appsv1.ReplicaSet) bool {
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	aRevision, aOK := firstRevision(a)
+	bRevision, bOK := firstRevision(b)
+	return aOK && bOK && aRevision < bRevision
+}
+
+// firstRevision returns the revision a ReplicaSet was created as.
+func firstRevision(rs *appsv1.ReplicaSet) (int64, bool) {
+	revision := rs.Annotations[annotations.RevisionAnnotation]
+	if history := rs.Annotations[annotations.RevisionHistoryAnnotation]; history != "" {
+		revision, _, _ = strings.Cut(history, ",")
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(revision), 10, 64)
+	return n, err == nil
 }
 
 // Revision returns the revision number of the input object.
@@ -626,14 +653,20 @@ func GetPodsOwnedByReplicaSet(ctx context.Context, client kubernetes.Interface, 
 	if err != nil {
 		return nil, err
 	}
+	return podsControlledBy(pods.Items, rs), nil
+}
+
+// podsControlledBy returns the pods of the list whose controller is the owner, in the order of the
+// list, or nil when there is none.
+func podsControlledBy(pods []corev1.Pod, owner metav1.Object) []*corev1.Pod {
 	var podOwnedByRS []*corev1.Pod
-	for i := range pods.Items {
-		pod := pods.Items[i]
-		if metav1.IsControlledBy(&pod, rs) {
+	for i := range pods {
+		pod := pods[i]
+		if metav1.IsControlledBy(&pod, owner) {
 			podOwnedByRS = append(podOwnedByRS, &pod)
 		}
 	}
-	return podOwnedByRS, nil
+	return podOwnedByRS
 }
 
 // IsReplicaSetAvailable returns if a ReplicaSet is scaled up and its ready count is >= desired count

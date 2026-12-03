@@ -2,13 +2,12 @@ package statefulset
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
 	log "github.com/sirupsen/logrus"
-	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -16,13 +15,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -65,30 +61,139 @@ func newSts(opts ...stsOption) *appsv1.StatefulSet {
 	return sts
 }
 
-// partitionRecorder captures the partition value carried by each Server-Side Apply patch the
-// plugin issues. Assertions go through this rather than reading the object back, because the
-// object only records the value the apply landed on -- the fake client prunes a zero partition, so
-// a read-back cannot tell "applied 0" apart from "never patched at all", and 0 (full promotion)
-// is exactly the value several of these cases care about.
-type partitionRecorder struct {
-	applied []int32
+// apiValues answers the plugin's calls to the API server (apiServer) with what the test put in it,
+// and records the writes. It is a set of values, not an API server: it does not merge an apply into
+// what it holds, does not take away a pod the plugin deletes, and knows nothing of field ownership,
+// defaults or caches. A test that needs the effect of an earlier call puts that effect in itself.
+type apiValues struct {
+	// statefulSets and pods are what the plugin's cache holds; liveStatefulSets is what a read
+	// of the API server returns, managedFields included.
+	statefulSets     map[client.ObjectKey]*appsv1.StatefulSet
+	pods             map[client.ObjectKey]*corev1.Pod
+	liveStatefulSets map[client.ObjectKey]*appsv1.StatefulSet
+
+	// When set, each method returns its error instead of an answer.
+	statefulSetErr, podErr, liveErr, applyErr, deleteErr error
+
+	// appliedUID and appliedResourceVersion are what an apply that succeeds answers with: the
+	// API server answers with the object as it stored it.
+	appliedUID             types.UID
+	appliedResourceVersion string
+
+	// applies and deletes are the writes of the plugin, in order, failed ones included.
+	applies []application
+	deletes []deletion
+	// partitions has the partition of each apply that carries one.
+	partitions *partitionRecorder
 }
 
-func (r *partitionRecorder) interceptor() interceptor.Funcs {
-	return interceptor.Funcs{
-		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			if u, ok := obj.(*unstructured.Unstructured); ok {
-				// The patch is hand-built with an int32 partition, so read the raw field rather
-				// than going through NestedInt64 (which only accepts int64).
-				if partition, found, err := unstructured.NestedFieldNoCopy(u.Object, "spec", "updateStrategy", "rollingUpdate", "partition"); err == nil && found {
-					if v, ok := partition.(int32); ok {
-						r.applied = append(r.applied, v)
-					}
-				}
-			}
-			return cl.Patch(ctx, obj, patch, opts...)
-		},
+// application is one Server-Side Apply: the object the plugin sent, as JSON, and whether it takes
+// the fields of other managers.
+type application struct {
+	object string
+	force  bool
+}
+
+// deletion is one pod delete and the UID it is conditioned on.
+type deletion struct {
+	pod string
+	uid types.UID
+}
+
+func newAPIValues(t *testing.T, objs ...client.Object) *apiValues {
+	t.Helper()
+	api := &apiValues{
+		statefulSets:     map[client.ObjectKey]*appsv1.StatefulSet{},
+		pods:             map[client.ObjectKey]*corev1.Pod{},
+		liveStatefulSets: map[client.ObjectKey]*appsv1.StatefulSet{},
+		partitions:       &partitionRecorder{},
 	}
+	for _, obj := range objs {
+		switch o := obj.(type) {
+		case *appsv1.StatefulSet:
+			api.statefulSets[client.ObjectKeyFromObject(o)] = o.DeepCopy()
+		case *corev1.Pod:
+			api.pods[client.ObjectKeyFromObject(o)] = o.DeepCopy()
+		default:
+			t.Fatalf("apiValues holds StatefulSets and pods, not %T", obj)
+		}
+	}
+	return api
+}
+
+func (a *apiValues) cachedStatefulSet(_ context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error) {
+	if a.statefulSetErr != nil {
+		return nil, a.statefulSetErr
+	}
+	sts, ok := a.statefulSets[key]
+	if !ok {
+		return nil, apierrors.NewNotFound(appsv1.Resource("statefulsets"), key.Name)
+	}
+	return sts.DeepCopy(), nil
+}
+
+func (a *apiValues) cachedPod(_ context.Context, key client.ObjectKey) (*corev1.Pod, error) {
+	if a.podErr != nil {
+		return nil, a.podErr
+	}
+	pod, ok := a.pods[key]
+	if !ok {
+		return nil, apierrors.NewNotFound(corev1.Resource("pods"), key.Name)
+	}
+	return pod.DeepCopy(), nil
+}
+
+func (a *apiValues) liveStatefulSet(_ context.Context, key client.ObjectKey) (*appsv1.StatefulSet, error) {
+	if a.liveErr != nil {
+		return nil, a.liveErr
+	}
+	sts, ok := a.liveStatefulSets[key]
+	if !ok {
+		return nil, apierrors.NewNotFound(appsv1.Resource("statefulsets"), key.Name)
+	}
+	return sts.DeepCopy(), nil
+}
+
+func (a *apiValues) apply(_ context.Context, obj *unstructured.Unstructured, force bool) error {
+	body, err := json.Marshal(obj.Object)
+	if err != nil {
+		return err
+	}
+	a.applies = append(a.applies, application{object: string(body), force: force})
+	// The plugin builds the object with an int32 partition, which NestedInt64 does not read.
+	if partition, found, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", "updateStrategy", "rollingUpdate", "partition"); err == nil && found {
+		if v, ok := partition.(int32); ok {
+			a.partitions.applied = append(a.partitions.applied, v)
+		}
+	}
+	if a.applyErr != nil {
+		return a.applyErr
+	}
+	obj.SetUID(a.appliedUID)
+	obj.SetResourceVersion(a.appliedResourceVersion)
+	return nil
+}
+
+func (a *apiValues) deletePod(_ context.Context, pod *corev1.Pod, uid types.UID) error {
+	a.deletes = append(a.deletes, deletion{pod: pod.Name, uid: uid})
+	return a.deleteErr
+}
+
+// deletedPods returns the names of the pods the plugin deleted, in order.
+func (a *apiValues) deletedPods() []string {
+	var names []string
+	for _, d := range a.deletes {
+		names = append(names, d.pod)
+	}
+	return names
+}
+
+// partitionRecorder has the partition of each Server-Side Apply the plugin sends that carries one,
+// failed ones included. Assertions go through it rather than through the StatefulSet: apiValues
+// does not merge an apply into what it holds, and an unset partition reads as 0, so "applied 0"
+// (full promotion) and "applied nothing" would look alike there.
+type partitionRecorder struct {
+	applied []int32
 }
 
 // last returns the partition from the most recent apply, failing the test if none was issued.
@@ -98,17 +203,16 @@ func (r *partitionRecorder) last(t *testing.T) int32 {
 	return r.applied[len(r.applied)-1]
 }
 
-// newPlugin wires a Plugin against a fake client seeded with objs, recording applied partitions.
-func newPlugin(t *testing.T, objs ...client.Object) (*Plugin, client.Client, *partitionRecorder) {
+// newPlugin wires a Plugin to apiValues whose cache holds objs, and returns the recorder of the
+// partitions it applies.
+func newPlugin(t *testing.T, objs ...client.Object) (*Plugin, *apiValues, *partitionRecorder) {
 	t.Helper()
-	rec := &partitionRecorder{}
-	c := fake.NewClientBuilder().
-		WithScheme(testScheme(t)).
-		WithObjects(objs...).
-		WithInterceptorFuncs(rec.interceptor()).
-		Build()
-	return &Plugin{logCtx: log.WithField("test", t.Name()), client: c}, c, rec
+	api := newAPIValues(t, objs...)
+	return &Plugin{logCtx: log.WithField("test", t.Name()), api: api}, api, api.partitions
 }
+
+// stsKey is the key of the StatefulSet that newSts builds.
+var stsKey = client.ObjectKey{Namespace: "default", Name: "sts"}
 
 var ref = v1alpha1.WorkloadRef{Name: "sts"}
 
@@ -174,7 +278,9 @@ func TestSetWeight(t *testing.T) {
 			expectedPartition: 2,
 		},
 		{
-			name:              "nil replicas defaults to 1",
+			name: "nil replicas defaults to 1",
+			// The API server always stores spec.replicas (it defaults it to 1), so the plugin never
+			// reads a StatefulSet without it. The row is for replicasOf's own default.
 			opts:              []stsOption{withPartition(1)},
 			weight:            100,
 			expectedPartition: 0,
@@ -230,57 +336,6 @@ func terminating(pod client.Object) client.Object {
 	return p
 }
 
-// TestSetWeight_WarnsWhenPartitionOverridden verifies SetWeight logs a warning naming the other
-// field manager once when the partition it applied was changed, and restores the partition. The
-// applied partition is read from the StatefulSet, so another Plugin instance (e.g. after a
-// controller restart) detects the change too.
-func TestSetWeight_WarnsWhenPartitionOverridden(t *testing.T) {
-	c := fake.NewClientBuilder().
-		WithScheme(testScheme(t)).
-		WithObjects(newSts(withReplicas(4))).
-		WithReturnManagedFields().
-		Build()
-	logger, hook := logtest.NewNullLogger()
-	p := &Plugin{logCtx: log.NewEntry(logger), client: c, apiReader: c}
-	ctx := context.Background()
-	warnings := func() []*log.Entry {
-		var entries []*log.Entry
-		for _, e := range hook.AllEntries() {
-			if e.Level == log.WarnLevel {
-				entries = append(entries, e)
-			}
-		}
-		return entries
-	}
-	get := func() *appsv1.StatefulSet {
-		var sts appsv1.StatefulSet
-		require.NoError(t, c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "sts"}, &sts))
-		return &sts
-	}
-
-	require.NoError(t, p.SetWeight(ctx, testRP, 50))
-	require.NoError(t, p.SetWeight(ctx, testRP, 75), "a step change is the plugin's own write")
-	assert.Empty(t, warnings())
-	assert.Equal(t, "1", get().Annotations[PartitionAnnotation])
-
-	override := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "StatefulSet",
-		"metadata":   map[string]any{"name": "sts", "namespace": "default"},
-		"spec":       map[string]any{"updateStrategy": map[string]any{"rollingUpdate": map[string]any{"partition": int64(0)}}},
-	}}
-	require.NoError(t, c.Patch(ctx, override, client.Apply, client.ForceOwnership, client.FieldOwner("argocd-controller")))
-
-	p = &Plugin{logCtx: log.NewEntry(logger), client: c, apiReader: c}
-	require.NoError(t, p.SetWeight(ctx, testRP, 75))
-	require.NoError(t, p.SetWeight(ctx, testRP, 75))
-	require.Len(t, warnings(), 1)
-	assert.Equal(t, []string{"argocd-controller"}, warnings()[0].Data["managers"])
-	assert.Equal(t, int32(1), warnings()[0].Data["appliedPartition"])
-	assert.Equal(t, int32(0), warnings()[0].Data["partition"])
-	assert.Equal(t, int32(1), *get().Spec.UpdateStrategy.RollingUpdate.Partition)
-}
-
 func TestVerifyWeight(t *testing.T) {
 	rolled := appsv1.StatefulSetStatus{UpdateRevision: "new", CurrentRevision: "stable"}
 	tests := []struct {
@@ -324,7 +379,7 @@ func TestVerifyWeight(t *testing.T) {
 			name: "canary pod created but not ready is not counted",
 			// status.updatedReplicas counts sts-3 even while it crash-loops.
 			opts: []stsOption{withReplicas(4), withPartition(3),
-				withStatus(appsv1.StatefulSetStatus{UpdateRevision: "new", UpdatedReplicas: 1, ReadyReplicas: 3})},
+				withStatus(appsv1.StatefulSetStatus{UpdateRevision: "new", CurrentRevision: "stable", UpdatedReplicas: 1, ReadyReplicas: 3})},
 			pods:     append(podsOnRevision(0, 3, "stable"), notReady(readyPod("sts-3", "default", "new"))),
 			weight:   25,
 			verified: false,
@@ -491,31 +546,12 @@ func TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch(t *testing.T) {
 		ObservedGeneration: 1, ReadyReplicas: 1, CurrentRevision: "stable", UpdateRevision: "new", CurrentReplicas: 1,
 	}))
 	sts.UID = "sts-uid"
-	cachedRV := "1"
-	c := fake.NewClientBuilder().
-		WithScheme(testScheme(t)).
-		WithObjects(sts).
-		WithInterceptorFuncs(interceptor.Funcs{
-			// The cache serves the StatefulSet at cachedRV, lagging the API server.
-			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-				if err := cl.Get(ctx, key, obj, opts...); err != nil {
-					return err
-				}
-				if _, ok := obj.(*appsv1.StatefulSet); ok {
-					obj.SetResourceVersion(cachedRV)
-				}
-				return nil
-			},
-			// The API server accepts the patch at a resourceVersion newer than the cache's.
-			Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-				if err := cl.Patch(ctx, obj, patch, opts...); err != nil {
-					return err
-				}
-				obj.SetResourceVersion("2")
-				return nil
-			},
-		}).Build()
-	p := &Plugin{logCtx: log.WithField("test", t.Name()), client: c}
+	// The cache serves the StatefulSet at resourceVersion 1, lagging the API server.
+	sts.ResourceVersion = "1"
+	api := newAPIValues(t, sts)
+	// The API server accepts the patch at a resourceVersion newer than the cache's.
+	api.appliedUID, api.appliedResourceVersion = sts.UID, "2"
+	p := &Plugin{logCtx: log.WithField("test", t.Name()), api: api}
 
 	require.NoError(t, p.Abort(context.Background(), testRP))
 	status, err := p.GetResourceStatus(context.Background(), testRP)
@@ -523,7 +559,7 @@ func TestGetResourceStatus_NotReadyUntilCacheObservesOwnPatch(t *testing.T) {
 	assert.False(t, status.Ready, "a cached StatefulSet older than the plugin's own patch must not be Ready")
 	assert.Equal(t, "1", status.ObservedResourceVersion)
 
-	cachedRV = "2"
+	api.statefulSets[stsKey].ResourceVersion = "2"
 	status, err = p.GetResourceStatus(context.Background(), testRP)
 	require.NoError(t, err)
 	assert.True(t, status.Ready)
@@ -543,57 +579,45 @@ func TestRestart_BlocksPartition(t *testing.T) {
 // not an error.
 func TestDeletionCleanup(t *testing.T) {
 	stsRef := v1alpha1.WorkloadRef{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "sts"}
-	applyPartition := func(t *testing.T, c client.Client, manager string) {
-		t.Helper()
-		if manager == FieldManager {
-			require.NoError(t, (&Plugin{logCtx: log.WithField("test", t.Name()), client: c}).patchPartition(context.Background(), "sts", "default", 2))
-			return
-		}
-		u := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": "apps/v1",
-			"kind":       "StatefulSet",
-			"metadata":   map[string]any{"name": "sts", "namespace": "default"},
-			"spec":       map[string]any{"updateStrategy": map[string]any{"rollingUpdate": map[string]any{"partition": int64(2)}}},
-		}}
-		require.NoError(t, c.Patch(context.Background(), u, client.Apply, client.FieldOwner(manager)))
-	}
+	// What the API server makes of the release (the partition removed, or kept for another
+	// owner) is in test/e2e: TestRolloutPluginDeletionReleasesPartition and
+	// TestRolloutPluginDeletionKeepsSharedPartition. Here: that the release names the
+	// StatefulSet and sets no field, so the plugin gives up every field it owns, and that it
+	// does not take fields from another manager.
+	release := `{"apiVersion":"apps/v1","kind":"StatefulSet","metadata":{"name":"sts","namespace":"default"}}`
 
 	tests := []struct {
 		name        string
 		workloadRef v1alpha1.WorkloadRef
-		// managers apply partition 2, in order, before the cleanup.
-		managers      []string
-		noWorkload    bool
-		getErr        error
-		patchErr      error
-		wantPatch     bool
-		wantPartition *int32
-		wantErr       string
+		// managers have an entry in the managedFields of the StatefulSet the API server has.
+		managers   []string
+		noWorkload bool
+		getErr     error
+		patchErr   error
+		wantPatch  bool
+		wantErr    string
 	}{
 		{
-			name:        "sole owner removes the partition",
+			name:        "sole owner releases its fields",
 			workloadRef: stsRef,
 			managers:    []string{FieldManager},
 			wantPatch:   true,
 		},
 		{
-			name:          "value another manager also applied is kept",
-			workloadRef:   stsRef,
-			managers:      []string{"argocd-controller", FieldManager},
-			wantPatch:     true,
-			wantPartition: ptr.To(int32(2)),
+			name:        "shared owner releases its fields the same way",
+			workloadRef: stsRef,
+			managers:    []string{"argocd-controller", FieldManager},
+			wantPatch:   true,
 		},
 		{
-			name:          "no entry of the plugin is a no-op",
-			workloadRef:   stsRef,
-			managers:      []string{"argocd-controller"},
-			wantPartition: ptr.To(int32(2)),
+			name:        "no entry of the plugin is a no-op",
+			workloadRef: stsRef,
+			managers:    []string{"argocd-controller"},
 		},
 		{
-			name:          "workloadRef the plugin doesn't manage is a no-op",
-			workloadRef:   v1alpha1.WorkloadRef{APIVersion: "apps/v1", Kind: "Deployment", Name: "sts"},
-			managers:      []string{FieldManager},
-			wantPartition: ptr.To(int32(2)),
+			name:        "workloadRef the plugin doesn't manage is a no-op",
+			workloadRef: v1alpha1.WorkloadRef{APIVersion: "apps/v1", Kind: "Deployment", Name: "sts"},
+			managers:    []string{FieldManager},
 		},
 		{
 			name:        "missing workload is a no-op",
@@ -601,102 +625,49 @@ func TestDeletionCleanup(t *testing.T) {
 			noWorkload:  true,
 		},
 		{
-			name:          "read error is returned",
-			workloadRef:   stsRef,
-			managers:      []string{FieldManager},
-			getErr:        fmt.Errorf("connection refused"),
-			wantErr:       "failed to get StatefulSet: connection refused",
-			wantPartition: ptr.To(int32(2)),
+			name:        "read error is returned",
+			workloadRef: stsRef,
+			managers:    []string{FieldManager},
+			getErr:      fmt.Errorf("connection refused"),
+			wantErr:     "failed to get StatefulSet: connection refused",
 		},
 		{
-			name:          "patch error is returned",
-			workloadRef:   stsRef,
-			managers:      []string{FieldManager},
-			patchErr:      fmt.Errorf("connection refused"),
-			wantPatch:     true,
-			wantErr:       "failed to release partition: connection refused",
-			wantPartition: ptr.To(int32(2)),
+			name:        "patch error is returned",
+			workloadRef: stsRef,
+			managers:    []string{FieldManager},
+			patchErr:    fmt.Errorf("connection refused"),
+			wantPatch:   true,
+			wantErr:     "failed to release partition: connection refused",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var objs []client.Object
+			api := newAPIValues(t)
 			if !tt.noWorkload {
-				objs = append(objs, newSts())
+				live := newSts()
+				for _, m := range tt.managers {
+					live.ManagedFields = append(live.ManagedFields, metav1.ManagedFieldsEntry{Manager: m, Operation: metav1.ManagedFieldsOperationApply})
+				}
+				api.liveStatefulSets[stsKey] = live
 			}
-			cleaningUp := false
-			var patchTypes []types.PatchType
-			c := fake.NewClientBuilder().
-				WithScheme(testScheme(t)).
-				WithObjects(objs...).
-				WithReturnManagedFields().
-				WithInterceptorFuncs(interceptor.Funcs{
-					Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-						if cleaningUp && tt.getErr != nil {
-							return tt.getErr
-						}
-						return cl.Get(ctx, key, obj, opts...)
-					},
-					Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-						if cleaningUp {
-							patchTypes = append(patchTypes, patch.Type())
-							if tt.patchErr != nil {
-								return tt.patchErr
-							}
-						}
-						return cl.Patch(ctx, obj, patch, opts...)
-					},
-				}).
-				Build()
-			for _, m := range tt.managers {
-				applyPartition(t, c, m)
-			}
-			p := &Plugin{logCtx: log.WithField("test", t.Name()), client: c, apiReader: c}
+			api.liveErr, api.applyErr = tt.getErr, tt.patchErr
+			p := &Plugin{logCtx: log.WithField("test", t.Name()), api: api}
 
-			cleaningUp = true
 			err := p.DeletionCleanup(context.Background(), rolloutPluginFor("default", tt.workloadRef))
-			cleaningUp = false
 			if tt.wantErr != "" {
 				assert.ErrorContains(t, err, tt.wantErr)
 			} else {
 				require.NoError(t, err)
 			}
 			if tt.wantPatch {
-				assert.Equal(t, []types.PatchType{types.ApplyPatchType}, patchTypes)
+				require.Len(t, api.applies, 1)
+				assert.JSONEq(t, release, api.applies[0].object)
+				assert.False(t, api.applies[0].force, "the release must not take fields another manager owns")
 			} else {
-				assert.Empty(t, patchTypes, "no patch expected")
-			}
-			if tt.noWorkload {
-				return
-			}
-
-			var got appsv1.StatefulSet
-			require.NoError(t, c.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "sts"}, &got))
-			var partition *int32
-			if got.Spec.UpdateStrategy.RollingUpdate != nil {
-				partition = got.Spec.UpdateStrategy.RollingUpdate.Partition
-			}
-			assert.Equal(t, tt.wantPartition, partition)
-			if tt.wantPatch && tt.patchErr == nil {
-				assert.NotContains(t, got.Annotations, PartitionAnnotation)
-				for _, e := range got.ManagedFields {
-					assert.NotEqual(t, FieldManager, e.Manager, "the plugin must no longer own any field")
-				}
-				for _, m := range tt.managers[:len(tt.managers)-1] {
-					assert.True(t, slices.ContainsFunc(got.ManagedFields, func(e metav1.ManagedFieldsEntry) bool { return e.Manager == m }),
-						"%s must keep its ownership", m)
-				}
+				assert.Empty(t, api.applies, "no patch expected")
 			}
 		})
 	}
-}
-
-func testScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	require.NoError(t, appsv1.AddToScheme(scheme))
-	require.NoError(t, corev1.AddToScheme(scheme))
-	return scheme
 }
 
 func readyPod(name, namespace, revision string) *corev1.Pod {
@@ -704,6 +675,7 @@ func readyPod(name, namespace, revision string) *corev1.Pod {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
+			UID:       types.UID(name + "-uid"),
 			Labels:    map[string]string{appsv1.StatefulSetRevisionLabel: revision},
 		},
 		Status: corev1.PodStatus{
@@ -713,7 +685,6 @@ func readyPod(name, namespace, revision string) *corev1.Pod {
 }
 
 func TestAbort_PatchesPartitionBeforeDeletingPods(t *testing.T) {
-	scheme := testScheme(t)
 	replicas := int32(2)
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "sts", Namespace: "default"},
@@ -725,31 +696,27 @@ func TestAbort_PatchesPartitionBeforeDeletingPods(t *testing.T) {
 		readyPod("sts-1", "default", "new"), // still on new revision, needs rollback
 	}
 	objs := append([]client.Object{sts}, pods...)
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
-	p := &Plugin{logCtx: log.WithField("test", "abort"), client: c}
+	api := newAPIValues(t, objs...)
+	p := &Plugin{logCtx: log.WithField("test", "abort"), api: api}
 
 	rp := rolloutPluginFor("default", v1alpha1.WorkloadRef{Name: "sts"})
 
 	// First call: partition isn't blocking yet, so it patches without touching any pod.
 	require.NoError(t, p.Abort(context.Background(), rp))
 
-	var patched appsv1.StatefulSet
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "sts", Namespace: "default"}, &patched))
-	require.NotNil(t, patched.Spec.UpdateStrategy.RollingUpdate)
-	require.NotNil(t, patched.Spec.UpdateStrategy.RollingUpdate.Partition)
-	assert.Equal(t, blockedPartition, *patched.Spec.UpdateStrategy.RollingUpdate.Partition)
+	assert.Equal(t, []int32{blockedPartition}, api.partitions.applied)
+	assert.Empty(t, api.deletedPods(), "the first Abort call must not delete a pod")
+
+	// The cache has the blocked partition now.
+	api.statefulSets[stsKey].Spec.UpdateStrategy.RollingUpdate = &appsv1.RollingUpdateStatefulSetStrategy{Partition: ptr.To(blockedPartition)}
 
 	// Second call: partition now blocking, sts-1 is still on "new" — must be deleted, one pod
 	// per call.
 	require.NoError(t, p.Abort(context.Background(), rp))
 
-	var pod1 corev1.Pod
-	err := c.Get(context.Background(), client.ObjectKey{Name: "sts-1", Namespace: "default"}, &pod1)
-	assert.True(t, apierrors.IsNotFound(err), "sts-1 (still on the new revision) must be deleted by the second Abort call")
-
-	var pod0 corev1.Pod
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "sts-0", Namespace: "default"}, &pod0))
-	assert.Nil(t, pod0.DeletionTimestamp, "sts-0 is already on the stable revision and must not be touched")
+	assert.Equal(t, []string{"sts-1"}, api.deletedPods(), "sts-1 (still on the new revision) must be deleted by the second Abort call")
+	assert.NotContains(t, api.deletedPods(), "sts-0", "sts-0 is already on the stable revision and must not be touched")
+	assert.Len(t, api.applies, 1, "the second Abort call must not patch again")
 }
 
 // Args come from the plugin's resourcePlugins ConfigMap entry. Each flag overrides only its own

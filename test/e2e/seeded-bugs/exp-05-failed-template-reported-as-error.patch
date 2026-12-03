@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..470a7150 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -624,7 +624,7 @@ func (ec *experimentContext) assessTemplates() (v1alpha1.AnalysisPhase, string)
+ 	case v1alpha1.TemplateStatusProgressing:
+ 		return v1alpha1.AnalysisPhasePending, message
+ 	case v1alpha1.TemplateStatusFailed:
+-		return v1alpha1.AnalysisPhaseFailed, message
++		return v1alpha1.AnalysisPhaseError, message
+ 	case v1alpha1.TemplateStatusError:
+ 		return v1alpha1.AnalysisPhaseError, message
+ 	case v1alpha1.TemplateStatusSuccessful:

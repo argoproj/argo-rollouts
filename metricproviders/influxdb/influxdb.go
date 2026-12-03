@@ -9,6 +9,7 @@ import (
 	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
 	influxapi "github.com/influxdata/influxdb-client-go/v2/api"
 	log "github.com/sirupsen/logrus"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -113,6 +114,12 @@ func NewInfluxdbProvider(api influxapi.QueryAPI, logCtx log.Entry) *Provider {
 	}
 }
 
+// getSecret reads the Secret of a profile. It is a variable so that a unit
+// test can answer the read itself and see which Secret is asked for.
+var getSecret = func(kubeclientset kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
+	return kubeclientset.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+}
+
 // NewInfluxdbAPI generates a Influx API from the metric configuration
 func NewInfluxdbAPI(metric v1alpha1.Metric, kubeclientset kubernetes.Interface) (influxapi.QueryAPI, error) {
 	profileSecret := DefaultInfluxdbTokensSecretName
@@ -120,7 +127,7 @@ func NewInfluxdbAPI(metric v1alpha1.Metric, kubeclientset kubernetes.Interface) 
 		profileSecret = metric.Provider.Influxdb.Profile
 	}
 	ns := defaults.Namespace()
-	secret, err := kubeclientset.CoreV1().Secrets(ns).Get(context.TODO(), profileSecret, metav1.GetOptions{})
+	secret, err := getSecret(kubeclientset, ns, profileSecret)
 	if err != nil {
 		return nil, err
 	}

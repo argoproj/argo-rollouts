@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..b0a40ac3 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -116,7 +116,7 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
+ 		r.log.WithField("desiredWeight", desiredWeight).Info("updating ALB Ingress")
+ 		r.cfg.Recorder.Eventf(rollout, record.EventOptions{EventReason: "PatchingALBIngress"}, "Updating Ingress `%s` to desiredWeight '%d'", ingressName, desiredWeight)
+ 
+-		_, err = r.cfg.IngressWrapper.Patch(ctx, ingress.GetNamespace(), ingress.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
++		_, err = r.cfg.IngressWrapper.Patch(ctx, ingress.GetNamespace(), ingress.GetName(), types.JSONPatchType, patch, metav1.PatchOptions{})
+ 		if err != nil {
+ 			r.log.WithField("err", err.Error()).Error("error patching alb ingress")
+ 			return fmt.Errorf("error patching alb ingress `%s`: %v", ingressName, err)

@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"text/tabwriter"
 	"time"
@@ -29,9 +33,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
+	watchtools "k8s.io/client-go/tools/watch"
 	"sigs.k8s.io/yaml"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -43,6 +50,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/appmesh"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/istio"
 	"github.com/argoproj/argo-rollouts/utils/annotations"
+	"github.com/argoproj/argo-rollouts/utils/defaults"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 	unstructuredutil "github.com/argoproj/argo-rollouts/utils/unstructured"
@@ -65,7 +73,74 @@ type Common struct {
 	statefulSet   *unstructured.Unstructured
 	objects       []*unstructured.Unstructured
 
+	// events is shared by pointer: Common is copied by value for every Given(),
+	// and the watcher goroutine appends while the test goroutine reads.
+	events *eventLog
+
+	// out is where the Print* helpers write. Nil means the process-wide
+	// outputs. A test that owns its output sets it, so that what is printed
+	// about a failed test stays with that test when tests run in parallel.
+	out io.Writer
+}
+
+// printOut returns the writer the Print* helpers should use.
+func (c *Common) printOut(fallback io.Writer) io.Writer {
+	if c.out != nil {
+		return c.out
+	}
+	return fallback
+}
+
+// eventLog collects the events seen by StartEventWatch.
+type eventLog struct {
+	mu     sync.Mutex
 	events []corev1.Event
+	err    error
+}
+
+func (l *eventLog) add(event corev1.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.events = append(l.events, event)
+}
+
+func (l *eventLog) fail(err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.err = err
+}
+
+func (l *eventLog) snapshot() ([]corev1.Event, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]corev1.Event(nil), l.events...), l.err
+}
+
+// guard calls f, which is code of the test handed to a fixture, and turns a
+// panic in it into a failure of that test.
+//
+// A plain test function has nothing around it that recovers: a panic stops the
+// whole test binary, and with it every test running in parallel and every test
+// that has not started. The testify suite these tests were written for
+// recovered panics per test, and many assertions rely on that: they index an
+// empty list or follow a nil pointer when the state they expect is not there.
+// In the tests that code is in callbacks given to the fixtures, so guarding
+// the callbacks covers it. Test code outside a callback has no such cover and
+// must not rely on a panic to fail.
+func (c *Common) guard(f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.t.Errorf("test panicked: %v\n%s", r, debug.Stack())
+			c.t.FailNow()
+		}
+	}()
+	f()
+}
+
+// guardBool is guard for a callback that reports a condition.
+func (c *Common) guardBool(f func() bool) (ok bool) {
+	c.guard(func() { ok = f() })
+	return ok
 }
 
 func (c *Common) CheckError(err error) {
@@ -91,7 +166,8 @@ func (c *Common) GetRollout() *rov1.Rollout {
 }
 
 func (c *Common) PrintRollout(name string) {
-	streams := genericclioptions.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr}
+	// ErrOut stays os.Stderr: NewArgoRolloutsOptions points klog's process-wide output at it.
+	streams := genericclioptions.IOStreams{In: os.Stdin, Out: c.printOut(os.Stdout), ErrOut: os.Stderr}
 	o := options.NewArgoRolloutsOptions(streams)
 	getOptions := get.GetOptions{
 		ArgoRolloutsOptions: *o,
@@ -111,11 +187,12 @@ func (c *Common) PrintRolloutYAML(ro *rov1.Rollout) {
 	ro.ManagedFields = nil
 	yamlBytes, err := yaml.Marshal(ro)
 	c.CheckError(err)
-	fmt.Fprintf(logrus.StandardLogger().Out, "\n---\n%s\n", string(yamlBytes))
+	fmt.Fprintf(c.printOut(logrus.StandardLogger().Out), "\n---\n%s\n", string(yamlBytes))
 }
 
 func (c *Common) PrintExperiment(name string) {
-	streams := genericclioptions.IOStreams{In: os.Stdin, Out: os.Stdout, ErrOut: os.Stderr}
+	// ErrOut stays os.Stderr: NewArgoRolloutsOptions points klog's process-wide output at it.
+	streams := genericclioptions.IOStreams{In: os.Stdin, Out: c.printOut(os.Stdout), ErrOut: os.Stderr}
 	o := options.NewArgoRolloutsOptions(streams)
 	getOptions := get.GetOptions{
 		ArgoRolloutsOptions: *o,
@@ -135,7 +212,7 @@ func (c *Common) PrintExperimentYAML(ex *rov1.Experiment) {
 	ex.ManagedFields = nil
 	yamlBytes, err := yaml.Marshal(ex)
 	c.CheckError(err)
-	fmt.Fprintf(logrus.StandardLogger().Out, "\n---\n%s\n", string(yamlBytes))
+	fmt.Fprintf(c.printOut(logrus.StandardLogger().Out), "\n---\n%s\n", string(yamlBytes))
 }
 
 func (c *Common) GetReplicaSetByRevision(revision string) *appsv1.ReplicaSet {
@@ -274,6 +351,12 @@ func (c *Common) GetBackgroundAnalysisRun() *rov1.AnalysisRun {
 		c.t.FailNow()
 	}
 	return found
+}
+
+func (c *Common) GetExperimentByName(name string) *rov1.Experiment {
+	ex, err := c.rolloutClient.ArgoprojV1alpha1().Experiments(c.namespace).Get(c.Context, name, metav1.GetOptions{})
+	c.CheckError(err)
+	return ex
 }
 
 // GetRolloutPluginBackgroundAnalysisRun returns the background analysis run for the RolloutPlugin
@@ -511,11 +594,25 @@ func (c *Common) parseTextToObjects(text string) []*unstructured.Unstructured {
 	return objs
 }
 
+// manifestRoot is the directory that "@file" manifest references are read
+// from. Empty means the working directory.
+var manifestRoot string
+
+// SetManifestRoot sets the directory that "@file" manifest references are
+// read from. Call it before any test starts, from TestMain, when the test
+// process does not keep the package directory as its working directory.
+func SetManifestRoot(dir string) {
+	manifestRoot = dir
+}
+
 func (c *Common) yamlBytes(text string) []byte {
 	var yamlBytes []byte
 	var err error
 	if strings.HasPrefix(text, "@") {
 		file := strings.TrimPrefix(text, "@")
+		if manifestRoot != "" && !filepath.IsAbs(file) {
+			file = filepath.Join(manifestRoot, file)
+		}
 		yamlBytes, err = os.ReadFile(file)
 		c.CheckError(err)
 	} else {
@@ -524,27 +621,64 @@ func (c *Common) yamlBytes(text string) []byte {
 	return yamlBytes
 }
 
+// ApplyManifestsOfAnotherInstance applies the YAML like ApplyManifests, but
+// with the instance ID of a controller that does not exist in place of the
+// one of the controller of the e2e tests. To that controller a Rollout
+// applied this way is the Rollout of another controller: it is not in its
+// cache and it does not reconcile it. Nor does any other controller of the
+// cluster, with or without an instance ID of its own.
+func (c *Common) ApplyManifestsOfAnotherInstance(text string) {
+	c.t.Helper()
+	for _, obj := range c.parseTextToObjects(text) {
+		c.applyObjectAs(obj, otherInstanceID())
+	}
+}
+
+// otherInstanceID is an instance ID that is not the one of the controller of
+// the e2e tests, which may have none.
+func otherInstanceID() string {
+	if E2ELabelValueInstanceID == "" {
+		return "another-instance"
+	}
+	return E2ELabelValueInstanceID + "-other"
+}
+
 func (c *Common) applyObject(obj *unstructured.Unstructured) {
+	c.applyObjectAs(obj, E2ELabelValueInstanceID)
+}
+
+func (c *Common) applyObjectAs(obj *unstructured.Unstructured, instanceID string) {
 	labels := obj.GetLabels()
 	if labels == nil {
 		labels = make(map[string]string)
 	}
-	if E2ELabelValueInstanceID != "" {
-		labels[rov1.LabelKeyControllerInstanceID] = E2ELabelValueInstanceID
+	if instanceID != "" {
+		labels[rov1.LabelKeyControllerInstanceID] = instanceID
 	}
 	testNameSplit := strings.SplitN(c.t.Name(), "/", 2)
 	if len(testNameSplit) > 1 {
-		// when test name is the SuiteName/TestName
+		// a subtest: TestName/SubtestName
 		labels[E2ELabelKeyTestName] = testNameSplit[1]
 	} else {
-		// when test name is the SuiteName
+		// a top-level test
 		labels[E2ELabelKeyTestName] = testNameSplit[0]
 	}
 	obj.SetLabels(labels)
 
 	objBytes, err := json.Marshal(obj)
 	c.CheckError(err)
-	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	if obj.GetKind() == "ClusterAnalysisTemplate" {
+		c.deleteClusterScopedOnCleanup(obj.GetName())
+	}
+	// The namespace is passed explicitly: with a namespace per test, the
+	// kubeconfig's current namespace is not the one the test owns. An object
+	// that names its own namespace keeps it; kubectl rejects a -n that
+	// disagrees with the object.
+	args := []string{"apply", "-f", "-"}
+	if obj.GetNamespace() == "" {
+		args = []string{"apply", "-n", c.namespace, "-f", "-"}
+	}
+	cmd := exec.Command("kubectl", args...)
 	cmd.Env = os.Environ()
 	cmd.Stdin = bytes.NewReader(objBytes)
 	out, err := cmd.CombinedOutput()
@@ -559,7 +693,7 @@ func (c *Common) applyObject(obj *unstructured.Unstructured) {
 }
 
 func (c *Common) deleteObject(kind, name string) {
-	cmd := exec.Command("kubectl", "delete", kind, name)
+	cmd := exec.Command("kubectl", "delete", "-n", c.namespace, kind, name)
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -667,9 +801,9 @@ func (c *Common) GetApisixRoute() *unstructured.Unstructured {
 
 func (c *Common) GetApisixSetHeaderRoute() *unstructured.Unstructured {
 	ctx := context.TODO()
-	rollout, err := c.rolloutClient.ArgoprojV1alpha1().Rollouts(c.Rollout().GetNamespace()).Get(ctx, c.Rollout().GetName(), metav1.GetOptions{})
+	rollout, err := c.rolloutClient.ArgoprojV1alpha1().Rollouts(c.namespace).Get(ctx, c.Rollout().GetName(), metav1.GetOptions{})
 	c.CheckError(err)
-	dyClient := a6util.NewDynamicClient(c.dynamicClient, c.Rollout().GetNamespace())
+	dyClient := a6util.NewDynamicClient(c.dynamicClient, c.namespace)
 	index := *rollout.Status.CurrentStepIndex
 	if step := rollout.Spec.Strategy.Canary.Steps[index]; step.SetHeaderRoute != nil {
 		name := step.SetHeaderRoute.Name
@@ -709,23 +843,55 @@ func (c *Common) GetDestinationRule() *istio.DestinationRule {
 // 1. the kubernetes event recorder can dedupe multiple events into one Event object
 // 2. listing events may return events out-of-order from when they were produced
 func (c *Common) StartEventWatch(ctx context.Context) {
-	watchEventsIf, err := c.kubeClient.CoreV1().Events(c.namespace).Watch(ctx, metav1.ListOptions{})
 	c.events = nil
+	eventsIf := c.kubeClient.CoreV1().Events(c.namespace)
+
+	// The events that are there now, and then a watch from the resource version of that list.
+	// It is what a watch without a resource version gives: the objects that exist and then the
+	// changes. Done in two steps it has a resource version to start again from. The API server
+	// sometimes ends a watch, and now and then it answers one with an error object: the k3s of
+	// the CI jobs was seen to send "etcdserver: mvcc: required revision is a future revision".
+	// The retry watcher of client-go then watches again from the last event it handed on, so
+	// no event is lost and none comes twice. It gives up when the resource version is too old
+	// to watch from, and that is recorded as before.
+	list, err := eventsIf.List(ctx, metav1.ListOptions{})
+	c.CheckError(err)
+	watchEventsIf, err := watchtools.NewRetryWatcherWithContext(ctx, list.ResourceVersion, &cache.ListWatch{
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			return eventsIf.Watch(ctx, options)
+		},
+	})
 	c.CheckError(err)
 	c.log.Infof("Event watcher started")
+	events := &eventLog{}
+	for _, event := range list.Items {
+		events.add(event)
+	}
+	c.events = events
+	logCtx := c.log
 
+	// The goroutine must not touch c.t: failing a test from another goroutine is
+	// not allowed, and the watcher can outlive the test. A broken watch is
+	// recorded and reported by GetRolloutEventReasons instead.
 	go func() {
+		defer watchEventsIf.Stop()
 		for {
 			select {
-			case watchEvent := <-watchEventsIf.ResultChan():
-				event, ok := watchEvent.Object.(*corev1.Event)
-				if ok {
-					c.events = append(c.events, *event)
-				} else {
-					c.t.Fatalf("received non-event from event watch: %v", watchEvent)
+			case watchEvent, open := <-watchEventsIf.ResultChan():
+				if !open {
+					if ctx.Err() == nil {
+						events.fail(fmt.Errorf("event watch closed unexpectedly"))
+					}
+					return
 				}
+				event, ok := watchEvent.Object.(*corev1.Event)
+				if !ok {
+					events.fail(fmt.Errorf("received non-event from event watch: %v", watchEvent))
+					return
+				}
+				events.add(*event)
 			case <-ctx.Done():
-				c.log.Infof("Event watcher stopped")
+				logCtx.Infof("Event watcher stopped")
 				return
 			}
 		}
@@ -735,8 +901,13 @@ func (c *Common) StartEventWatch(ctx context.Context) {
 func (c *Common) GetRolloutEventReasons() []string {
 	ro, err := c.rolloutClient.ArgoprojV1alpha1().Rollouts(c.namespace).Get(c.Context, c.rollout.GetName(), metav1.GetOptions{})
 	c.CheckError(err)
+	if c.events == nil {
+		return nil
+	}
+	events, err := c.events.snapshot()
+	c.CheckError(err)
 	var reasons []string
-	for _, event := range c.events {
+	for _, event := range events {
 		if event.InvolvedObject.UID == ro.UID {
 			reasons = append(reasons, event.Reason)
 		}
@@ -748,8 +919,13 @@ func (c *Common) GetRolloutEventReasons() []string {
 func (c *Common) GetRolloutPluginEventReasons() []string {
 	rp, err := c.rolloutClient.ArgoprojV1alpha1().RolloutPlugins(c.namespace).Get(c.Context, c.RolloutPluginObj().GetName(), metav1.GetOptions{})
 	c.CheckError(err)
+	if c.events == nil {
+		return nil
+	}
+	events, err := c.events.snapshot()
+	c.CheckError(err)
 	var reasons []string
-	for _, event := range c.events {
+	for _, event := range events {
 		if event.InvolvedObject.UID == rp.UID {
 			reasons = append(reasons, event.Reason)
 		}
@@ -757,8 +933,11 @@ func (c *Common) GetRolloutPluginEventReasons() []string {
 	return reasons
 }
 
+// GetControllerConfig returns the controller's ConfigMap, or nil when there is
+// none. It is read from the namespace the controller reads it from, which is
+// not the namespace the test runs in.
 func (c *Common) GetControllerConfig() *corev1.ConfigMap {
-	configMap, err := c.kubeClient.CoreV1().ConfigMaps(c.namespace).Get(c.Context, "argo-rollouts-config", metav1.GetOptions{})
+	configMap, err := c.kubeClient.CoreV1().ConfigMaps(defaults.Namespace()).Get(c.Context, "argo-rollouts-config", metav1.GetOptions{})
 	if err != nil {
 		if k8errors.IsNotFound(err) {
 			return nil
@@ -797,7 +976,28 @@ func (c *Common) PrintObjectEvents(opts metav1.ListOptions) {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", timestamp, event.Type, event.Reason, event.Message)
 	}
 	w.Flush()
-	fmt.Fprintln(logrus.StandardLogger().Out, buf.String())
+	fmt.Fprintln(c.printOut(logrus.StandardLogger().Out), buf.String())
+}
+
+// waitForControllerQuiet waits until the in-process controller has made no
+// write to the API server in the test's namespace for the given time, a write
+// that was made to fail included. It fails the test when the controller does
+// not stop writing within E2E_WAIT_TIMEOUT.
+func (c *Common) waitForControllerQuiet(quiet time.Duration) {
+	c.t.Helper()
+	calls := inProcess.calls
+	start := time.Now()
+	for {
+		writes := calls.writesIn(c.namespace)
+		if len(writes) == 0 || time.Since(writes[len(writes)-1].Time) >= quiet {
+			return
+		}
+		if time.Since(start) > E2EWaitTimeout {
+			c.t.Fatalf("the controller did not stop writing in %s within %v. Its writes so far: %s",
+				c.namespace, E2EWaitTimeout, summarizeWrites(calls.writesIn(c.namespace)))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // RolloutPluginObj returns the original rolloutplugin manifest used in the test

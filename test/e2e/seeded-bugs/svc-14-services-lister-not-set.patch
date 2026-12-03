@@ -1,0 +1,12 @@
+diff --git a/service/service.go b/service/service.go
+index 3891ad35..a6760f4f 100644
+--- a/service/service.go
++++ b/service/service.go
+@@ -113,7 +113,6 @@ func NewController(cfg ControllerConfig) *Controller {
+ 		argoprojclientset: cfg.Argoprojclientset,
+ 		rolloutsIndexer:   cfg.RolloutsInformer.Informer().GetIndexer(),
+ 		rolloutSynced:     cfg.RolloutsInformer.Informer().HasSynced,
+-		servicesLister:    cfg.ServicesInformer.Lister(),
+ 		serviceSynced:     cfg.ServicesInformer.Informer().HasSynced,
+ 
+ 		rolloutWorkqueue: cfg.RolloutWorkqueue,

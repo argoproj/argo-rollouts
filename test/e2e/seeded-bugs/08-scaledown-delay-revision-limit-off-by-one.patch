@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index cc651d77..ab033d3a 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -412,7 +412,7 @@ func (c *rolloutContext) scaleDownDelayPlan(rs *appsv1.ReplicaSet, annotationedR
+ 		}
+ 	} else if replicasetutil.HasScaleDownDeadline(rs) {
+ 		plan.counted = true
+-		if annotationedRSs+1 > scaleDownRevisionLimit {
++		if annotationedRSs+1 >= scaleDownRevisionLimit {
+ 			c.log.Infof("At ScaleDownDelayRevisionLimit (%d) and scaling down the rest", scaleDownRevisionLimit)
+ 		} else {
+ 			remainingTime, err := replicasetutil.GetTimeRemainingBeforeScaleDownDeadline(rs)

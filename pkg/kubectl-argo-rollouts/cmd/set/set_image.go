@@ -3,6 +3,7 @@ package set
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -49,24 +50,33 @@ func NewCmdSetImage(o *options.ArgoRolloutsOptions) *cobra.Command {
 			container := imageSplit[0]
 			image := imageSplit[1]
 
-			var un *unstructured.Unstructured
-			var err error
-			for attempt := 0; attempt < maxAttempts; attempt++ {
-				un, err = SetImage(o.DynamicClientset(), o.Namespace(), rollout, container, image)
-				if err != nil {
-					if k8serr.IsConflict(err) && attempt < maxAttempts {
-						continue
-					}
-					return err
-				}
-				break
-			}
-			fmt.Fprintf(o.Out, "%s \"%s\" image updated\n", strings.ToLower(un.GetKind()), un.GetName())
-			return nil
+			return updateAndReport(o.Out, func() (*unstructured.Unstructured, error) {
+				return SetImage(o.DynamicClientset(), o.Namespace(), rollout, container, image)
+			})
 		},
 		ValidArgsFunction: completionutil.RolloutNameCompletionFunc(o),
 	}
 	return cmd
+}
+
+// updateAndReport calls update, again when it is answered with a conflict, maxAttempts times at
+// most, and writes to out which object got the image. Any other error of update is returned as it
+// is, and nothing is written.
+func updateAndReport(out io.Writer, update func() (*unstructured.Unstructured, error)) error {
+	var un *unstructured.Unstructured
+	var err error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		un, err = update()
+		if err != nil {
+			if k8serr.IsConflict(err) && attempt < maxAttempts {
+				continue
+			}
+			return err
+		}
+		break
+	}
+	fmt.Fprintf(out, "%s \"%s\" image updated\n", strings.ToLower(un.GetKind()), un.GetName())
+	return nil
 }
 
 var deploymentGVR = schema.GroupVersionResource{

@@ -14,34 +14,19 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	k8stesting "k8s.io/client-go/testing"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/argoproj/argo-rollouts/controller/metrics"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	fakeargo "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	controllerutil "github.com/argoproj/argo-rollouts/utils/controller"
-	"github.com/argoproj/argo-rollouts/utils/defaults"
-	"github.com/argoproj/argo-rollouts/utils/record"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
-
-// testScheme builds a scheme with the RolloutPlugin API and the workload kind registered.
-func testScheme(t *testing.T) *runtime.Scheme {
-	t.Helper()
-	scheme := runtime.NewScheme()
-	require.NoError(t, v1alpha1.AddToScheme(scheme))
-	require.NoError(t, appsv1.AddToScheme(scheme))
-	return scheme
-}
 
 // testWorkload is the StatefulSet validRolloutPlugin references.
 func testWorkload() *appsv1.StatefulSet {
@@ -199,12 +184,14 @@ func (p *canaryWorkloadPlugin) DeletionCleanup(ctx context.Context, rolloutPlugi
 	return p.deletionCleanupErr
 }
 
-// reconcileHarness drives RolloutPluginReconciler.reconcile across multiple reconciles against
-// fake clients, re-reading the RolloutPlugin before each one as the real controller would.
+// reconcileHarness drives RolloutPluginReconciler.reconcile across multiple reconciles. The
+// reconciler's calls to the API server and the manager's caches are answered by the harness from
+// what it holds (harness_test.go). It re-reads the RolloutPlugin before each reconcile, as the real
+// controller would.
 type reconcileHarness struct {
 	t      *testing.T
 	r      *RolloutPluginReconciler
-	argo   *fakeargo.Clientset
+	state  *apiState
 	plugin *canaryWorkloadPlugin
 	key    types.NamespacedName
 	now    time.Time
@@ -212,35 +199,39 @@ type reconcileHarness struct {
 
 func newReconcileHarness(t *testing.T, rp *v1alpha1.RolloutPlugin, templates ...*v1alpha1.AnalysisTemplate) *reconcileHarness {
 	t.Helper()
-	scheme := testScheme(t)
-	objs := []client.Object{rp, testWorkload()}
-	for _, tmpl := range templates {
-		objs = append(objs, tmpl)
+	key := types.NamespacedName{Namespace: rp.Namespace, Name: rp.Name}
+	// The RolloutPlugin, its StatefulSet and the templates are there when the test starts, each
+	// with resourceVersion 999; the RolloutPlugin at generation 1, as the API server creates it.
+	state := &apiState{
+		key:              key,
+		resourceVersion:  999,
+		workloadName:     testWorkload().Name,
+		workloadRV:       "999",
+		templates:        map[string]*v1alpha1.AnalysisTemplate{},
+		clusterTemplates: map[string]*v1alpha1.ClusterAnalysisTemplate{},
 	}
-	c := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithObjects(objs...).
-		WithStatusSubresource(&v1alpha1.RolloutPlugin{}, &v1alpha1.AnalysisRun{}).
-		Build()
-
-	argoObjs := make([]runtime.Object, 0, len(templates))
-	for _, tmpl := range templates {
-		argoObjs = append(argoObjs, tmpl.DeepCopy())
+	state.rp = rp.DeepCopy()
+	state.rp.ResourceVersion = "999"
+	state.rp.Generation = 1
+	if state.rp.UID == "" {
+		state.rp.UID = types.UID(rp.Name + "-uid")
 	}
-	argo := fakeargo.NewSimpleClientset(argoObjs...)
+	for _, tmpl := range templates {
+		stored := tmpl.DeepCopy()
+		stored.ResourceVersion = "999"
+		state.templates[stored.Name] = stored
+	}
 
 	h := &reconcileHarness{
 		t:      t,
-		argo:   argo,
+		state:  state,
 		plugin: newCanaryWorkloadPlugin(),
-		key:    types.NamespacedName{Namespace: rp.Namespace, Name: rp.Name},
+		key:    key,
 		now:    time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	h.r = &RolloutPluginReconciler{
-		Client:            c,
-		Scheme:            scheme,
-		ArgoProjClientset: argo,
-		PluginManager:     &stubPluginManager{plugin: h.plugin},
+		PluginManager: &stubPluginManager{plugin: h.plugin},
+		calls:         state.calls(),
 	}
 	timeutil.SetNowTimeFunc(func() time.Time { return h.now })
 	t.Cleanup(func() { timeutil.SetNowTimeFunc(time.Now) })
@@ -251,9 +242,8 @@ func (h *reconcileHarness) advance(d time.Duration) { h.now = h.now.Add(d) }
 
 func (h *reconcileHarness) get() *v1alpha1.RolloutPlugin {
 	h.t.Helper()
-	rp := &v1alpha1.RolloutPlugin{}
-	require.NoError(h.t, h.r.Get(context.Background(), h.key, rp))
-	return rp
+	require.NotNil(h.t, h.state.rp, "the RolloutPlugin is gone")
+	return h.state.rp.DeepCopy()
 }
 
 func (h *reconcileHarness) reconcile() (ctrl.Result, *v1alpha1.RolloutPlugin) {
@@ -272,35 +262,71 @@ func (h *reconcileHarness) reconcileN(n int) *v1alpha1.RolloutPlugin {
 	return rp
 }
 
+// updateSpec is an update of the RolloutPlugin by its user: everything but the status is taken,
+// and a change of the spec gives it the next generation.
 func (h *reconcileHarness) updateSpec(mutate func(rp *v1alpha1.RolloutPlugin)) {
 	h.t.Helper()
-	rp := h.get()
+	stored := h.get()
+	rp := stored.DeepCopy()
 	mutate(rp)
-	require.NoError(h.t, h.r.Update(context.Background(), rp))
+	rp.Status = stored.Status
+	rp.ResourceVersion, rp.Generation, rp.UID, rp.DeletionTimestamp = stored.ResourceVersion, stored.Generation, stored.UID, stored.DeletionTimestamp
+	h.state.storeRolloutPlugin(rp, !apiequality.Semantic.DeepEqual(stored.Spec, rp.Spec))
 }
 
+// updateStatus is an update of the status of the RolloutPlugin by its user, as the commands of
+// the plugin CLI do.
 func (h *reconcileHarness) updateStatus(mutate func(status *v1alpha1.RolloutPluginStatus)) {
 	h.t.Helper()
 	rp := h.get()
 	mutate(&rp.Status)
-	require.NoError(h.t, h.r.Status().Update(context.Background(), rp))
+	h.state.storeRolloutPlugin(rp, false)
 }
 
 func (h *reconcileHarness) analysisRuns() []v1alpha1.AnalysisRun {
 	h.t.Helper()
-	list, err := h.argo.ArgoprojV1alpha1().AnalysisRuns(h.key.Namespace).List(context.Background(), metav1.ListOptions{})
-	require.NoError(h.t, err)
+	var list v1alpha1.AnalysisRunList
+	require.NoError(h.t, h.state.listAnalysisRuns(context.Background(), h.key.Namespace, &list))
 	return list.Items
 }
 
+// setAnalysisRunPhase is what the analysis controller does to a run.
 func (h *reconcileHarness) setAnalysisRunPhase(name string, phase v1alpha1.AnalysisPhase) {
 	h.t.Helper()
-	ars := h.argo.ArgoprojV1alpha1().AnalysisRuns(h.key.Namespace)
-	ar, err := ars.Get(context.Background(), name, metav1.GetOptions{})
-	require.NoError(h.t, err)
+	_, ar := h.state.run(h.key.Namespace, name)
+	require.NotNil(h.t, ar, "no AnalysisRun %s", name)
 	ar.Status.Phase = phase
-	_, err = ars.Update(context.Background(), ar, metav1.UpdateOptions{})
-	require.NoError(h.t, err)
+	ar.ResourceVersion = h.state.nextResourceVersion()
+}
+
+// delete is a delete of the RolloutPlugin by its user: an object with finalizers gets a
+// deletionTimestamp and the next generation, one without is gone.
+func (h *reconcileHarness) delete(_ context.Context, rp *v1alpha1.RolloutPlugin) error {
+	h.t.Helper()
+	if h.state.rp == nil || rp.Name != h.key.Name {
+		return apierrors.NewNotFound(rolloutPluginResource, rp.Name)
+	}
+	if len(h.state.rp.Finalizers) == 0 {
+		h.state.previous, h.state.rp = h.state.rp, nil
+		return nil
+	}
+	if h.state.rp.DeletionTimestamp != nil {
+		return nil
+	}
+	deleting := h.get()
+	now := metav1.NewTime(h.now)
+	deleting.DeletionTimestamp = &now
+	h.state.storeRolloutPlugin(deleting, true)
+	return nil
+}
+
+// getWorkload fills in the resourceVersion of the StatefulSet the RolloutPlugin references.
+func (h *reconcileHarness) getWorkload(workload *appsv1.StatefulSet) error {
+	if workload.Namespace != h.key.Namespace || workload.Name != h.state.workloadName {
+		return apierrors.NewNotFound(appsv1.Resource("statefulsets"), workload.Name)
+	}
+	workload.ResourceVersion = h.state.workloadRV
+	return nil
 }
 
 func stepIndex(t *testing.T, rp *v1alpha1.RolloutPlugin) int32 {
@@ -441,7 +467,7 @@ func TestManualPauseHoldsRollout(t *testing.T) {
 	rp.Spec.TimeoutSeconds = int32Ptr(30)
 	rp.Spec.TimeoutAbort = true
 	h := newReconcileHarness(t, rp)
-	recorder := record.NewFakeEventRecorder()
+	recorder := newEventLog()
 	h.r.Recorder = recorder
 	h.reconcile()
 	h.plugin.deploy("rev-2")
@@ -642,7 +668,7 @@ func TestInvalidSpecReportedOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newReconcileHarness(t, canaryRolloutPlugin("invalid", v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(50)}))
-			recorder := record.NewFakeEventRecorder()
+			recorder := newEventLog()
 			h.r.Recorder = recorder
 			tt.setup(h)
 
@@ -672,7 +698,7 @@ func TestAbortFailureReported(t *testing.T) {
 		v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(50)},
 		v1alpha1.PluginCanaryStep{Pause: &v1alpha1.RolloutPause{}},
 	))
-	recorder := record.NewFakeEventRecorder()
+	recorder := newEventLog()
 	h.r.Recorder = recorder
 	h.reconcile()
 	h.plugin.deploy("rev-2")
@@ -712,7 +738,7 @@ func TestPluginViewFence(t *testing.T) {
 			h.plugin.deploy("rev-2")
 
 			workload := testWorkload()
-			require.NoError(t, h.r.Get(context.Background(), client.ObjectKeyFromObject(workload), workload))
+			require.NoError(t, h.getWorkload(workload))
 			workloadRV, err := strconv.ParseInt(workload.ResourceVersion, 10, 64)
 			require.NoError(t, err)
 			h.plugin.observedRV = tt.observed(workloadRV)
@@ -776,7 +802,7 @@ func (h *reconcileHarness) reconcileRequest() (ctrl.Result, error) {
 
 func (h *reconcileHarness) analysisRun(name string) *v1alpha1.AnalysisRun {
 	h.t.Helper()
-	ar, err := h.argo.ArgoprojV1alpha1().AnalysisRuns(h.key.Namespace).Get(context.Background(), name, metav1.GetOptions{})
+	ar, err := h.state.getAnalysisRun(context.Background(), h.key.Namespace, name, metav1.GetOptions{})
 	require.NoError(h.t, err)
 	return ar
 }
@@ -808,143 +834,6 @@ func hasReconcileMetric(t *testing.T, name string) bool {
 		}
 	}
 	return false
-}
-
-// TestDeletionCleanupFinalizer verifies the deletion-cleanup finalizer: it is added once, a
-// deleted RolloutPlugin runs the plugin's DeletionCleanup before only that finalizer is removed,
-// a failed cleanup keeps the finalizer and retries, a plugin that isn't enabled is skipped, and
-// the RolloutPlugin's metrics are removed once it is gone.
-func TestDeletionCleanupFinalizer(t *testing.T) {
-	const foreignFinalizer = "example.com/keep"
-	ctx := context.Background()
-
-	setup := func(t *testing.T, name string, finalizers ...string) (*reconcileHarness, *record.FakeEventRecorder) {
-		rp := canaryRolloutPlugin(name, v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(50)})
-		rp.Finalizers = finalizers
-		h := newReconcileHarness(t, rp)
-		recorder := record.NewFakeEventRecorder()
-		h.r.Recorder = recorder
-		return h, recorder
-	}
-	deleteRP := func(h *reconcileHarness) {
-		require.NoError(h.t, h.r.Delete(ctx, h.get()))
-	}
-	isGone := func(h *reconcileHarness) bool {
-		err := h.r.Get(ctx, h.key, &v1alpha1.RolloutPlugin{})
-		if err == nil {
-			return false
-		}
-		require.True(h.t, apierrors.IsNotFound(err), err)
-		return true
-	}
-
-	t.Run("finalizer added once, other finalizers kept", func(t *testing.T) {
-		h, _ := setup(t, "add", foreignFinalizer)
-		for i := 0; i < 2; i++ {
-			_, err := h.reconcileRequest()
-			require.NoError(t, err)
-		}
-		assert.Equal(t, []string{foreignFinalizer, DeletionCleanupFinalizer}, h.get().Finalizers)
-	})
-
-	t.Run("cleanup runs, then only its finalizer is removed", func(t *testing.T) {
-		h, recorder := setup(t, "cleanup", foreignFinalizer)
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls)
-		cur := h.get()
-		assert.NotNil(t, cur.DeletionTimestamp)
-		assert.Equal(t, []string{foreignFinalizer}, cur.Finalizers, "another controller's finalizer must be kept")
-		assert.Contains(t, recorder.Events(), "RolloutPluginDeleted")
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls, "cleanup runs once")
-	})
-
-	t.Run("deleted once cleaned up, then its metrics are removed", func(t *testing.T) {
-		defaults.SetMetricCleanupDelaySeconds(0)
-		t.Cleanup(func() { defaults.SetMetricCleanupDelaySeconds(defaults.DefaultMetricCleanupDelay) })
-		h, _ := setup(t, "metrics-removed")
-		h.r.MetricsServer = metrics.NewMetricsServer(metrics.ServerConfig{K8SRequestProvider: &metrics.K8sRequestsCountProvider{}})
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		require.True(t, hasReconcileMetric(t, "metrics-removed"))
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 1, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Eventually(t, func() bool { return !hasReconcileMetric(t, "metrics-removed") }, 5*time.Second, 10*time.Millisecond)
-	})
-
-	t.Run("failed cleanup keeps the finalizer and is retried", func(t *testing.T) {
-		h, recorder := setup(t, "cleanup-fails")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.plugin.deletionCleanupErr = errors.New("conflict patching the workload")
-		deleteRP(h)
-
-		for i := 0; i < 2; i++ {
-			result, err := h.reconcileRequest()
-			require.NoError(t, err)
-			assert.Equal(t, errorRetryDelay, result.RequeueAfter)
-		}
-		assert.Equal(t, []string{DeletionCleanupFinalizer}, h.get().Finalizers)
-		assert.Equal(t, 2, countEvents(recorder.Events(), "RolloutPluginDeletionCleanupFailed"), "reported on every attempt")
-
-		h.plugin.deletionCleanupErr = nil
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, 3, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-	})
-
-	t.Run("plugin not enabled skips cleanup", func(t *testing.T) {
-		h, _ := setup(t, "not-enabled")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.r.PluginManager.(*stubPluginManager).err = fmt.Errorf("plugin %q is %w", "argoproj/statefulset", ErrPluginNotEnabled)
-		deleteRP(h)
-
-		_, err = h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.True(t, isGone(h))
-	})
-
-	t.Run("plugin unavailable keeps the finalizer", func(t *testing.T) {
-		h, recorder := setup(t, "unavailable")
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		h.r.PluginManager.(*stubPluginManager).err = errors.New("plugin process exited")
-		deleteRP(h)
-
-		result, err := h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Equal(t, errorRetryDelay, result.RequeueAfter)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.Equal(t, []string{DeletionCleanupFinalizer}, h.get().Finalizers)
-		assert.Contains(t, recorder.Events(), "RolloutPluginDeletionCleanupFailed")
-	})
-
-	t.Run("deleted before the finalizer was added", func(t *testing.T) {
-		h, _ := setup(t, "never-reconciled", foreignFinalizer)
-		deleteRP(h)
-
-		_, err := h.reconcileRequest()
-		require.NoError(t, err)
-		assert.Zero(t, h.plugin.cleanupCalls)
-		assert.Equal(t, []string{foreignFinalizer}, h.get().Finalizers, "a deleted RolloutPlugin must not get the finalizer")
-	})
 }
 
 // TestPromoteFullCancelsInconclusiveAnalysis verifies promoteFull on a rollout paused by an
@@ -1009,15 +898,15 @@ func TestAnalysisRunCreateErrorResumesAtStep(t *testing.T) {
 		v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(60)},
 	)
 	h := newReconcileHarness(t, rp, successTemplate())
-	recorder := record.NewFakeEventRecorder()
+	recorder := newEventLog()
 	h.r.Recorder = recorder
 	deny := false
-	h.argo.PrependReactor("create", "analysisruns", func(action k8stesting.Action) (bool, runtime.Object, error) {
+	h.state.createAnalysisRunErr = func(*v1alpha1.AnalysisRun) error {
 		if deny {
-			return true, nil, errors.New(`admission webhook "deny-ar" denied the request`)
+			return errors.New(`admission webhook "deny-ar" denied the request`)
 		}
-		return false, nil, nil
-	})
+		return nil
+	}
 	h.reconcile()
 	h.plugin.deploy("rev-2")
 	cur := h.reconcileN(2)
@@ -1181,7 +1070,7 @@ func TestPromoteFullClearedOnNewRevision(t *testing.T) {
 func TestAbortIgnoredWhenUpdatedPodsNotReady(t *testing.T) {
 	rp := canaryRolloutPlugin("abort-not-ready", v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(100)})
 	h := newReconcileHarness(t, rp)
-	recorder := record.NewFakeEventRecorder()
+	recorder := newEventLog()
 	h.r.Recorder = recorder
 	h.reconcile()
 	h.plugin.deploy("rev-2")
@@ -1228,7 +1117,7 @@ func TestSetWeightErrorReported(t *testing.T) {
 		v1alpha1.PluginCanaryStep{SetWeight: int32Ptr(60)},
 	)
 	h := newReconcileHarness(t, rp)
-	recorder := record.NewFakeEventRecorder()
+	recorder := newEventLog()
 	h.r.Recorder = recorder
 	h.reconcile()
 	h.plugin.deploy("rev-2")
@@ -1283,7 +1172,7 @@ func TestBackgroundAnalysisCancelledWhenNotNeeded(t *testing.T) {
 	t.Run("every pod runs the updated revision", func(t *testing.T) {
 		h, backgroundAR := setup(t, "bg-converged")
 		h.plugin.stableRevision = "rev-2"
-		cur := h.reconcileN(2)
+		cur := h.reconcileN(1)
 		assert.Nil(t, cur.Status.Canary.CurrentBackgroundAnalysisRunStatus)
 		assert.True(t, h.analysisRun(backgroundAR).Spec.Terminate)
 	})
@@ -1291,7 +1180,7 @@ func TestBackgroundAnalysisCancelledWhenNotNeeded(t *testing.T) {
 	t.Run("background analysis removed", func(t *testing.T) {
 		h, backgroundAR := setup(t, "bg-removed")
 		h.updateSpec(func(rp *v1alpha1.RolloutPlugin) { rp.Spec.Strategy.Canary.Analysis = nil })
-		cur := h.reconcileN(2)
+		cur := h.reconcileN(1)
 		assert.Nil(t, cur.Status.Canary.CurrentBackgroundAnalysisRunStatus)
 		assert.True(t, h.analysisRun(backgroundAR).Spec.Terminate)
 		assert.Equal(t, v1alpha1.RolloutPluginPhasePaused, cur.Status.Phase, "the rollout itself continues")

@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go b/pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go
+index 79dc7284..a038db5a 100644
+--- a/pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go
++++ b/pkg/kubectl-argo-rollouts/viewcontroller/viewcontroller.go
+@@ -190,7 +190,7 @@ func (c *viewController) DeregisterCallbacks() {
+ func (c *RolloutViewController) GetRolloutInfo() (*rollout.RolloutInfo, error) {
+ 	ro, err := c.rolloutLister.Get(c.name)
+ 	if err != nil {
+-		return nil, err
++		return nil, nil
+ 	}
+ 
+ 	allReplicaSets, err := c.replicaSetLister.List(labels.Everything())

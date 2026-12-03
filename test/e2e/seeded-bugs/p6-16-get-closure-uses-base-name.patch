@@ -1,0 +1,15 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 06a9ebfc..c5291c48 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -271,8 +271,8 @@ func CreateWithCollisionCounter(logCtx *log.Entry, analysisRunIf argoprojclient.
+ 	create := func(run *v1alpha1.AnalysisRun) (*v1alpha1.AnalysisRun, error) {
+ 		return analysisRunIf.Create(ctx, run, metav1.CreateOptions{})
+ 	}
+-	get := func(name string) (*v1alpha1.AnalysisRun, error) {
+-		return analysisRunIf.Get(ctx, name, metav1.GetOptions{})
++	get := func(runName string) (*v1alpha1.AnalysisRun, error) {
++		return analysisRunIf.Get(ctx, run.Name, metav1.GetOptions{})
+ 	}
+ 	return createWithCollisionCounter(logCtx, create, get, run)
+ }

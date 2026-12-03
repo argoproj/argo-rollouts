@@ -1,0 +1,13 @@
+diff --git a/rollout/service.go b/rollout/service.go
+index fb248cf6..9af044dc 100644
+--- a/rollout/service.go
++++ b/rollout/service.go
+@@ -60,7 +60,7 @@ func (c rolloutContext) switchServiceSelector(service *corev1.Service, newRollou
+ 	}
+ 	_, hasManagedRollout := serviceutil.HasManagedByAnnotation(service)
+ 	oldPodHash, ok := service.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]
+-	if ok && oldPodHash == newRolloutUniqueLabelValue && hasManagedRollout {
++	if ok && oldPodHash == newRolloutUniqueLabelValue && (hasManagedRollout || true) {
+ 		return nil
+ 	}
+ 	patch := generatePatch(service, newRolloutUniqueLabelValue, r)

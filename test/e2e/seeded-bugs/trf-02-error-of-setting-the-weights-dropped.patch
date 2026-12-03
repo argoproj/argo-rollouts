@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/traefik/traefik.go b/rollout/trafficrouting/traefik/traefik.go
+index 9265e191..e1cf46fa 100644
+--- a/rollout/trafficrouting/traefik/traefik.go
++++ b/rollout/trafficrouting/traefik/traefik.go
+@@ -94,7 +94,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
+ 	if err != nil {
+ 		return err
+ 	}
+-	err = setServiceWeights(traefikService, rollout, desiredWeight)
++	setServiceWeights(traefikService, rollout, desiredWeight)
+ 	if err != nil {
+ 		return err
+ 	}

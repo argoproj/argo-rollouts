@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+index 4b4ec6b3..2c513d0f 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
++++ b/pkg/kubectl-argo-rollouts/cmd/list/list_experiments.go
+@@ -94,7 +94,7 @@ func (o *ListOptions) PrintExperimentTable(expList *v1alpha1.ExperimentList) err
+ 				dur = duration.HumanDuration(expDuration)
+ 				if !exp.Status.Phase.Completed() && exp.Status.AvailableAt != nil {
+ 					if _, timeRemaining := experimentutil.PassedDurations(&exp); timeRemaining > 0 {
+-						remaining = duration.HumanDuration(timeRemaining)
++						remaining = duration.HumanDuration(expDuration)
+ 					}
+ 				}
+ 			}

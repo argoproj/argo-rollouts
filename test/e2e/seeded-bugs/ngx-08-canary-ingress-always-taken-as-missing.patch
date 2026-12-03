@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/nginx/nginx.go b/rollout/trafficrouting/nginx/nginx.go
+index 53eb9ff7..c74d9afe 100644
+--- a/rollout/trafficrouting/nginx/nginx.go
++++ b/rollout/trafficrouting/nginx/nginx.go
+@@ -278,7 +278,7 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
+ 		// Check if canary ingress exists (from lister which has a cache), determines whether we later call Create() or Update()
+ 		canaryIngress, err := r.cfg.IngressWrapper.GetCached(r.cfg.Rollout.Namespace, canaryIngressName)
+ 
+-		canaryIngressExists := true
++		canaryIngressExists := false
+ 		if err != nil {
+ 			if !k8serrors.IsNotFound(err) {
+ 				// An error other than "not found" occurred

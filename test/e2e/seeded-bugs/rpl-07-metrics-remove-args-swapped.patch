@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..d2d8fc30 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -283,7 +283,7 @@ func (r *RolloutPluginReconciler) Reconcile(ctx context.Context, req ctrl.Reques
+ 		if apierrors.IsNotFound(err) {
+ 			r.getVersionTracker().Forget(key)
+ 			if r.MetricsServer != nil {
+-				r.MetricsServer.Remove(req.Namespace, req.Name, logutil.RolloutPluginKey)
++				r.MetricsServer.Remove(req.Name, req.Namespace, logutil.RolloutPluginKey)
+ 			}
+ 		}
+ 		return ctrl.Result{}, client.IgnoreNotFound(err)

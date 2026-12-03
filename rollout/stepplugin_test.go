@@ -16,7 +16,6 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/rollout/steps/plugin/mocks"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
-	"github.com/argoproj/argo-rollouts/utils/record"
 )
 
 func newStepPluginRollout() *v1alpha1.Rollout {
@@ -57,7 +56,7 @@ func Test_stepPluginContext_reconcile_ReconciliationError(t *testing.T) {
 		reconcilerBase: reconcilerBase{
 			enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 			enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-			recorder:            record.NewFakeEventRecorder(),
+			recorder:            &eventLog{},
 		},
 		pauseContext: &pauseContext{
 			rollout: r,
@@ -99,7 +98,7 @@ func Test_stepPluginContext_reconcile_SuccessfulReconciliation(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,
@@ -189,7 +188,7 @@ func Test_stepPluginContext_reconcile_RunningReconciliation(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) {},
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,
@@ -268,7 +267,7 @@ func Test_stepPluginContext_reconcile_FailedReconciliation(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,
@@ -335,7 +334,7 @@ func Test_stepPluginContext_reconcile_FullyPromoted(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,
@@ -483,7 +482,7 @@ func Test_stepPluginContext_reconcile_Aborted(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,
@@ -665,7 +664,7 @@ func Test_stepPluginContext_reconcile_Retry_After_Abort(t *testing.T) {
 			reconcilerBase: reconcilerBase{
 				enqueueRollout:      func(obj any) { t.Error("enqueueRollout should not be called") },
 				enqueueRolloutAfter: func(obj any, duration time.Duration) { t.Error("enqueueRolloutAfter should not be called") },
-				recorder:            record.NewFakeEventRecorder(),
+				recorder:            &eventLog{},
 			},
 			pauseContext: &pauseContext{
 				rollout: r,

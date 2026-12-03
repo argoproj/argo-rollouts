@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index ee03f305..83868005 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -102,7 +102,7 @@ func (c *Controller) getReplicaSetsForRollouts(r *v1alpha1.Rollout) ([]*appsv1.R
+ 	}
+ 	// Create a copy of the object in the informer since Rollout may modify them during the reconciliation
+ 	for i := range rsList {
+-		rsList[i] = rsList[i].DeepCopy()
++		_ = rsList[i]
+ 	}
+ 	return rsList, nil
+ }

@@ -9,14 +9,54 @@ on:
     branches:
       - 'master'
       - 'release-*'
+  # The inputs only affect the e2e job. They exist to measure the e2e tests:
+  # how long they take at a given parallelism, how often they fail, and which
+  # tests catch a deliberately broken controller.
   workflow_dispatch:
+    inputs:
+      e2e_parallel:
+        description: 'go test -parallel for the e2e tests. A comma-separated list runs one configuration per value.'
+        default: '8'
+      e2e_test_options:
+        description: 'Extra go test flags for the e2e tests, for example: -run TestCanary'
+        default: ''
+      e2e_repeat:
+        description: 'How many times each e2e job runs the tests, one run after another'
+        default: '1'
+      e2e_jobs:
+        description: 'Identical e2e jobs per configuration, to collect more samples'
+        default: '1'
+      e2e_rerun_fails:
+        description: 'How many times a failed e2e test is rerun. 0 turns reruns off.'
+        default: '2'
+      e2e_kubernetes:
+        description: 'Kubernetes versions to run the e2e tests on'
+        type: choice
+        options: ['all', 'latest']
+        default: 'all'
+      e2e_controller:
+        description: 'default runs the controller inside the e2e test binary, except on the one Kubernetes version that is set to external below, and except with e2e_tests_ref, where every job is external. inprocess and external do the one or the other in every job; external starts the controller as a process of its own. off runs the e2e tests with no controller: every test that needs one must fail'
+        type: choice
+        options: ['default', 'inprocess', 'external', 'off']
+        default: 'default'
+      e2e_tests_ref:
+        description: 'Commit whose e2e tests and fixtures to run, against the controller and seeded bugs of this ref. Empty runs the tests of this ref.'
+        default: ''
+      e2e_wait_timeout:
+        description: 'Seconds an e2e test waits for a condition'
+        default: '90'
+      e2e_seeded_bugs:
+        description: 'none, all, or a comma-separated list of patches under test/e2e/seeded-bugs to apply to the controller'
+        default: 'none'
 
 env:
   # Golang version to use across CI steps
   GOLANG_VERSION: '1.26.10'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Manually dispatched runs do not cancel each other: several are started on
+  # the same branch to compare configurations.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -26,7 +66,8 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      backend: ${{ steps.filter.outputs.backend_any_changed }}
+      # A manual dispatch always runs the backend jobs.
+      backend: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.backend_any_changed }}
       frontend: ${{ steps.filter.outputs.frontend_any_changed }}
     steps:
       - uses: actions/checkout@v7
@@ -95,6 +136,89 @@ jobs:
           name: coverage-output-unit
           path: coverage-output-unit
 
+  # Checks that the e2e tests are still the tests upstream had before they were
+  # converted from testify suites: none lost, and no body changed without a
+  # reason recorded in test/e2e/body-exceptions.yaml. And that no unit test of
+  # a package that is moved off the fake clientset disappears without a row in
+  # test/migration-ledger.yaml. Delete this job, and hack/testmigration with
+  # it, once the migration has been reviewed and merged.
+  test-migration:
+    name: Check the e2e test migration
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    env:
+      # The upstream commit the tests of this branch are compared with: the
+      # tip of upstream master that was last merged into it. The conversion
+      # started from b8d4cc3e.
+      BASELINE: c31a846d748f5fe9d933ab5cf753aa21817b56a0
+    steps:
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: ${{ env.GOLANG_VERSION }}
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Every baseline test still exists
+        run: go run ./hack/testmigration inventory-diff -base "$BASELINE"
+      - name: No test body changed without a recorded reason
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE"
+      # The unit tests of analysis/ kept their names when their fixture lost
+      # its fake clientset; the bodies that had to change are listed.
+      - name: No unit test body of analysis/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir analysis -renames ""
+          -exceptions test/migration-reports/analysis/body-exceptions.yaml
+      - name: No unit test body of service/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir service -renames ""
+          -exceptions test/migration-reports/service/body-exceptions.yaml
+      - name: No unit test body of ingress/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir ingress -renames "" -exceptions ""
+      # The comparison is with upstream: the tests of controller/ that were
+      # written on this branch are not in it. It takes in controller/metrics.
+      - name: No upstream unit test body of controller/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir controller -renames "" -exceptions ""
+      # Under rollout/ this compares what is at the baseline and still there:
+      # the unit tests of the rollout package that stay, and the tests of the
+      # traffic routers below it, which are not touched yet.
+      - name: No unit test body under rollout/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir rollout -renames ""
+          -exceptions test/migration-reports/rollout/body-exceptions.yaml
+      # The unit tests of the kubectl plugin that stay: 38 of them lost the
+      # fake clientsets they never used, and are listed.
+      - name: No unit test body of the kubectl plugin changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir pkg/kubectl-argo-rollouts -renames ""
+          -exceptions test/migration-reports/kubectl-plugin/body-exceptions.yaml
+      # The unit tests under utils/, metricproviders/ and server/ that stay:
+      # those that lost a fake they did not need are listed.
+      - name: No unit test body under utils/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir utils -renames ""
+          -exceptions test/migration-reports/utils/body-exceptions.yaml
+      - name: No unit test body under metricproviders/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir metricproviders -renames ""
+          -exceptions test/migration-reports/metricproviders/body-exceptions.yaml
+      - name: No unit test body of server/ changed
+        run: go run ./hack/testmigration bodydiff -base "$BASELINE" -dir server -renames "" -exceptions ""
+      # The unit tests of the RolloutPlugin controller and of its built-in
+      # StatefulSet plugin that stay: those whose body had to change when the
+      # fake clients went are listed.
+      - name: No unit test body under rolloutplugin/ changed without a recorded reason
+        run: >-
+          go run ./hack/testmigration bodydiff -base "$BASELINE" -dir rolloutplugin -renames ""
+          -exceptions test/migration-reports/rolloutplugin/body-exceptions.yaml
+      # For the packages whose unit tests are being replaced: every test the
+      # package had has a row in test/migration-ledger.yaml that says what
+      # asserts its behaviour now, or why nothing does, and the tests the rows
+      # name exist.
+      - name: Every replaced unit test has a row in the ledger
+        run: go run ./hack/testmigration ledger-check -base "$BASELINE"
+
   test-ui:
     name: Run UI unit tests
     needs: [changes]
@@ -123,26 +247,46 @@ jobs:
         working-directory: ui
         run: pnpm test
 
+  # Builds the matrix of the e2e job. By default that is one job per Kubernetes
+  # version; a manual dispatch can add parallelism levels, repeated jobs and
+  # seeded bugs. See hack/e2e-matrix.sh.
+  e2e-plan:
+    name: Plan end-to-end jobs
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        env:
+          # The tests run the controller inside the test binary. One version
+          # starts the controller binary instead, so that its own start-up
+          # and leader election are still part of an e2e run.
+          VERSIONS: >-
+            [
+              {"version": "1.34", "k3s_version": "1.34.4+k3s1", "latest": false, "controller": "external"},
+              {"version": "1.35", "k3s_version": "1.35.1+k3s1", "latest": false},
+              {"version": "1.36", "k3s_version": "1.36.4+k3s1", "latest": false},
+              {"version": "1.37", "k3s_version": "1.37.0+k3s1", "latest": true}
+            ]
+          KUBERNETES: ${{ inputs.e2e_kubernetes || 'all' }}
+          PARALLEL: ${{ inputs.e2e_parallel || '8' }}
+          JOBS: ${{ inputs.e2e_jobs || '1' }}
+          BUGS: ${{ inputs.e2e_seeded_bugs || 'none' }}
+          # The tests of an earlier commit (e2e_tests_ref) may not start a
+          # controller themselves: give them a separate one unless told
+          # otherwise.
+          CONTROLLER: ${{ inputs.e2e_controller != 'default' && inputs.e2e_controller || (inputs.e2e_tests_ref != '' && 'external' || '') }}
+        run: echo "matrix=$(./hack/e2e-matrix.sh)" >> "$GITHUB_OUTPUT"
+
   test-e2e:
-    needs: [changes]
+    needs: [changes, e2e-plan]
     if: needs.changes.outputs.backend == 'true'
     strategy:
       fail-fast: false
       matrix:
-        kubernetes:
-          - version: '1.34'
-            k3s_version: '1.34.4+k3s1'
-            latest: false
-          - version: '1.35'
-            k3s_version: '1.35.1+k3s1'
-            latest: false
-          - version: '1.36'
-            k3s_version: '1.36.4+k3s1'
-            latest: false
-          - version: '1.37'
-            k3s_version: '1.37.0+k3s1'
-            latest: true
-    name: Run end-to-end tests (${{ matrix.kubernetes.version }}, ${{ matrix.kubernetes.latest }})
+        kubernetes: ${{ fromJSON(needs.e2e-plan.outputs.matrix) }}
+    name: Run end-to-end tests (${{ matrix.kubernetes.version }}, ${{ matrix.kubernetes.latest }}${{ matrix.kubernetes.label }})
     runs-on: ubuntu-latest
     steps:
       - name: Set up Go
@@ -150,9 +294,26 @@ jobs:
         with:
           go-version: '1.26.10'
       - uses: actions/checkout@v7
+      - name: Use the e2e tests of another commit
+        if: ${{ inputs.e2e_tests_ref != '' }}
+        env:
+          TESTS_REF: ${{ inputs.e2e_tests_ref }}
+        run: |
+          # Takes test/e2e and test/fixtures from TESTS_REF and keeps everything
+          # else, including the seeded bugs, from the checked-out ref. This is how
+          # a "before" result is taken for tests that have since been converted.
+          git fetch --depth 1 origin "$TESTS_REF"
+          cp -r test/e2e/seeded-bugs "$RUNNER_TEMP/seeded-bugs"
+          rm -rf test/e2e test/fixtures
+          git checkout FETCH_HEAD -- test/e2e test/fixtures
+          rm -rf test/e2e/seeded-bugs
+          cp -r "$RUNNER_TEMP/seeded-bugs" test/e2e/seeded-bugs
+          git status --short
       - name: Setup k3s
         env:
           INSTALL_K3S_VERSION: v${{ matrix.kubernetes.k3s_version }}
+          # A node takes 110 pods by default, which parallel e2e tests exceed.
+          INSTALL_K3S_EXEC: --kubelet-arg=max-pods=250
         run: |
           curl -sfL https://get.k3s.io | sh -
           sudo mkdir ~/.kube
@@ -173,27 +334,55 @@ jobs:
           # --server-side bypasses the 262KB annotation limit for large CRDs with field descriptions
           kubectl apply --server-side --force-conflicts -k  manifests/crds
           kubectl apply --server-side --force-conflicts -f  test/e2e/crds
-      - name: Build e2e plugin binaries
+      - name: Apply seeded bug
+        if: ${{ matrix.kubernetes.bug != '' }}
+        env:
+          BUG: ${{ matrix.kubernetes.bug }}
+        run: git apply --verbose "test/e2e/seeded-bugs/$BUG.patch"
+      - name: Pull the images the tests use
         run: |
-          # Both ConfigMap entries below reference file://plugin-bin/... locations. The
-          # controller downloads/copies (step plugins) or spawns (external resource plugins)
-          # these at startup and fails fatally if the binary is missing — mirrors setup-e2e.
-          rm -rf plugin-bin
-          go build -gcflags="all=-N -l" -o plugin-bin/e2e-step-plugin test/cmd/step-plugin-e2e/main.go
-          go build -gcflags="all=-N -l" -o plugin-bin/e2e-resource-plugin test/cmd/resource-plugin-e2e/main.go
-      - name: Install ConfigMaps
+          # Pulled up front so that image pulls are not part of any test's timing.
+          for image in nginx:1.19-alpine alpine:3.8 argoproj/rollouts-demo:blue argoproj/rollouts-demo:green argoproj/rollouts-demo:red argoproj/rollouts-demo:yellow; do
+            sudo k3s crictl pull "$image" || echo "::warning::could not pre-pull $image"
+          done
+      - name: Set up the e2e plugins
         run: |
-          # Seeds argo-rollouts-config with plugin entries (step-plugin, then resourcePlugins
-          # merged in). Without this, the controller reads an empty ConfigMap at startup
-          # and never registers the built-in statefulset plugin
-          kubectl apply -n argo-rollouts -f test/e2e/step-plugin/argo-rollouts-config.yaml
-          kubectl patch configmap argo-rollouts-config -n argo-rollouts --type merge --patch-file test/e2e/rolloutplugin/argo-rollouts-config.yaml
+          # Builds the e2e step plugin and the e2e resource plugin, installs the
+          # RolloutPlugin CRD and applies the controller ConfigMap that points at
+          # the plugins (and enables the built-in StatefulSet plugin). The
+          # controller reads them when it starts.
+          make setup-e2e E2E_K8S_CONTEXT="$(kubectl config current-context)"
       - name: Start controller
-        run: make start-e2e 2>&1 | sed -r "s/[[:cntrl:]]\[[0-9]{1,3}m//g" > /tmp/e2e-controller.log &
-      - name: Run e2e tests
+        if: ${{ matrix.kubernetes.controller == 'external' }}
         run: |
-          make test-e2e
+          make start-e2e 2>&1 | sed -r "s/[[:cntrl:]]\[[0-9]{1,3}m//g" > /tmp/e2e-controller.log &
+          # Wait until it serves /healthz, so that building it is not part of any test's timing.
+          timeout 600 bash -c 'until curl -sf http://localhost:8080/healthz >/dev/null; do sleep 2; done'
+      - name: Run e2e tests
+        env:
+          E2E_PARALLEL: ${{ matrix.kubernetes.parallel }}
+          E2E_TEST_OPTIONS: ${{ inputs.e2e_test_options }}
+          E2E_RERUN_FAILS: ${{ inputs.e2e_rerun_fails || '2' }}
+          E2E_WAIT_TIMEOUT: ${{ inputs.e2e_wait_timeout || '90' }}
+          E2E_REPEAT: ${{ inputs.e2e_repeat || '1' }}
+          E2E_CONTROLLER: ${{ matrix.kubernetes.controller }}
+          # For a controller inside the test binary: where it logs, and that
+          # the test binary records its coverage.
+          E2E_CONTROLLER_LOG: /tmp/e2e-controller.log
+          E2E_COVERAGE: ${{ matrix.kubernetes.controller == 'inprocess' && 'true' || 'false' }}
+        run: ./hack/run-e2e.sh
         if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.debug_enabled == 'true') }}
+      - name: Check for unexpected skips
+        # A test that skips looks like a test that passes. Every skip has to be
+        # listed, with its reason, in test/e2e/expected-skips.txt. The list uses
+        # the current test names, so the check is not run on the tests of an
+        # earlier commit.
+        if: ${{ !cancelled() && inputs.e2e_tests_ref == '' && hashFiles('junit-e2e-test.xml') != '' }}
+        env:
+          # The tests that need the controller inside the test binary skip
+          # when it is not there.
+          EXPECTED_SKIPS: test/e2e/expected-skips.txt${{ matrix.kubernetes.controller != 'inprocess' && ',test/e2e/expected-skips-external.txt' || '' }}
+        run: go run ./hack/testmigration skips -junit junit-e2e-test.xml -expected-skips "$EXPECTED_SKIPS"
       - name: Stop e2e tests controller
         run: |
           pgrep -f go-build -a
@@ -201,7 +390,7 @@ jobs:
           sleep 5
           echo "done stopping process"
           ls -lah coverage-output-e2e/
-        if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.debug_enabled == 'true' && matrix.kubernetes.latest)}}
+        if: ${{ matrix.kubernetes.controller == 'external' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.debug_enabled == 'true' && matrix.kubernetes.latest)}}
       - name: Output Rerun Overview
         run: |
           [[ -f rerunreport.txt ]] && cat rerunreport.txt || echo "No rerun report found"
@@ -209,13 +398,16 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: E2E Test Results (k8s ${{ matrix.kubernetes.version }})
+          name: E2E Test Results (k8s ${{ matrix.kubernetes.version }}${{ matrix.kubernetes.label }})
           path: |
             junit-e2e-test.xml
+            junit-e2e-run-*.xml
+            e2e-timings.txt
+            rerunreport.txt
       - name: Upload e2e-controller logs
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-controller-k8s-${{ matrix.kubernetes.version }}.log
+          name: e2e-controller-k8s-${{ matrix.kubernetes.version }}${{ matrix.kubernetes.label }}.log
           path: /tmp/e2e-controller.log
         if: ${{ always() }}
       - name: Upload code coverage artifacts
@@ -223,7 +415,7 @@ jobs:
         with:
           name: coverage-output-e2e
           path: coverage-output-e2e
-        if: ${{ matrix.kubernetes.latest }}
+        if: ${{ matrix.kubernetes.latest && matrix.kubernetes.label == '' }}
 
   # workaround for status checks -- check this one job instead of each individual E2E job in the matrix
   # this allows us to skip the entire matrix when it doesn't need to run while still having accurate status checks
@@ -255,7 +447,8 @@ jobs:
       - changes
       - test-unit
       - test-e2e
-    if: needs.changes.outputs.backend == 'true'
+    # A manual dispatch measures the e2e tests and may not produce coverage.
+    if: needs.changes.outputs.backend == 'true' && github.event_name != 'workflow_dispatch'
     steps:
       - name: Set up Go
         uses: actions/setup-go@v7.1.0

@@ -317,21 +317,9 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
 		}
 
 		// Canary Ingress already exists, apply a patch if needed
-
-		// Only modify canaryIngress if it is controlled by this Rollout
-		if !metav1.IsControlledBy(canaryIngress.GetObjectMeta(), r.cfg.Rollout) {
-			r.log.WithField(logutil.IngressKey, canaryIngressName).Error("canary ingress controlled by different object")
-			return fmt.Errorf("canary ingress `%s` controlled by different object", canaryIngressName)
-		}
-
-		// Make patches
-		desiredCanaryIngress.SetAnnotations(getDesiredAnnotations(canaryIngress, desiredCanaryIngress))
-		patch, modified, err := ingressutil.BuildIngressPatch(canaryIngress.Mode(), canaryIngress,
-			desiredCanaryIngress, ingressutil.WithAnnotations(), ingressutil.WithLabels(), ingressutil.WithSpec())
-
+		patch, modified, err := r.canaryIngressPatch(canaryIngressName, canaryIngress, desiredCanaryIngress)
 		if err != nil {
-			r.log.WithField(logutil.IngressKey, canaryIngressName).WithField("err", err.Error()).Error("error constructing canary ingress patch")
-			return fmt.Errorf("error constructing canary ingress patch for `%s`: %v", canaryIngressName, err)
+			return err
 		}
 		if !modified {
 			r.log.WithField(logutil.IngressKey, canaryIngressName).Info("No changes to canary ingress - skipping patch")
@@ -350,6 +338,30 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
 	}
 
 	return nil
+}
+
+// canaryIngressPatch works out what SetWeight sends for a canary Ingress that exists, from the Ingress as it was
+// read and the one the Rollout wants: the merge patch that makes its annotations, its labels and its spec those
+// of the wanted one, where an annotation it has and the wanted one lacks stays. modified says whether there is
+// anything to send. A canary Ingress that the Rollout does not control is an error. It reads the Rollout and
+// the two Ingresses, and puts the annotations that stay into desiredCanaryIngress.
+func (r *Reconciler) canaryIngressPatch(canaryIngressName string, canaryIngress, desiredCanaryIngress *ingressutil.Ingress) ([]byte, bool, error) {
+	// Only modify canaryIngress if it is controlled by this Rollout
+	if !metav1.IsControlledBy(canaryIngress.GetObjectMeta(), r.cfg.Rollout) {
+		r.log.WithField(logutil.IngressKey, canaryIngressName).Error("canary ingress controlled by different object")
+		return nil, false, fmt.Errorf("canary ingress `%s` controlled by different object", canaryIngressName)
+	}
+
+	// Make patches
+	desiredCanaryIngress.SetAnnotations(getDesiredAnnotations(canaryIngress, desiredCanaryIngress))
+	patch, modified, err := ingressutil.BuildIngressPatch(canaryIngress.Mode(), canaryIngress,
+		desiredCanaryIngress, ingressutil.WithAnnotations(), ingressutil.WithLabels(), ingressutil.WithSpec())
+
+	if err != nil {
+		r.log.WithField(logutil.IngressKey, canaryIngressName).WithField("err", err.Error()).Error("error constructing canary ingress patch")
+		return nil, false, fmt.Errorf("error constructing canary ingress patch for `%s`: %v", canaryIngressName, err)
+	}
+	return patch, modified, nil
 }
 
 func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) error {

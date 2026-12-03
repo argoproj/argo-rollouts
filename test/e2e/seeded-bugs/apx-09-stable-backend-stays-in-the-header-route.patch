@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..b8a32ae9 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -356,7 +356,7 @@ func removeBackend(route any, backendName string, backends []any) error {
+ 			result = append(result, backend)
+ 		}
+ 	}
+-	return unstructured.SetNestedSlice(typedRoute, result, "backends")
++	return unstructured.SetNestedSlice(typedRoute, backends, "backends")
+ }
+ 
+ func processRulePriority(route any) error {

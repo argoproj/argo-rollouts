@@ -10,6 +10,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	wavefrontapi "github.com/spaceapegames/go-wavefront"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -194,10 +195,16 @@ func NewWavefrontProvider(api WavefrontClientAPI, logCtx log.Entry) *Provider {
 	}
 }
 
+// getSecret reads the Secret of the API tokens. It is a variable so that a
+// unit test can answer the read itself and see which Secret is asked for.
+var getSecret = func(kubeclientset kubernetes.Interface, namespace, name string) (*corev1.Secret, error) {
+	return kubeclientset.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+}
+
 // NewWavefrontAPI generates a Wavefront API client from the metric configuration
 func NewWavefrontAPI(metric v1alpha1.Metric, kubeclientset kubernetes.Interface) (WavefrontClientAPI, error) {
 	ns := defaults.Namespace()
-	secret, err := kubeclientset.CoreV1().Secrets(ns).Get(context.TODO(), WavefrontTokensSecretName, metav1.GetOptions{})
+	secret, err := getSecret(kubeclientset, ns, WavefrontTokensSecretName)
 	if err != nil {
 		return nil, err
 	}

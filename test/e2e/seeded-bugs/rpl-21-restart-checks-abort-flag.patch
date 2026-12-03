@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..5d4c69b4 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -1284,7 +1284,7 @@ func pausedHoldMessage(rolloutPlugin *v1alpha1.RolloutPlugin, newStatus *v1alpha
+ func (r *RolloutPluginReconciler) processRestart(ctx context.Context, rolloutPlugin *v1alpha1.RolloutPlugin, newStatus *v1alpha1.RolloutPluginStatus, plugin ResourcePlugin, logCtx *log.Entry) (ctrl.Result, error) {
+ 	logCtx.WithFields(log.Fields{"attempt": newStatus.RestartCount + 1}).Info("Processing rollout restart from step 0")
+ 
+-	if !newStatus.Aborted {
++	if !newStatus.Abort {
+ 		logCtx.WithFields(log.Fields{
+ 			"phase":   newStatus.Phase,
+ 			"aborted": newStatus.Aborted,

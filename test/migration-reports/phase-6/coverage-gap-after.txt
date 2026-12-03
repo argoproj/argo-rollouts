@@ -1,0 +1,35 @@
+metricproviders/job
+the old tests execute 48 blocks (95 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+server
+the old tests execute 5 blocks (9 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/analysis
+the old tests execute 20 blocks (34 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/apisix
+the old tests execute 5 blocks (10 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/aws
+the old tests execute 17 blocks (27 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/experiment
+the old tests execute 1 blocks (3 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/ingress
+utils/ingress/wrapper.go
+  394-395   1 stmt  Test_IngressWrapPatch
+  409-411   2 stmt  Test_IngressWrapPatch
+  411-413   1 stmt  Test_IngressWrapPatch
+  414       1 stmt  Test_IngressWrapPatch
+  421-422   1 stmt  Test_IngressWrapUpdate
+  436-438   2 stmt  Test_IngressWrapUpdate
+  438-440   1 stmt  Test_IngressWrapUpdate
+  441       1 stmt  Test_IngressWrapUpdate
+  447-448   1 stmt  Test_IngressWrapGet
+  462-464   2 stmt  Test_IngressWrapGet
+  464-466   1 stmt  Test_IngressWrapGet
+  467       1 stmt  Test_IngressWrapGet
+  500-501   1 stmt  Test_IngressWrapCreate
+  515-517   2 stmt  Test_IngressWrapCreate
+  517-519   1 stmt  Test_IngressWrapCreate
+  520       1 stmt  Test_IngressWrapCreate
+the old tests execute 55 blocks (65 statements); 16 blocks (20 statements) of those are executed by none of the new profiles
+utils/istio
+the old tests execute 19 blocks (27 statements); 0 blocks (0 statements) of those are executed by none of the new profiles
+utils/replicaset
+the old tests execute 6 blocks (9 statements); 0 blocks (0 statements) of those are executed by none of the new profiles

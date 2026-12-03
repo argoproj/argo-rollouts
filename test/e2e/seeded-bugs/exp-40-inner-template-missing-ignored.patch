@@ -1,0 +1,12 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..096d7696 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -791,6 +791,7 @@ func (ec *experimentContext) getAnalysisTemplatesFromRefs(templateRefs *[]v1alph
+ 			if err != nil {
+ 				if k8serrors.IsNotFound(err) {
+ 					ec.log.Warnf("AnalysisTemplate '%s' not found", templateRef.TemplateName)
++					continue
+ 				}
+ 				return nil, nil, err
+ 			}

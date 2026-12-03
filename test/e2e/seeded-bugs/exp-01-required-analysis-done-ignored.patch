@@ -1,0 +1,13 @@
+diff --git a/experiments/experiment.go b/experiments/experiment.go
+index b3981874..2a9a249e 100644
+--- a/experiments/experiment.go
++++ b/experiments/experiment.go
+@@ -587,7 +587,7 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
+ 				// We will now fail the experiment.
+ 				ec.newStatus.Phase = analysesStatus
+ 				ec.newStatus.Message = analysesMessage
+-			} else if experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, ec.newStatus) {
++			} else if false {
+ 				// All the required analysis runs have completed successfully so we can conclude the experiment
+ 				// successfully.
+ 				ec.newStatus.Phase = analysesStatus

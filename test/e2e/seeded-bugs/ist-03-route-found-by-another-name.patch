@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..a116f374 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1054,7 +1054,7 @@ func getHttpRouteIndexesToPatch(routeNames []string, httpRoutes []VirtualService
+ 
+ func searchHttpRoute(routeName string, httpRoutes []VirtualServiceHTTPRoute) int {
+ 	for i, route := range httpRoutes {
+-		if route.Name == routeName {
++		if route.Name != routeName {
+ 			return i
+ 		}
+ 	}

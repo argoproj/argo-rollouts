@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..82918af5 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -282,7 +282,7 @@ func (c *rolloutContext) prePromotionAnalysisRunAction() analysisRunAction {
+ 		return keepAnalysisRun
+ 	}
+ 
+-	if needsNewAnalysisRun(currentAr, c.rollout) {
++	if !needsNewAnalysisRun(currentAr, c.rollout) {
+ 		return startAnalysisRun
+ 	}
+ 	return keepAnalysisRun

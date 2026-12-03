@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/pause.go b/rolloutplugin/pause.go
+index 8355a0e4..3db385bb 100644
+--- a/rolloutplugin/pause.go
++++ b/rolloutplugin/pause.go
+@@ -57,7 +57,7 @@ func (pCtx *pauseContext) CalculatePauseConditions(newStatus *v1alpha1.RolloutPl
+ 	pauseAlreadyExists := map[v1alpha1.PauseReason]bool{}
+ 	newPauseConditions := []v1alpha1.PauseCondition{}
+ 	for _, cond := range existingConditions {
+-		if remove := statusToRemove[cond.Reason]; !remove {
++		if remove := statusToRemove[cond.Reason]; remove {
+ 			newPauseConditions = append(newPauseConditions, cond)
+ 		}
+ 		pauseAlreadyExists[cond.Reason] = true

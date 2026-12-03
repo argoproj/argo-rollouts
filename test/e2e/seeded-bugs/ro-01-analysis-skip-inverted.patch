@@ -1,0 +1,13 @@
+diff --git a/rollout/analysis.go b/rollout/analysis.go
+index 425f4e42..6a7f3c55 100644
+--- a/rollout/analysis.go
++++ b/rollout/analysis.go
+@@ -104,7 +104,7 @@ func (c *rolloutContext) skipsAnalysis() bool {
+ 
+ func (c *rolloutContext) reconcileAnalysisRuns() error {
+ 	newCurrentAnalysisRuns := analysisutil.CurrentAnalysisRuns{}
+-	if c.skipsAnalysis() {
++	if !c.skipsAnalysis() {
+ 		err := c.cancelAnalysisRuns(c.currentArs.ToArray())
+ 		if err != nil {
+ 			return err

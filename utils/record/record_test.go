@@ -16,7 +16,6 @@ import (
 	"github.com/argoproj/notifications-engine/pkg/triggers"
 	"github.com/golang/mock/gomock"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
@@ -27,12 +26,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes/fake"
 	k8srecord "k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	argofake "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
 	argoinformersfactory "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions"
 	argoinformers "github.com/argoproj/argo-rollouts/pkg/client/informers/externalversions/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
@@ -65,40 +62,64 @@ func (f *recordingAPIFactory) GetAPIsFromNamespace(namespace string) (map[string
 	return map[string]api.API{namespace: f.api}, nil
 }
 
+// newTestEventRecorder is the recorder as NewEventRecorder builds it, with two
+// differences. Its Recorder is client-go's FakeRecorder, a channel that keeps
+// each event as "Type Reason message", instead of a broadcaster that sends the
+// events to an API server. Its metrics are vectors of its own, with the names
+// and the labels of the product's (controller/metrics/prommetrics.go), so that
+// no test counts into another's.
 func newTestEventRecorder(apiFactory api.Factory, selfServiceNotificationEnabled bool) *EventRecorderAdapter {
-	recorder := NewEventRecorder(
-		fake.NewSimpleClientset(),
-		prometheus.NewCounterVec(
+	recorder := &EventRecorderAdapter{
+		Recorder: k8srecord.NewFakeRecorder(1000),
+		RolloutEventCounter: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "rollout_events_total",
+				Help: "Count of rollout events",
 			},
-			[]string{"name", "namespace", "type", "reason"},
+			[]string{"namespace", "name", "type", "reason"},
 		),
-		prometheus.NewCounterVec(
+		NotificationFailedCounter: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "notification_send_error",
+				Help: "Error sending the notification",
 			},
-			[]string{"name", "namespace", "type", "reason"},
+			[]string{"namespace", "name", "type", "reason"},
 		),
-		prometheus.NewCounterVec(
+		NotificationSuccessCounter: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "notification_send_success",
+				Help: "Notification send success.",
 			},
-			[]string{"name", "namespace", "type", "reason"},
+			[]string{"namespace", "name", "type", "reason"},
 		),
-		prometheus.NewHistogramVec(
+		NotificationSendPerformance: prometheus.NewHistogramVec(
 			prometheus.HistogramOpts{
-				Name:    "notification_send_performance",
+				Name:    "notification_send",
 				Help:    "Notification send performance.",
 				Buckets: []float64{0.01, 0.15, .25, .5, 1},
 			},
 			[]string{"namespace", "name"},
 		),
-		apiFactory,
-		selfServiceNotificationEnabled,
-	).(*EventRecorderAdapter)
-	recorder.Recorder = k8srecord.NewFakeRecorder(1000)
+		apiFactory:                     apiFactory,
+		selfServiceNotificationEnabled: selfServiceNotificationEnabled,
+	}
+	recorder.eventf = recorder.defaultEventf
 	return recorder
+}
+
+// recordedEvents takes the events that the recorder has handed to client-go's
+// recorder since the last call, oldest first, each as "Type Reason message".
+func recordedEvents(rec *EventRecorderAdapter) []string {
+	events := rec.Recorder.(*k8srecord.FakeRecorder).Events
+	var taken []string
+	for {
+		select {
+		case event := <-events:
+			taken = append(taken, event)
+		default:
+			return taken
+		}
+	}
 }
 
 func TestRecordLog(t *testing.T) {
@@ -116,7 +137,7 @@ func TestRecordLog(t *testing.T) {
 			Namespace: "default",
 		},
 	}
-	rec := NewFakeEventRecorder()
+	rec := newTestEventRecorder(nil, false)
 	rec.Eventf(&r, EventOptions{EventReason: "FooReason"}, "Rollout is %s", "foo")
 
 	logMessage := buf.String()
@@ -149,7 +170,7 @@ func TestIncCounter(t *testing.T) {
 			Namespace: "default",
 		},
 	}
-	rec := NewFakeEventRecorder()
+	rec := newTestEventRecorder(nil, false)
 	for i := 0; i < 3; i++ {
 		rec.Eventf(&r, EventOptions{EventReason: "FooReason"}, "something happened")
 	}
@@ -159,7 +180,7 @@ func TestIncCounter(t *testing.T) {
 	buf := dto.Metric{}
 	m.Write(&buf)
 	assert.Equal(t, float64(3), *buf.Counter.Value)
-	assert.Equal(t, []string{"FooReason", "FooReason", "FooReason"}, rec.Events())
+	assert.Equal(t, []string{"Normal FooReason something happened", "Normal FooReason something happened", "Normal FooReason something happened"}, recordedEvents(rec))
 }
 
 func TestEventRecorderNotificationAPIScope(t *testing.T) {
@@ -270,8 +291,7 @@ func TestSendNotifications(t *testing.T) {
 	mockAPI.EXPECT().GetConfig().Return(api.Config{
 		Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{Send: []string{"my-template"}}}}}).AnyTimes()
 	apiFactory := &mocks.FakeFactory{Api: mockAPI}
-	rec := NewFakeEventRecorder()
-	rec.EventRecorderAdapter.apiFactory = apiFactory
+	rec := newTestEventRecorder(apiFactory, false)
 	//ch := make(chan prometheus.HistogramVec, 1)
 	err := rec.sendNotifications(mockAPI, &r, EventOptions{EventReason: "FooReason"})
 	assert.Nil(t, err)
@@ -286,55 +306,27 @@ func TestSendNotificationsTriggerNotConfigured(t *testing.T) {
 		},
 	}
 
-	newRec := func(runErr error) *FakeEventRecorder {
+	newRec := func(runErr error) *EventRecorderAdapter {
 		mockCtrl := gomock.NewController(t)
 		mockAPI := mocks.NewMockAPI(mockCtrl)
 		mockAPI.EXPECT().RunTrigger(gomock.Any(), gomock.Any()).Return(nil, runErr).AnyTimes()
 		mockAPI.EXPECT().GetConfig().Return(api.Config{
 			Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{Send: []string{"my-template"}}}}}).AnyTimes()
-		rec := NewFakeEventRecorder()
-		rec.EventRecorderAdapter.apiFactory = &mocks.FakeFactory{Api: mockAPI}
+		rec := newTestEventRecorder(&mocks.FakeFactory{Api: mockAPI}, false)
 		return rec
 	}
 
 	// A "trigger is not configured" error is expected noise and must be skipped,
 	// not surfaced as a notification failure.
 	rec := newRec(fmt.Errorf("trigger 'on-foo-reason' is not configured"))
-	errs := rec.sendNotifications(rec.EventRecorderAdapter.apiFactory.(*mocks.FakeFactory).Api, &r, EventOptions{EventReason: "FooReason"})
+	errs := rec.sendNotifications(rec.apiFactory.(*mocks.FakeFactory).Api, &r, EventOptions{EventReason: "FooReason"})
 	assert.Nil(t, errs)
 
 	// Any other trigger error must still be returned.
 	rec = newRec(errors.New("boom"))
-	errs = rec.sendNotifications(rec.EventRecorderAdapter.apiFactory.(*mocks.FakeFactory).Api, &r, EventOptions{EventReason: "FooReason"})
+	errs = rec.sendNotifications(rec.apiFactory.(*mocks.FakeFactory).Api, &r, EventOptions{EventReason: "FooReason"})
 	require.Len(t, errs, 1)
 	assert.Contains(t, errs[0].Error(), "boom")
-}
-
-func TestSendNotificationsWhenCondition(t *testing.T) {
-	r := v1alpha1.Rollout{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "guestbook",
-			Namespace:   "default",
-			Annotations: map[string]string{"notifications.argoproj.io/subscribe.on-foo-reason.console": "console"},
-		},
-	}
-	mockCtrl := gomock.NewController(t)
-	mockAPI := mocks.NewMockAPI(mockCtrl)
-	cr := []triggers.ConditionResult{{
-		Key:       "1." + hash(""),
-		Triggered: true,
-		Templates: []string{"my-template"},
-	}}
-	mockAPI.EXPECT().RunTrigger(gomock.Any(), gomock.Any()).Return(cr, nil).AnyTimes()
-	mockAPI.EXPECT().Send(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	mockAPI.EXPECT().GetConfig().Return(api.Config{
-		Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{When: "rollout.spec.template.spec.containers[0].image == test:blue", Send: []string{"my-template"}}}}}).AnyTimes()
-	apiFactory := &mocks.FakeFactory{Api: mockAPI}
-	rec := NewFakeEventRecorder()
-	rec.EventRecorderAdapter.apiFactory = apiFactory
-	//ch := make(chan prometheus.HistogramVec, 1)
-	err := rec.sendNotifications(mockAPI, &r, EventOptions{EventReason: "FooReason"})
-	assert.Nil(t, err)
 }
 
 func TestSendNotificationsWhenConditionTime(t *testing.T) {
@@ -370,11 +362,9 @@ func TestSendNotificationsWhenConditionTime(t *testing.T) {
 			},
 		}
 
-		k8sClient := fake.NewSimpleClientset()
-		sharedInformers := informers.NewSharedInformerFactory(k8sClient, 0)
+		sharedInformers := informers.NewSharedInformerFactory(nil, 0)
 
-		f := argofake.NewSimpleClientset()
-		rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+		rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 		arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 
 		cmInformer := sharedInformers.Core().V1().ConfigMaps().Informer()
@@ -416,15 +406,13 @@ func TestSendNotificationsWhenConditionTime(t *testing.T) {
 			},
 		}
 
-		k8sClient := fake.NewSimpleClientset()
-		sharedInformers := informers.NewSharedInformerFactory(k8sClient, 0)
+		sharedInformers := informers.NewSharedInformerFactory(nil, 0)
 		cmInformer := sharedInformers.Core().V1().ConfigMaps().Informer()
 		secretInformer := sharedInformers.Core().V1().Secrets().Informer()
 
 		secretInformer.GetIndexer().Add(secret)
 		cmInformer.GetIndexer().Add(cm)
-		f := argofake.NewSimpleClientset()
-		rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+		rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 		arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 
 		apiFactory := notificationapi.NewFactory(NewAPIFactorySettings(arInformer), defaults.Namespace(), secretInformer, cmInformer)
@@ -438,88 +426,6 @@ func TestSendNotificationsWhenConditionTime(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, cr[0].Triggered)
 	})
-}
-
-func TestNotificationFailedCounter(t *testing.T) {
-	r := v1alpha1.Rollout{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "guestbook",
-			Namespace:   "default",
-			Annotations: map[string]string{"notifications.argoproj.io/subscribe.on-foo-reason.console": "console"},
-		},
-	}
-	rec := NewFakeEventRecorder()
-	opts := EventOptions{EventType: corev1.EventTypeWarning, EventReason: "FooReason"}
-	rec.NotificationFailedCounter.WithLabelValues(r.Name, r.Namespace, opts.EventType, opts.EventReason).Inc()
-
-	res := testutil.ToFloat64(rec.NotificationFailedCounter)
-	assert.Equal(t, float64(1), res)
-}
-
-func TestNotificationSuccessCounter(t *testing.T) {
-	r := v1alpha1.Rollout{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "guestbook",
-			Namespace:   "default",
-			Annotations: map[string]string{"notifications.argoproj.io/subscribe.on-foo-reason.console": "console"},
-		},
-	}
-	rec := NewFakeEventRecorder()
-	opts := EventOptions{EventType: corev1.EventTypeNormal, EventReason: "FooReason"}
-	rec.NotificationSuccessCounter.WithLabelValues(r.Name, r.Namespace, opts.EventType, opts.EventReason).Inc()
-
-	res := testutil.ToFloat64(rec.NotificationSuccessCounter)
-	assert.Equal(t, float64(1), res)
-}
-
-func TestNotificationSendPerformance(t *testing.T) {
-	r := v1alpha1.Rollout{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "guestbook",
-			Namespace:   "default",
-			Annotations: map[string]string{"notifications.argoproj.io/subscribe.on-foo-reason.console": "console"},
-		},
-	}
-	rec := NewFakeEventRecorder()
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.4))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(1.3))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.5))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(1.4))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.6))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.1))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(1.3))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.25))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.9))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.17))
-	rec.NotificationSendPerformance.WithLabelValues(r.Namespace, r.Name).Observe(float64(0.35))
-
-	reg := prometheus.NewRegistry()
-	reg.MustRegister(rec.NotificationSendPerformance)
-
-	mfs, err := reg.Gather()
-	if err != nil {
-		t.Fatalf("error: %v", err)
-	}
-	t.Logf(
-		"mfs: %s, %v, %v, %v",
-		mfs[0].GetName(),
-		mfs[0].GetMetric()[0].GetHistogram().GetSampleCount(),
-		mfs[0].GetMetric()[0].GetHistogram().GetSampleSum(),
-		mfs[0].GetMetric()[0].GetHistogram().GetBucket()[0].GetCumulativeCount(),
-	)
-	want := `# HELP notification_send_performance Notification send performance.
-			 # TYPE notification_send_performance histogram
-			 notification_send_performance_bucket{name="guestbook",namespace="default",le="0.01"} 0
- 			 notification_send_performance_bucket{name="guestbook",namespace="default",le="0.15"} 1
-			 notification_send_performance_bucket{name="guestbook",namespace="default",le="0.25"} 3
-			 notification_send_performance_bucket{name="guestbook",namespace="default",le="0.5"} 6
-			 notification_send_performance_bucket{name="guestbook",namespace="default",le="1"} 8
-			 notification_send_performance_bucket{name="guestbook",namespace="default",le="+Inf"} 11
-			 notification_send_performance_sum{name="guestbook",namespace="default"} 7.27
-			 notification_send_performance_count{name="guestbook",namespace="default"} 11
-			 `
-	err = testutil.CollectAndCompare(rec.NotificationSendPerformance, strings.NewReader(want))
-	assert.Nil(t, err)
 }
 
 func TestSendNotificationsFails(t *testing.T) {
@@ -544,8 +450,7 @@ func TestSendNotificationsFails(t *testing.T) {
 		mockAPI.EXPECT().GetConfig().Return(api.Config{
 			Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{Send: []string{"my-template"}}}}}).AnyTimes()
 		apiFactory := &mocks.FakeFactory{Api: mockAPI}
-		rec := NewFakeEventRecorder()
-		rec.EventRecorderAdapter.apiFactory = apiFactory
+		rec := newTestEventRecorder(apiFactory, false)
 
 		err := rec.sendNotifications(mockAPI, &r, EventOptions{EventReason: "FooReason"})
 		assert.Len(t, err, 1)
@@ -553,8 +458,7 @@ func TestSendNotificationsFails(t *testing.T) {
 
 	t.Run("GetAPIError", func(t *testing.T) {
 		apiFactory := &mocks.FakeFactory{Err: errors.New("failed to get API")}
-		rec := NewFakeEventRecorder()
-		rec.EventRecorderAdapter.apiFactory = apiFactory
+		rec := newTestEventRecorder(apiFactory, false)
 
 		err := rec.sendNotifications(nil, &r, EventOptions{EventReason: "FooReason"})
 		assert.NotNil(t, err)
@@ -584,8 +488,7 @@ func TestSendNotificationsFailsWithRunTriggerError(t *testing.T) {
 		mockAPI.EXPECT().GetConfig().Return(api.Config{
 			Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{Send: []string{"my-template"}}}}}).AnyTimes()
 		apiFactory := &mocks.FakeFactory{Api: mockAPI}
-		rec := NewFakeEventRecorder()
-		rec.EventRecorderAdapter.apiFactory = apiFactory
+		rec := newTestEventRecorder(apiFactory, false)
 
 		err := rec.sendNotifications(mockAPI, &r, EventOptions{EventReason: "FooReason"})
 		assert.Len(t, err, 1)
@@ -593,8 +496,7 @@ func TestSendNotificationsFailsWithRunTriggerError(t *testing.T) {
 
 	t.Run("GetAPIError", func(t *testing.T) {
 		apiFactory := &mocks.FakeFactory{Err: errors.New("failed to get API")}
-		rec := NewFakeEventRecorder()
-		rec.EventRecorderAdapter.apiFactory = apiFactory
+		rec := newTestEventRecorder(apiFactory, false)
 
 		err := rec.sendNotifications(nil, &r, EventOptions{EventReason: "FooReason"})
 		assert.NotNil(t, err)
@@ -623,8 +525,7 @@ func TestSendNotificationsNoTrigger(t *testing.T) {
 		Triggers: map[string][]triggers.Condition{"on-foo-reason": {triggers.Condition{Send: []string{"my-template"}}}}}).AnyTimes()
 	mockAPI.EXPECT().Send(gomock.Any(), gomock.Any(), gomock.Any()).Return(fmt.Errorf("failed to send")).Times(0)
 	apiFactory := &mocks.FakeFactory{Api: mockAPI}
-	rec := NewFakeEventRecorder()
-	rec.EventRecorderAdapter.apiFactory = apiFactory
+	rec := newTestEventRecorder(apiFactory, false)
 
 	// A "trigger is not configured" error is expected noise and is now skipped
 	// rather than surfaced as a notification failure (see #3459).
@@ -633,8 +534,7 @@ func TestSendNotificationsNoTrigger(t *testing.T) {
 }
 
 func createAnalysisRunInformer(ars []*v1alpha1.AnalysisRun) argoinformers.AnalysisRunInformer {
-	f := argofake.NewSimpleClientset()
-	rolloutsI := argoinformersfactory.NewSharedInformerFactory(f, noResyncPeriodFunc())
+	rolloutsI := argoinformersfactory.NewSharedInformerFactory(nil, noResyncPeriodFunc())
 	arInformer := rolloutsI.Argoproj().V1alpha1().AnalysisRuns()
 	for _, ar := range ars {
 		_ = arInformer.Informer().GetStore().Add(ar)

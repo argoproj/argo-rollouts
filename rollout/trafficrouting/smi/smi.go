@@ -33,6 +33,10 @@ type ReconcilerConfig struct {
 	Client         smiclientset.Interface
 	Recorder       record.EventRecorder
 	ControllerKind schema.GroupVersionKind
+	// APIVersion is the version of the SMI API the reconciler speaks. Empty
+	// means the version the process is set to (defaults.GetSMIAPIVersion),
+	// read at each call as before; the controller leaves it empty.
+	APIVersion string
 }
 
 // Reconciler holds required fields to reconcile SMI resources
@@ -58,7 +62,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 		log: logutil.WithRollout(cfg.Rollout),
 	}
 	ctx := context.TODO()
-	switch defaults.GetSMIAPIVersion() {
+	switch r.apiVersion() {
 	case "v1alpha1":
 		r.getTrafficSplit = func(trafficSplitName string) (VersionedTrafficSplits, error) {
 			ts1, err := r.cfg.Client.SplitV1alpha1().TrafficSplits(r.cfg.Rollout.Namespace).Get(ctx, trafficSplitName, metav1.GetOptions{})
@@ -73,15 +77,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 			return err
 		}
 		r.patchTrafficSplit = func(existing VersionedTrafficSplits, desired VersionedTrafficSplits) error {
-			patch, modified, err := diff.CreateTwoWayMergePatch(
-				smiv1alpha1.TrafficSplit{
-					Spec: existing.ts1.Spec,
-				},
-				smiv1alpha1.TrafficSplit{
-					Spec: desired.ts1.Spec,
-				},
-				smiv1alpha1.TrafficSplit{},
-			)
+			patch, modified, err := trafficSplitPatchV1Alpha1(existing.ts1, desired.ts1)
 			if err != nil {
 				panic(err)
 			}
@@ -109,15 +105,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 			return err
 		}
 		r.patchTrafficSplit = func(existing VersionedTrafficSplits, desired VersionedTrafficSplits) error {
-			patch, modified, err := diff.CreateTwoWayMergePatch(
-				smiv1alpha2.TrafficSplit{
-					Spec: existing.ts2.Spec,
-				},
-				smiv1alpha2.TrafficSplit{
-					Spec: desired.ts2.Spec,
-				},
-				smiv1alpha2.TrafficSplit{},
-			)
+			patch, modified, err := trafficSplitPatchV1Alpha2(existing.ts2, desired.ts2)
 			if err != nil {
 				panic(err)
 			}
@@ -145,15 +133,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 			return err
 		}
 		r.patchTrafficSplit = func(existing VersionedTrafficSplits, desired VersionedTrafficSplits) error {
-			patch, modified, err := diff.CreateTwoWayMergePatch(
-				smiv1alpha3.TrafficSplit{
-					Spec: existing.ts3.Spec,
-				},
-				smiv1alpha3.TrafficSplit{
-					Spec: desired.ts3.Spec,
-				},
-				smiv1alpha3.TrafficSplit{},
-			)
+			patch, modified, err := trafficSplitPatchV1Alpha3(existing.ts3, desired.ts3)
 			if err != nil {
 				panic(err)
 			}
@@ -168,10 +148,19 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 			return metav1.IsControlledBy(ts.ts3, r.cfg.Rollout)
 		}
 	default:
-		err := fmt.Errorf("Unsupported TrafficSplit API version `%s`", defaults.GetSMIAPIVersion())
+		err := fmt.Errorf("Unsupported TrafficSplit API version `%s`", r.apiVersion())
 		return nil, err
 	}
 	return r, nil
+}
+
+// apiVersion is the version of the SMI API this reconciler speaks: the one
+// its configuration names, or the one the process is set to.
+func (r *Reconciler) apiVersion() string {
+	if r.cfg.APIVersion != "" {
+		return r.cfg.APIVersion
+	}
+	return defaults.GetSMIAPIVersion()
 }
 
 func (r *Reconciler) VerifyWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) (*bool, error) {
@@ -185,12 +174,7 @@ func (r *Reconciler) Type() string {
 
 // SetWeight creates and modifies traffic splits based on the desired weight
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
-	// If TrafficSplitName not set, then set to Rollout name
-	trafficSplitName := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.SMI.TrafficSplitName
-	if trafficSplitName == "" {
-		trafficSplitName = r.cfg.Rollout.Name
-	}
-	trafficSplits := r.generateTrafficSplits(trafficSplitName, desiredWeight, additionalDestinations...)
+	trafficSplitName, trafficSplits := desiredTrafficSplits(r.apiVersion(), r.cfg.Rollout, r.cfg.ControllerKind, desiredWeight, additionalDestinations...)
 
 	// Check if Traffic Split exists in namespace
 	existingTrafficSplit, err := r.getTrafficSplit(trafficSplitName)
@@ -222,26 +206,35 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
 	return nil
 }
 
-func (r *Reconciler) generateTrafficSplits(trafficSplitName string, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) VersionedTrafficSplits {
+// desiredTrafficSplits is the TrafficSplit a Rollout wants at a canary weight:
+// its name, and the object in the given version of the SMI API. It is a
+// function of its arguments; nothing is read from or written to a cluster.
+func desiredTrafficSplits(apiVersion string, ro *v1alpha1.Rollout, controllerKind schema.GroupVersionKind, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) (string, VersionedTrafficSplits) {
+	// If TrafficSplitName not set, then set to Rollout name
+	trafficSplitName := ro.Spec.Strategy.Canary.TrafficRouting.SMI.TrafficSplitName
+	if trafficSplitName == "" {
+		trafficSplitName = ro.Name
+	}
+
 	// If root service not set, then set root service to be stable service
-	rootSvc := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.SMI.RootService
+	rootSvc := ro.Spec.Strategy.Canary.TrafficRouting.SMI.RootService
 	if rootSvc == "" {
-		rootSvc = r.cfg.Rollout.Spec.Strategy.Canary.StableService
+		rootSvc = ro.Spec.Strategy.Canary.StableService
 	}
 
 	trafficSplits := VersionedTrafficSplits{}
 
-	objectMeta := objectMeta(trafficSplitName, r.cfg.Rollout, r.cfg.ControllerKind)
+	objectMeta := objectMeta(trafficSplitName, ro, controllerKind)
 
-	switch defaults.GetSMIAPIVersion() {
+	switch apiVersion {
 	case "v1alpha1":
-		trafficSplits.ts1 = trafficSplitV1Alpha1(r.cfg.Rollout, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
+		trafficSplits.ts1 = trafficSplitV1Alpha1(ro, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
 	case "v1alpha2":
-		trafficSplits.ts2 = trafficSplitV1Alpha2(r.cfg.Rollout, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
+		trafficSplits.ts2 = trafficSplitV1Alpha2(ro, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
 	case "v1alpha3":
-		trafficSplits.ts3 = trafficSplitV1Alpha3(r.cfg.Rollout, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
+		trafficSplits.ts3 = trafficSplitV1Alpha3(ro, objectMeta, rootSvc, desiredWeight, additionalDestinations...)
 	}
-	return trafficSplits
+	return trafficSplitName, trafficSplits
 }
 
 func objectMeta(trafficSplitName string, ro *v1alpha1.Rollout, controllerKind schema.GroupVersionKind) metav1.ObjectMeta {
@@ -345,6 +338,51 @@ func trafficSplitV1Alpha3(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 			Backends: backends,
 		},
 	}
+}
+
+// trafficSplitPatchV1Alpha1 is the patch that gives the existing TrafficSplit
+// the spec of the desired one, and whether there is anything to patch. Only
+// the spec is compared: the metadata of neither is looked at.
+func trafficSplitPatchV1Alpha1(existing, desired *smiv1alpha1.TrafficSplit) ([]byte, bool, error) {
+	return diff.CreateTwoWayMergePatch(
+		smiv1alpha1.TrafficSplit{
+			Spec: existing.Spec,
+		},
+		smiv1alpha1.TrafficSplit{
+			Spec: desired.Spec,
+		},
+		smiv1alpha1.TrafficSplit{},
+	)
+}
+
+// trafficSplitPatchV1Alpha2 is the patch that gives the existing TrafficSplit
+// the spec of the desired one, and whether there is anything to patch. Only
+// the spec is compared: the metadata of neither is looked at.
+func trafficSplitPatchV1Alpha2(existing, desired *smiv1alpha2.TrafficSplit) ([]byte, bool, error) {
+	return diff.CreateTwoWayMergePatch(
+		smiv1alpha2.TrafficSplit{
+			Spec: existing.Spec,
+		},
+		smiv1alpha2.TrafficSplit{
+			Spec: desired.Spec,
+		},
+		smiv1alpha2.TrafficSplit{},
+	)
+}
+
+// trafficSplitPatchV1Alpha3 is the patch that gives the existing TrafficSplit
+// the spec of the desired one, and whether there is anything to patch. Only
+// the spec is compared: the metadata of neither is looked at.
+func trafficSplitPatchV1Alpha3(existing, desired *smiv1alpha3.TrafficSplit) ([]byte, bool, error) {
+	return diff.CreateTwoWayMergePatch(
+		smiv1alpha3.TrafficSplit{
+			Spec: existing.Spec,
+		},
+		smiv1alpha3.TrafficSplit{
+			Spec: desired.Spec,
+		},
+		smiv1alpha3.TrafficSplit{},
+	)
 }
 
 // UpdateHash informs a traffic routing reconciler about new canary/stable pod hashes

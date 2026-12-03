@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	patchtypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/kubernetes/pkg/fieldpath"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -50,7 +49,7 @@ func (r *RolloutPluginReconciler) getAnalysisRunsForRolloutPlugin(ctx context.Co
 	logCtx := log.WithField("rolloutplugin", rp.Name)
 
 	var analysisRunList v1alpha1.AnalysisRunList
-	if err := r.Client.List(ctx, &analysisRunList, client.InNamespace(rp.Namespace)); err != nil {
+	if err := r.api().listAnalysisRuns(ctx, rp.Namespace, &analysisRunList); err != nil {
 		logCtx.WithError(err).Error("Failed to list AnalysisRuns for RolloutPlugin")
 		return nil, err
 	}
@@ -76,7 +75,7 @@ func (r *RolloutPluginReconciler) getAnalysisRunsForRolloutPlugin(ctx context.Co
 			continue
 		}
 		// Fallback to direct API call only for missing status-referenced ARs
-		ar, err := r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(rp.Namespace).Get(ctx, arStatus.Name, metav1.GetOptions{})
+		ar, err := r.api().getAnalysisRun(ctx, rp.Namespace, arStatus.Name, metav1.GetOptions{})
 		if err == nil && ar != nil {
 			logCtx.Infof("Found analysis run '%s' missing from cache", ar.Name)
 			ownedByRolloutPlugin = append(ownedByRolloutPlugin, ar)
@@ -400,14 +399,14 @@ func (r *RolloutPluginReconciler) createAnalysisRun(ctx context.Context, rp *v1a
 	for _, templateRef := range analysisSpec.Templates {
 		if templateRef.ClusterScope == nil || !*templateRef.ClusterScope {
 			var template v1alpha1.AnalysisTemplate
-			if err := r.Client.Get(ctx, client.ObjectKey{Namespace: rp.Namespace, Name: templateRef.TemplateName}, &template); err != nil {
+			if err := r.api().getCachedAnalysisTemplate(ctx, client.ObjectKey{Namespace: rp.Namespace, Name: templateRef.TemplateName}, &template); err != nil {
 				logCtx.WithError(err).Errorf("Failed to get AnalysisTemplate '%s'", templateRef.TemplateName)
 				return nil, err
 			}
 			templates = append(templates, &template)
 		} else {
 			var clusterTemplate v1alpha1.ClusterAnalysisTemplate
-			if err := r.Client.Get(ctx, client.ObjectKey{Name: templateRef.TemplateName}, &clusterTemplate); err != nil {
+			if err := r.api().getCachedClusterAnalysisTemplate(ctx, client.ObjectKey{Name: templateRef.TemplateName}, &clusterTemplate); err != nil {
 				logCtx.WithError(err).Errorf("Failed to get ClusterAnalysisTemplate '%s'", templateRef.TemplateName)
 				return nil, err
 			}
@@ -470,7 +469,12 @@ func (r *RolloutPluginReconciler) createAnalysisRun(ctx context.Context, rp *v1a
 	})
 
 	// Use CreateWithCollisionCounter for idempotent creation with retry
-	analysisRunIf := r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(rp.Namespace)
+	analysisRunIf := analysisRunCreator{namespace: rp.Namespace, calls: r.api()}
+	if r.ArgoProjClientset != nil {
+		// Any call other than Create and Get, should CreateWithCollisionCounter make one, goes
+		// to the client as it did before the calls were functions.
+		analysisRunIf.AnalysisRunInterface = r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(rp.Namespace)
+	}
 	createdAr, err := analysisutil.CreateWithCollisionCounter(logCtx, analysisRunIf, *ar)
 	if err != nil {
 		logCtx.WithError(err).Error("Failed to create AnalysisRun")
@@ -500,13 +504,7 @@ func (r *RolloutPluginReconciler) cancelAnalysisRuns(ctx context.Context, ars []
 			continue
 		}
 		logCtx.Infof("Canceling AnalysisRun '%s'", ar.Name)
-		_, err := r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ar.Namespace).Patch(
-			ctx,
-			ar.Name,
-			patchtypes.MergePatchType,
-			[]byte(cancelAnalysisRun),
-			metav1.PatchOptions{},
-		)
+		err := r.api().patchAnalysisRun(ctx, ar.Namespace, ar.Name, []byte(cancelAnalysisRun))
 		if err != nil {
 			if k8serrors.IsNotFound(err) {
 				logCtx.Warnf("AnalysisRun '%s' not found", ar.Name)
@@ -525,7 +523,7 @@ func (r *RolloutPluginReconciler) deleteAnalysisRuns(ctx context.Context, ars []
 			continue
 		}
 		logCtx.Infof("Trying to cleanup analysis run '%s'", ar.Name)
-		err := r.ArgoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ar.Namespace).Delete(ctx, ar.Name, metav1.DeleteOptions{})
+		err := r.api().deleteAnalysisRun(ctx, ar.Namespace, ar.Name)
 		if err != nil && !k8serrors.IsNotFound(err) {
 			return err
 		}

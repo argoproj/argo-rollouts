@@ -1,0 +1,13 @@
+diff --git a/rolloutplugin/controller.go b/rolloutplugin/controller.go
+index 5825d6e8..583191c0 100644
+--- a/rolloutplugin/controller.go
++++ b/rolloutplugin/controller.go
+@@ -800,7 +800,7 @@ func (r *RolloutPluginReconciler) reconcile(ctx context.Context, rolloutPlugin *
+ 		result, err := r.processRollout(ctx, rolloutPlugin, newStatus, plugin, pCtx, logCtx)
+ 		if err != nil {
+ 			logCtx.WithError(err).Error("Failed to process rollout")
+-			if apierrors.IsConflict(err) {
++			if !apierrors.IsConflict(err) {
+ 				return result, err
+ 			}
+ 			// Persist the error message and the progress made before the

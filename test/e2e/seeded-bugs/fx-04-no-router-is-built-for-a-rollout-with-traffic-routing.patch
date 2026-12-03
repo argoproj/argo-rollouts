@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting.go b/rollout/trafficrouting.go
+index 1c34724e..4fd61061 100644
+--- a/rollout/trafficrouting.go
++++ b/rollout/trafficrouting.go
+@@ -87,7 +87,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
+ 	// by the ones declared in the rolloutContext
+ 	trafficReconcilers := []trafficrouting.TrafficRoutingReconciler{}
+ 
+-	if rollout.Spec.Strategy.Canary.TrafficRouting == nil {
++	if rollout.Spec.Strategy.Canary.TrafficRouting != nil {
+ 		return nil, nil
+ 	}
+ 	for _, router := range trafficRoutersOf(rollout.Spec.Strategy.Canary.TrafficRouting) {

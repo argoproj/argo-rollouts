@@ -1,0 +1,106 @@
+experiments/conditions.go
+  16-18     1 stmt  TestRemoveInvalidSpec
+experiments/controller.go
+  164-168   1 stmt  TestAddInvalidSpec, TestAddScaleDownDelayToRS, TestAnalysisRunCreateCollisionSemanticallyEqual and 41 more
+  194-198   1 stmt  TestAddScaleDownDelayToRS, TestAnalysisRunCreateCollisionSemanticallyEqual, TestAnalysisRunCreateError and 35 more
+  277-282   3 stmt  TestAddInvalidSpec, TestKeepInvalidSpec, TestUpdateInvalidSpec
+  282-284   1 stmt  TestUpdateInvalidSpec
+  285-286   2 stmt  TestAddInvalidSpec, TestKeepInvalidSpec, TestUpdateInvalidSpec
+  292-294   1 stmt  TestTemplateHasMultipleRS
+  355-356   1 stmt  TestAnalysisRunCreateError, TestAnalysisRunFailToResolveArg, TestAnalysisTemplateNotExists and 8 more
+experiments/experiment.go
+  170-175   4 stmt  TestFailReplicaSetCreation, TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  201-203   1 stmt  TestTerminateAnalysisRuns
+  213-216   2 stmt  TestEnterTimeoutDegradedState
+  226-228   1 stmt  TestEnterTimeoutDegradedState, TestFailAddScaleDownDelay, TestFailReplicaSetCreation and 1 more
+  231-232   1 stmt  TestEnterTimeoutDegradedState, TestFailAddScaleDownDelay, TestFailReplicaSetCreation and 1 more
+  241-243   1 stmt  TestDeleteServiceIfServiceFieldNil
+  280-283   2 stmt  TestFailAddScaleDownDelay
+  311-314   2 stmt  TestFailServiceCreation
+  332-334   2 stmt  TestFailReplicaSetCreation, TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  334-337   2 stmt  TestFailReplicaSetCreation
+  383-384   1 stmt  TestAssessAnalysisRunStatusesAfterTemplateSuccess
+  418-420   1 stmt  TestAnalysisRunCreateError, TestAnalysisRunFailToResolveArg, TestAnalysisTemplateNotExists and 5 more
+  423-424   1 stmt  TestAnalysisRunCreateError, TestAnalysisRunFailToResolveArg, TestAnalysisTemplateNotExists and 5 more
+  446-447   1 stmt  TestClusterAnalysisTemplateNotExists
+  447-452   4 stmt  TestClusterAnalysisTemplateNotExists
+  454-459   4 stmt  TestAnalysisTemplateNotExists
+  471-476   4 stmt  TestAnalysisRunCreateError, TestAnalysisRunFailToResolveArg, TestAnalysisTemplateNotFoundShouldFailTheExperiment and 3 more
+  491-495   2 stmt  TestAnalysisRunMissingFromCacheFallsBackToAPI
+  495-497   1 stmt  TestAnalysisRunMissingFromCacheFallsBackToAPI
+  528-530   1 stmt  TestAnalysisRunFailToResolveArg
+  532-534   1 stmt  TestAnalysisTemplateNotFoundShouldFailTheExperiment, TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment and 1 more
+  544-546   1 stmt  TestAnalysisRunFailToResolveArg
+  580-585   2 stmt  TestAnalysisRunCreateError, TestAnalysisRunFailToResolveArg, TestAnalysisTemplateNotExists and 5 more
+  621-622   1 stmt  TestEnterTimeoutDegradedState
+  623-624   1 stmt  TestFailAddScaleDownDelay, TestFailReplicaSetCreation, TestFailServiceCreation
+  659-661   2 stmt  TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment, TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope and 3 more
+  661-663   1 stmt  TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment, TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  664-670   5 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  673       1 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  673-674   1 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  674-676   1 stmt  TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope
+  677       1 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  677-679   1 stmt  TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope
+  681-682   2 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  686-687   2 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  690-692   1 stmt  TestAnalysisTemplateNotFoundShouldFailTheExperiment, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  702-704   1 stmt  TestCreateAnalysisRunWithMetadataAndDryRun
+  705-707   1 stmt  TestCreateAnalysisRunWithMetadataAndDryRun
+  720-722   2 stmt  TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment, TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope and 3 more
+  722-724   1 stmt  TestClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  725-729   4 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 2 more
+  729-731   2 stmt  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  731-733   1 stmt  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  737-738   2 stmt  TestCreateAnalysisRunWithClusterTemplate, TestCreateAnalysisRunWithMetadataAndDryRunWithClusterScope, TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates and 1 more
+  743-745   1 stmt  TestAnalysisTemplateNotFoundShouldFailTheExperiment
+  750-752   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  752-754   1 stmt  TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  755-756   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  762-765   3 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment and 1 more
+  765-766   1 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment and 1 more
+  766-768   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  768-769   1 stmt  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  769-771   1 stmt  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  772       1 stmt  TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  774-776   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerClusterAnalysisTemplateNotFoundShouldFailTheExperiment
+  776-778   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  781-782   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  784-786   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot, TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  786-787   1 stmt  TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  787-789   1 stmt  TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  790       1 stmt  TestInnerAnalysisTemplateNotFoundShouldFailTheExperiment
+  792-794   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  794-796   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  799-800   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  804-805   2 stmt  TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates, TestCreatenalysisRunWithTemplatesAndNoMetricsAtRoot
+  815-818   2 stmt  TestClusterAnalysisTemplateNotExists
+experiments/replicaset.go
+  52        1 stmt  TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  61-63     1 stmt  TestTemplateHasMultipleRS
+  90-95     3 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID, TestReplicaSetAlreadyExistsAPIGetFailure and 2 more
+  95-96     1 stmt  TestReplicaSetAlreadyExistsAPIGetFailure, TestReplicaSetAlreadyExistsListerNonNotFoundError, TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  96-98     1 stmt  TestReplicaSetAlreadyExistsListerNonNotFoundError
+  100-101   2 stmt  TestReplicaSetAlreadyExistsAPIGetFailure, TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  101-103   1 stmt  TestReplicaSetAlreadyExistsAPIGetFailure
+  104       1 stmt  TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  111       1 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID, TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  111-117   4 stmt  TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  122-135   7 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  139-142   4 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  146-147   2 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID
+  148-151   3 stmt  TestFailReplicaSetCreation
+  207-218   5 stmt  TestNameCollision, TestNameCollisionWithEquivalentPodTemplateAndControllerUID, TestReplicaSetAlreadyExistsMissingFromCacheFallsBackToAPI
+  230-232   1 stmt  TestCompleteExperimentWithNoRequiredAnalysis, TestFailAddScaleDownDelay, TestFailExperimentWhenAnalysisFails and 2 more
+  232-234   1 stmt  TestRemoveScaleDownDelayFromRS
+  235       1 stmt  TestCompleteExperimentWithNoRequiredAnalysis, TestFailAddScaleDownDelay, TestFailExperimentWhenAnalysisFails and 1 more
+  255-258   3 stmt  TestRemoveScaleDownDelayFromRS
+  261-263   3 stmt  TestRemoveScaleDownDelayFromRS
+  263-266   2 stmt  TestRemoveScaleDownDelayFromRS
+  267       1 stmt  TestRemoveScaleDownDelayFromRS
+  282-283   1 stmt  TestFailAddScaleDownDelay, TestFailAddScaleDownDelayIsConflict
+  283-287   3 stmt  TestFailAddScaleDownDelayIsConflict
+  288-289   2 stmt  TestFailAddScaleDownDelay
+experiments/service.go
+  94-96     1 stmt  TestFailServiceCreation
+the old tests execute 376 blocks (668 statements); 100 blocks (179 statements) of those are executed by none of the new profiles

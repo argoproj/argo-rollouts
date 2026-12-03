@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/smi/smi.go b/rollout/trafficrouting/smi/smi.go
+index 7454006f..6a10b552 100644
+--- a/rollout/trafficrouting/smi/smi.go
++++ b/rollout/trafficrouting/smi/smi.go
+@@ -105,7 +105,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
+ 			return err
+ 		}
+ 		r.patchTrafficSplit = func(existing VersionedTrafficSplits, desired VersionedTrafficSplits) error {
+-			patch, modified, err := trafficSplitPatchV1Alpha2(existing.ts2, desired.ts2)
++			patch, modified, err := trafficSplitPatchV1Alpha2(desired.ts2, existing.ts2)
+ 			if err != nil {
+ 				panic(err)
+ 			}

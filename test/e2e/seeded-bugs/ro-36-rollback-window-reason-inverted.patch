@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..a44e544b 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -1311,7 +1311,7 @@ func (c *rolloutContext) shouldFullPromote(newStatus v1alpha1.RolloutStatus) str
+ 			return "Full promotion requested"
+ 		}
+ 		if c.isFastRollback() {
+-			if c.isRollbackWithinWindow() {
++			if !c.isRollbackWithinWindow() {
+ 				return "Rollback within window"
+ 			}
+ 			return "Fast rollback"

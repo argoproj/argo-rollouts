@@ -10,12 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/argoproj/argo-rollouts/utils/config"
 )
 
 func TestGetPluginInfo(t *testing.T) {
+	t.Cleanup(config.UnInitializeConfig)
 	cmdArgs := []string{"-l 2"}
 	t.Run("tests getting plugin location of metric provider plugins", func(t *testing.T) {
 
@@ -26,9 +26,7 @@ func TestGetPluginInfo(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http\n    location: https://test/plugin\n    args: [\"-l 2\"]\n  - name: argoproj-labs/http-sha\n    location: https://test/plugin\n    sha256: 74657374e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		}
-		client := fake.NewSimpleClientset(cm)
-
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
 		location, args, err := GetPluginInfo("argoproj-labs/http", types.PluginTypeMetricProvider)
@@ -51,9 +49,7 @@ func TestGetPluginInfo(t *testing.T) {
 			},
 			Data: map[string]string{"trafficRouterPlugins": "\n  - name: argoproj-labs/router\n    location: https://test/plugin\n    args: [\"-l 2\"]\n  - name: argoproj-labs/router-sha\n    location: https://test/plugin\n    sha256: 74657374e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		}
-		client := fake.NewSimpleClientset(cm)
-
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
 		location, args, err := GetPluginInfo("argoproj-labs/router", types.PluginTypeTrafficRouter)
@@ -76,9 +72,7 @@ func TestGetPluginInfo(t *testing.T) {
 			},
 			Data: map[string]string{"stepPlugins": "\n  - name: argoproj-labs/steps\n    location: https://test/plugin\n    args: [\"-l 2\"]\n  - name: argoproj-labs/steps-sha\n    location: https://test/plugin\n    sha256: 74657374e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		}
-		client := fake.NewSimpleClientset(cm)
-
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
 		location, args, err := GetPluginInfo("argoproj-labs/steps", types.PluginTypeStep)
@@ -100,9 +94,7 @@ func TestGetPluginInfo(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http\n    location: https://test/plugin\n  - name: argoproj-labs/http-sha\n    location: https://test/plugin\n    sha256: 74657374e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		}
-		client := fake.NewSimpleClientset(cm)
-
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
 		location, args, err := GetPluginInfo("does-not-exist", types.PluginTypeMetricProvider)
@@ -120,9 +112,7 @@ func TestGetPluginInfo(t *testing.T) {
 			},
 			Data: map[string]string{"metricProviderPlugins": "\n  - name: argoproj-labs/http\n    location: https://test/plugin\n  - name: argoproj-labs/http-sha\n    location: https://test/plugin\n    sha256: 74657374e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		}
-		client := fake.NewSimpleClientset(cm)
-
-		_, err := config.InitializeConfig(client, "argo-rollouts-config")
+		_, err := config.InitializeConfigFromConfigMap(cm)
 		assert.NoError(t, err)
 
 		location, args, err := GetPluginInfo("argoproj-labs/http", types.PluginTypeStep)

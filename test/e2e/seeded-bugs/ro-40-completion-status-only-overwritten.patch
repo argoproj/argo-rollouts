@@ -1,0 +1,13 @@
+diff --git a/rollout/sync.go b/rollout/sync.go
+index 71fe03e5..2c70b1a6 100644
+--- a/rollout/sync.go
++++ b/rollout/sync.go
+@@ -1389,7 +1389,7 @@ func (c *rolloutContext) promoteStable(newStatus *v1alpha1.RolloutStatus, reason
+ 		}
+ 
+ 		// Set CompletionStatus for duration tracking (metrics will be emitted when stable)
+-		if newStatus.Duration != nil && newStatus.Duration.CompletionStatus == nil {
++		if newStatus.Duration != nil && newStatus.Duration.CompletionStatus != nil {
+ 			completionStatus := v1alpha1.CompletionStatusPromoted
+ 			if c.rollout.Status.PromoteFull {
+ 				completionStatus = v1alpha1.CompletionStatusFastPromoted

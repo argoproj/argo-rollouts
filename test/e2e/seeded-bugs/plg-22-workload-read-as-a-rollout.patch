@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/cmd/set/set_image.go b/pkg/kubectl-argo-rollouts/cmd/set/set_image.go
+index e4cd3e96..c943a910 100644
+--- a/pkg/kubectl-argo-rollouts/cmd/set/set_image.go
++++ b/pkg/kubectl-argo-rollouts/cmd/set/set_image.go
+@@ -106,7 +106,7 @@ func SetImage(dynamicClient dynamic.Interface, namespace, rollout, container, im
+ 		if !ok {
+ 			return nil, fmt.Errorf("spec.workloadRef.name is not a string: %v", workloadRef["name"])
+ 		}
+-		deployUn, err := deployIf.Get(ctx, deployName, metav1.GetOptions{})
++		deployUn, err := rolloutIf.Get(ctx, deployName, metav1.GetOptions{})
+ 		if err != nil {
+ 			return nil, err
+ 		}

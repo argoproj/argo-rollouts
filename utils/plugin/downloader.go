@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -107,6 +108,14 @@ func downloadFile(filepath string, url string, downloader FileDownloader, header
 
 // DownloadPlugins this function downloads and/or checks that a plugin executable exits on the filesystem
 func DownloadPlugins(fd FileDownloader, kubeClient kubernetes.Interface) error {
+	return downloadPlugins(fd, func(namespace, name string) (*corev1.Secret, error) {
+		return kubeClient.CoreV1().Secrets(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	})
+}
+
+// downloadPlugins is DownloadPlugins with the read of a Secret that holds headers as a function of its
+// namespace and name.
+func downloadPlugins(fd FileDownloader, getSecret func(namespace, name string) (*corev1.Secret, error)) error {
 	config, err := argoConfig.GetConfig()
 	if err != nil {
 		return fmt.Errorf("failed to get config: %w", err)
@@ -148,7 +157,7 @@ func DownloadPlugins(fd FileDownloader, kubeClient kubernetes.Interface) error {
 			startTime := time.Now()
 			requestHeader := http.Header{}
 			for _, header := range plugin.HeadersFrom {
-				secret, err := kubeClient.CoreV1().Secrets(defaults.Namespace()).Get(context.Background(), header.SecretRef.Name, metav1.GetOptions{})
+				secret, err := getSecret(defaults.Namespace(), header.SecretRef.Name)
 				if err != nil {
 					return fmt.Errorf("failed to get secret in secretRef: %w", err)
 				}

@@ -96,29 +96,28 @@ func (c *rolloutContext) reconcileCanaryPause() bool {
 	return true
 }
 
-// scaleDownOldReplicaSetsForCanary scales down old replica sets when rollout strategy is "canary".
-func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.ReplicaSet) (int32, error) {
-	// Clean up unhealthy replicas first, otherwise unhealthy replicas will block rollout
-	// and cause timeout. See https://github.com/kubernetes/kubernetes/issues/16737
-	oldRSs, totalScaledDown, err := c.cleanupUnhealthyReplicas(oldRSs)
-	if err != nil {
-		return totalScaledDown, nil
-	}
+// canaryScaleDownBudget is the number of pods the old ReplicaSets of a canary Rollout may lose in this pass:
+// the available pods of all its ReplicaSets beyond what the Rollout must keep available.
+func (c *rolloutContext) canaryScaleDownBudget() int32 {
 	availablePodCount := replicasetutil.GetAvailableReplicaCountForReplicaSets(c.allRSs)
 	minAvailable := defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas) - replicasetutil.MaxUnavailable(c.rollout)
-	maxScaleDown := availablePodCount - minAvailable
-	if maxScaleDown <= 0 {
-		// Cannot scale down.
-		return 0, nil
-	}
-	c.log.Infof("Found %d available pods, scaling down old RSes (minAvailable: %d, maxScaleDown: %d)", availablePodCount, minAvailable, maxScaleDown)
+	return availablePodCount - minAvailable
+}
 
-	sort.Sort(sort.Reverse(replicasetutil.ReplicaSetsByRevisionNumber(oldRSs)))
+// oldReplicaSetPlan is what one pass does with one old ReplicaSet of a canary Rollout.
+type oldReplicaSetPlan struct {
+	rs *appsv1.ReplicaSet
+	// replicas is what the ReplicaSet is to have.
+	replicas int32
+	// delay is what the scale-down delay asks for besides, if it applies to the ReplicaSet.
+	delay scaleDownDelayPlan
+}
 
-	if canProceed, err := c.canProceedWithScaleDownAnnotation(oldRSs); !canProceed || err != nil {
-		return 0, err
-	}
-
+// canaryOldReplicaSetPlans decides what to do with the old ReplicaSets of a canary Rollout, which are given
+// from the newest to the oldest, when maxScaleDown pods may go. ReplicaSets that are left alone are not in
+// the result. It reads the context and the listers and changes nothing.
+func (c *rolloutContext) canaryOldReplicaSetPlans(oldRSs []*appsv1.ReplicaSet, maxScaleDown int32) []oldReplicaSetPlan {
+	var plans []oldReplicaSetPlan
 	annotationedRSs := int32(0)
 	for _, targetRS := range oldRSs {
 		if c.rollout.Spec.Strategy.Canary.TrafficRouting != nil && c.isReplicaSetReferenced(targetRS) {
@@ -133,12 +132,12 @@ func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.Repli
 			// cannot scale down this ReplicaSet.
 			continue
 		}
-		desiredReplicaCount := int32(0)
+		plan := oldReplicaSetPlan{rs: targetRS}
 		if c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
 			// For basic canary, we must scale down all other ReplicaSets because existence of
 			// those pods will cause traffic to be served by them
 			if *targetRS.Spec.Replicas > maxScaleDown {
-				desiredReplicaCount = *targetRS.Spec.Replicas - maxScaleDown
+				plan.replicas = *targetRS.Spec.Replicas - maxScaleDown
 			}
 		} else {
 			if rolloututil.IsFullyPromoted(c.rollout) || replicasetutil.HasScaleDownDeadline(targetRS) {
@@ -146,12 +145,13 @@ func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.Repli
 				// this ReplicaSet is likely the previous stable. We should do one of two things:
 				if c.rollout.Spec.Strategy.Canary.DynamicStableScale {
 					// 1. if we are using dynamic scaling, then this should be scaled down to 0 now
-					desiredReplicaCount = 0
+					plan.replicas = 0
 				} else {
 					// 2. otherwise, honor scaledown delay second and keep replicas of the current step
-					annotationedRSs, desiredReplicaCount, err = c.scaleDownDelayHelper(targetRS, annotationedRSs, *targetRS.Spec.Replicas)
-					if err != nil {
-						return totalScaledDown, err
+					plan.delay = c.scaleDownDelayPlan(targetRS, annotationedRSs, *targetRS.Spec.Replicas)
+					plan.replicas = plan.delay.replicas
+					if plan.delay.counted {
+						annotationedRSs++
 					}
 				}
 			} else {
@@ -164,21 +164,76 @@ func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.Repli
 				c.log.Infof("scaling down intermediate RS '%s'", targetRS.Name)
 			}
 		}
-		if *targetRS.Spec.Replicas == desiredReplicaCount {
+		plans = append(plans, plan)
+		maxScaleDown -= *targetRS.Spec.Replicas - plan.replicas
+	}
+	return plans
+}
+
+// scaleDownOldReplicaSetsForCanary scales down old replica sets when rollout strategy is "canary".
+func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.ReplicaSet) (int32, error) {
+	// Clean up unhealthy replicas first, otherwise unhealthy replicas will block rollout
+	// and cause timeout. See https://github.com/kubernetes/kubernetes/issues/16737
+	oldRSs, totalScaledDown, err := c.cleanupUnhealthyReplicas(oldRSs)
+	if err != nil {
+		return totalScaledDown, nil
+	}
+	maxScaleDown := c.canaryScaleDownBudget()
+	if maxScaleDown <= 0 {
+		// Cannot scale down.
+		return 0, nil
+	}
+	availablePodCount := replicasetutil.GetAvailableReplicaCountForReplicaSets(c.allRSs)
+	c.log.Infof("Found %d available pods, scaling down old RSes (minAvailable: %d, maxScaleDown: %d)", availablePodCount, availablePodCount-maxScaleDown, maxScaleDown)
+
+	sort.Sort(sort.Reverse(replicasetutil.ReplicaSetsByRevisionNumber(oldRSs)))
+
+	if canProceed, err := c.canProceedWithScaleDownAnnotation(oldRSs); !canProceed || err != nil {
+		return 0, err
+	}
+
+	for _, plan := range c.canaryOldReplicaSetPlans(oldRSs, maxScaleDown) {
+		if err := c.carryOutScaleDownDelay(plan.rs, plan.delay); err != nil {
+			return totalScaledDown, err
+		}
+		if *plan.rs.Spec.Replicas == plan.replicas {
 			// already at desired account, nothing to do
 			continue
 		}
 		// Scale down.
-		_, _, err = c.scaleReplicaSetAndRecordEvent(targetRS, desiredReplicaCount)
+		_, _, err = c.scaleReplicaSetAndRecordEvent(plan.rs, plan.replicas)
 		if err != nil {
 			return totalScaledDown, fmt.Errorf("failed to scaleReplicaSetAndRecordEvent in scaleDownOldReplicaSetsForCanary: %w", err)
 		}
-		scaleDownCount := *targetRS.Spec.Replicas - desiredReplicaCount
-		maxScaleDown -= scaleDownCount
-		totalScaledDown += scaleDownCount
+		totalScaledDown += *plan.rs.Spec.Replicas - plan.replicas
 	}
 
 	return totalScaledDown, nil
+}
+
+// needsTargetGroupVerification says whether the stable target group has to be verified before the old ReplicaSets
+// of the Rollout may get a scale-down deadline: for a canary with ALB traffic routing that has an old ReplicaSet
+// which still has pods and no deadline. It reads the Rollout and the ReplicaSets and calls nothing.
+func needsTargetGroupVerification(rollout *v1alpha1.Rollout, oldRSs []*appsv1.ReplicaSet) bool {
+	isALBCanary := rollout.Spec.Strategy.Canary != nil && rollout.Spec.Strategy.Canary.TrafficRouting != nil && rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil
+	if !isALBCanary {
+		// Only ALB
+		return false
+	}
+
+	for _, targetRS := range oldRSs {
+		if *targetRS.Spec.Replicas > 0 && !replicasetutil.HasScaleDownDeadline(targetRS) {
+			// We encountered an old ReplicaSet that is not yet scaled down, and is not annotated
+			// We only verify target groups if there is something to scale down.
+			return true
+		}
+	}
+	// All ReplicaSets are either scaled down, or have a scale-down-deadline annotation.
+	// The presence of the scale-down-deadline on all oldRSs, implies we can proceed with
+	// scale down, because we only add that annotation when target groups have been verified.
+	// Therefore, we return false to avoid performing verification again and making unnecessary
+	// AWS API calls.
+	return false
 }
 
 // canProceedWithScaleDownAnnotation returns whether or not it is safe to proceed with annotating
@@ -188,27 +243,7 @@ func (c *rolloutContext) scaleDownOldReplicaSetsForCanary(oldRSs []*appsv1.Repli
 // stable target group endpoints are registered properly.
 // NOTE: this method was written in a way which avoids AWS API calls.
 func (c *rolloutContext) canProceedWithScaleDownAnnotation(oldRSs []*appsv1.ReplicaSet) (bool, error) {
-	isALBCanary := c.rollout.Spec.Strategy.Canary != nil && c.rollout.Spec.Strategy.Canary.TrafficRouting != nil && c.rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil
-	if !isALBCanary {
-		// Only ALB
-		return true, nil
-	}
-
-	needToVerifyTargetGroups := false
-	for _, targetRS := range oldRSs {
-		if *targetRS.Spec.Replicas > 0 && !replicasetutil.HasScaleDownDeadline(targetRS) {
-			// We encountered an old ReplicaSet that is not yet scaled down, and is not annotated
-			// We only verify target groups if there is something to scale down.
-			needToVerifyTargetGroups = true
-			break
-		}
-	}
-	if !needToVerifyTargetGroups {
-		// All ReplicaSets are either scaled down, or have a scale-down-deadline annotation.
-		// The presence of the scale-down-deadline on all oldRSs, implies we can proceed with
-		// scale down, because we only add that annotation when target groups have been verified.
-		// Therefore, we return true to avoid performing verification again and making unnecessary
-		// AWS API calls.
+	if !needsTargetGroupVerification(c.rollout, oldRSs) {
 		return true, nil
 	}
 	stableSvcName, _ := trafficrouting.GetStableAndCanaryServices(c.rollout, true)
@@ -266,6 +301,18 @@ func (c *rolloutContext) completedCurrentCanaryStep() bool {
 }
 
 func (c *rolloutContext) syncRolloutStatusCanary() error {
+	newStatus, err := c.canaryStatus()
+	if err != nil {
+		return err
+	}
+	return c.persistRolloutStatus(&newStatus)
+}
+
+// canaryStatus works out the status of a canary Rollout at the end of a pass, short of what persistRolloutStatus
+// adds to every status. It notes what the pass decided in the pause context and records events, and writes
+// nothing, except that a promotion can scale down the Deployment of a workloadRef; if that fails, the error
+// is returned and the status is not to be saved.
+func (c *rolloutContext) canaryStatus() (v1alpha1.RolloutStatus, error) {
 	newStatus := c.calculateBaseStatus()
 	newStatus.AvailableReplicas = replicasetutil.GetAvailableReplicaCountForReplicaSets(c.allRSs)
 	newStatus.HPAReplicas = replicasetutil.GetActualReplicaCountForReplicaSets(c.allRSs)
@@ -293,7 +340,7 @@ func (c *rolloutContext) syncRolloutStatusCanary() error {
 				newStatus.CurrentStepIndex = &stepCount
 			}
 		}
-		return c.persistRolloutStatus(&newStatus)
+		return newStatus, nil
 	}
 
 	if c.rollout.Status.PromoteFull || c.isRollbackWithinWindow() {
@@ -307,9 +354,9 @@ func (c *rolloutContext) syncRolloutStatusCanary() error {
 	if reason := c.shouldFullPromote(newStatus); reason != "" {
 		err := c.promoteStable(&newStatus, reason)
 		if err != nil {
-			return err
+			return newStatus, err
 		}
-		return c.persistRolloutStatus(&newStatus)
+		return newStatus, nil
 	}
 
 	if c.pauseContext.IsAborted() {
@@ -320,7 +367,7 @@ func (c *rolloutContext) syncRolloutStatusCanary() error {
 				newStatus.CurrentStepIndex = ptr.To[int32](0)
 			}
 		}
-		return c.persistRolloutStatus(&newStatus)
+		return newStatus, nil
 	}
 
 	if c.completedCurrentCanaryStep() {
@@ -333,7 +380,7 @@ func (c *rolloutContext) syncRolloutStatusCanary() error {
 	}
 
 	newStatus.CurrentStepIndex = currentStepIndex
-	return c.persistRolloutStatus(&newStatus)
+	return newStatus, nil
 }
 
 func (c *rolloutContext) reconcileCanaryReplicaSets() (bool, error) {

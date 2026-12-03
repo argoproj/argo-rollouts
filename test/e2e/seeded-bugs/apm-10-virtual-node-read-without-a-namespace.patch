@@ -1,0 +1,12 @@
+diff --git a/rollout/trafficrouting/appmesh/resource_client.go b/rollout/trafficrouting/appmesh/resource_client.go
+index bcd9d352..4fd005ba 100644
+--- a/rollout/trafficrouting/appmesh/resource_client.go
++++ b/rollout/trafficrouting/appmesh/resource_client.go
+@@ -35,7 +35,6 @@ func (rc *ResourceClient) GetVirtualRouterCR(ctx context.Context, namespace stri
+ 
+ func (rc *ResourceClient) GetVirtualNodeCR(ctx context.Context, namespace string, name string) (*unstructured.Unstructured, error) {
+ 	return rc.client.Resource(appmeshutil.GetAppMeshVirtualNodeGVR()).
+-		Namespace(namespace).
+ 		Get(ctx, name, metav1.GetOptions{})
+ }
+ 

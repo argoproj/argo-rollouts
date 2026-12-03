@@ -1,0 +1,13 @@
+diff --git a/utils/analysis/helpers.go b/utils/analysis/helpers.go
+index 142b6dae..84dc7d69 100644
+--- a/utils/analysis/helpers.go
++++ b/utils/analysis/helpers.go
+@@ -137,7 +137,7 @@ func GetDryRunMetrics(dryRunMetrics []v1alpha1.DryRun, metrics []v1alpha1.Metric
+ 				matchCount++
+ 			}
+ 		}
+-		if matchCount < 1 {
++		if matchCount < 0 {
+ 			return metricsMap, fmt.Errorf("dryRun[%d]: Rule didn't match any metric name(s)", index)
+ 		}
+ 	}

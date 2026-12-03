@@ -2,6 +2,7 @@ package rollout
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -74,35 +75,15 @@ func (p *RolloutPodRestarter) Reconcile(roCtx *rolloutContext) (int, error) {
 	if err != nil {
 		return restarted, err
 	}
-	// total replicas can be higher than spec.replicas (e.g. when we are a canary weight that is not
-	// evenly divisible by the spec.replicas)
-	totalReplicas := replicasetutil.GetReplicaCountForReplicaSets(s.allRSs)
-	replicas := defaults.GetReplicasOrDefault(roCtx.rollout.Spec.Replicas)
-	available := getAvailablePodCount(rolloutPods, roCtx.rollout.Spec.MinReadySeconds)
-	maxUnavailable := replicasetutil.MaxUnavailable(roCtx.rollout)
-	// maxUnavailable might be 0. we ignore this because need to be able to restart at least 1
-	concurrentRestart := maxInt(maxUnavailable, int32(1))
-
-	// we take the higher of totalReplicas vs. replicas when calculating effectiveMinAvailable
-	// to handle the case where we are at a non-divisible canary weight
-	effMinAvailable := maxInt(replicas, totalReplicas) - concurrentRestart
-
-	canRestart := available - effMinAvailable
-	logCtx.Infof("Reconcile pod restart (replicas:%d, totalReplicas:%d, available:%d, maxUnavailable:%d, effectiveMinAvailable:%d, concurrentRestart:%d, canRestart:%d)",
-		replicas, totalReplicas, available, maxUnavailable, effMinAvailable, concurrentRestart, canRestart)
+	plan := planPodRestart(roCtx.rollout, s.allRSs, rolloutPods)
+	logCtx.Infof("Reconcile pod restart (%s)", plan.reasoning)
 
 	restartedAt := roCtx.rollout.Spec.RestartAt
-	needsRestart := 0
-	for _, pod := range rolloutPods {
-		if pod.CreationTimestamp.After(restartedAt.Time) || pod.CreationTimestamp.Equal(restartedAt) {
-			continue
-		}
-		needsRestart += 1
+	needsRestart := plan.needsRestart
+	canRestart := plan.canRestart
+	for _, pod := range plan.candidates {
 		if canRestart <= 0 {
-			continue
-		}
-		if pod.DeletionTimestamp != nil {
-			continue
+			break
 		}
 		newLogCtx := logCtx.WithField("Pod", pod.Name).WithField("CreatedAt", pod.CreationTimestamp.Format(time.RFC3339)).WithField("RestartAt", restartedAt.Format(time.RFC3339))
 		newLogCtx.Info("restarting Pod that's older than restartAt Time")
@@ -137,6 +118,71 @@ func (p *RolloutPodRestarter) Reconcile(roCtx *rolloutContext) (int, error) {
 	return restarted, err
 }
 
+// podRestartPlan is what a pass of a restart does with the pods of a Rollout.
+type podRestartPlan struct {
+	// needsRestart is how many pods are older than spec.restartAt, those that are being deleted included.
+	needsRestart int
+	// candidates are the pods that are older than spec.restartAt and are not being deleted, in the order in
+	// which they are evicted.
+	candidates []*corev1.Pod
+	// canRestart is how many of the candidates may be evicted in this pass. It can be zero or less.
+	canRestart int32
+	// reasoning is the numbers that canRestart comes from, for the log.
+	reasoning string
+}
+
+// planPodRestart decides which pods of a Rollout a pass of a restart evicts. The ReplicaSets are in the order
+// in which their pods are to go. As many pods are evicted at once as maxUnavailable allows, and at least one;
+// pods that are unavailable already count against that.
+func planPodRestart(ro *v1alpha1.Rollout, sortedRSs []*appsv1.ReplicaSet, rolloutPods []*corev1.Pod) podRestartPlan {
+	// total replicas can be higher than spec.replicas (e.g. when we are a canary weight that is not
+	// evenly divisible by the spec.replicas)
+	totalReplicas := replicasetutil.GetReplicaCountForReplicaSets(sortedRSs)
+	replicas := defaults.GetReplicasOrDefault(ro.Spec.Replicas)
+	available := getAvailablePodCount(rolloutPods, ro.Spec.MinReadySeconds)
+	maxUnavailable := replicasetutil.MaxUnavailable(ro)
+	// maxUnavailable might be 0. we ignore this because need to be able to restart at least 1
+	concurrentRestart := maxInt(maxUnavailable, int32(1))
+
+	// we take the higher of totalReplicas vs. replicas when calculating effectiveMinAvailable
+	// to handle the case where we are at a non-divisible canary weight
+	effMinAvailable := maxInt(replicas, totalReplicas) - concurrentRestart
+
+	plan := podRestartPlan{canRestart: available - effMinAvailable}
+	plan.reasoning = fmt.Sprintf("replicas:%d, totalReplicas:%d, available:%d, maxUnavailable:%d, effectiveMinAvailable:%d, concurrentRestart:%d, canRestart:%d",
+		replicas, totalReplicas, available, maxUnavailable, effMinAvailable, concurrentRestart, plan.canRestart)
+
+	restartedAt := ro.Spec.RestartAt
+	for _, pod := range rolloutPods {
+		if pod.CreationTimestamp.After(restartedAt.Time) || pod.CreationTimestamp.Equal(restartedAt) {
+			continue
+		}
+		plan.needsRestart += 1
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		plan.candidates = append(plan.candidates, pod)
+	}
+	return plan
+}
+
+// podsOfReplicaSets returns the pods that one of the ReplicaSets owns.
+func podsOfReplicaSets(pods []corev1.Pod, allRSs []*appsv1.ReplicaSet) []*corev1.Pod {
+	rolloutReplicaSetUIDS := make(map[types.UID]bool)
+	for _, rs := range allRSs {
+		rolloutReplicaSetUIDS[rs.UID] = true
+	}
+	var rolloutPods []*corev1.Pod
+	for i, pod := range pods {
+		for _, ownerRef := range pod.OwnerReferences {
+			if _, ok := rolloutReplicaSetUIDS[ownerRef.UID]; ok {
+				rolloutPods = append(rolloutPods, &pods[i])
+			}
+		}
+	}
+	return rolloutPods
+}
+
 func maxInt(left, right int32) int32 {
 	if left > right {
 		return left
@@ -159,19 +205,7 @@ func (p *RolloutPodRestarter) getRolloutPods(ctx context.Context, ro *v1alpha1.R
 	if err != nil {
 		return nil, err
 	}
-	rolloutReplicaSetUIDS := make(map[types.UID]bool)
-	for _, rs := range allRSs {
-		rolloutReplicaSetUIDS[rs.UID] = true
-	}
-	var rolloutPods []*corev1.Pod
-	for i, pod := range pods.Items {
-		for _, ownerRef := range pod.OwnerReferences {
-			if _, ok := rolloutReplicaSetUIDS[ownerRef.UID]; ok {
-				rolloutPods = append(rolloutPods, &pods.Items[i])
-			}
-		}
-	}
-	return rolloutPods, nil
+	return podsOfReplicaSets(pods.Items, allRSs), nil
 }
 
 func getAvailablePodCount(pods []*corev1.Pod, minReadySeconds int32) int32 {

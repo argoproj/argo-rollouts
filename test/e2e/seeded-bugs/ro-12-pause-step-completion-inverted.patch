@@ -1,0 +1,13 @@
+diff --git a/rollout/canary.go b/rollout/canary.go
+index bd88cb1c..923a5ecb 100644
+--- a/rollout/canary.go
++++ b/rollout/canary.go
+@@ -271,7 +271,7 @@ func (c *rolloutContext) completedCurrentCanaryStep() bool {
+ 	}
+ 	switch {
+ 	case currentStep.Pause != nil:
+-		return c.pauseContext.CompletedCanaryPauseStep(*currentStep.Pause)
++		return !c.pauseContext.CompletedCanaryPauseStep(*currentStep.Pause)
+ 	case currentStep.SetCanaryScale != nil:
+ 		return replicasetutil.AtDesiredReplicaCountsForCanary(c.rollout, c.newRS, c.stableRS, c.otherRSs, c.newStatus.Canary.Weights)
+ 	case currentStep.SetWeight != nil:

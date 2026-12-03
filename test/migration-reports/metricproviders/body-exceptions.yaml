@@ -1,0 +1,106 @@
+# Read by
+#   go run ./hack/testmigration bodydiff -dir metricproviders -renames "" \
+#     -exceptions test/migration-reports/metricproviders/body-exceptions.yaml
+# An entry whose test no longer differs is reported as stale.
+#
+# Unit tests of metricproviders/datadog, influxdb, job, newrelic and wavefront
+# whose bodies differ from the baseline 62d3a0a7, keyed <dir>:<Test>, with the
+# reason. Every other test of these packages that is at the baseline has its
+# body unchanged (47 of 65).
+#
+# The four HTTP providers (Datadog, InfluxDB, New Relic, Wavefront) make one
+# call to the API server: the read of the Secret with their credentials. It
+# is a package variable, getSecret, in each package now; its default makes
+# the same call as before. The tests below built a fake clientset with a
+# reactor that answered every "get" with the test's Secret (or an error),
+# whatever its namespace and name. That became a function given to the seam
+# with answerSecretReads (secret_test.go of each package), which a cleanup
+# puts back, and the clientset the test passes is nil. What all of them lose:
+# the line of the seam's default, the real call, is not run by a unit test
+# any more. It is run on a cluster by test/e2e:TestAnalysisRunDatadogMetric,
+# TestAnalysisRunInfluxdbMetric and TestAnalysisRunNewRelicMetric; for
+# Wavefront by nothing (its client cannot be pointed at a server of the test).
+#
+# The job provider's tests of Resume (and three that built a fake clientset
+# and never called it) get their provider from newListerJobProvider
+# (metricproviders/job/resume_test.go): the generated Job and Pod listers
+# over stores in memory that hold the test's objects, and no client. The
+# only line that changed in each is the one that builds the provider:
+# newTestJobProvider(...) became newListerJobProvider(...) with the same
+# arguments.
+
+metricproviders/datadog:TestFindCredentials: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the case's Secret, and findCredentials is passed nil
+  for the clientset. Assertions unchanged. Which Secret is read was not
+  asserted and still is not here; TestWhichSecretTheCredentialsComeFrom,
+  which is new, asserts it.
+metricproviders/datadog:TestRequestTimeout: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the token Secret, and NewDatadogProvider is passed
+  nil for the clientset. Assertions unchanged.
+metricproviders/datadog:TestRunSuite: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the token Secret, or an empty Secret for the cases
+  with the keys in the environment (the reactor returned nil there, which
+  the fake clientset turned into an empty Secret; the environment is read
+  first and that branch is never reached, as before). NewDatadogProvider is
+  passed nil for the clientset. Assertions unchanged.
+metricproviders/datadog:TestRunSuiteV2: >-
+  As TestRunSuite: the reactor became a function given to the seam, and the
+  clientset passed is nil. Assertions unchanged.
+metricproviders/datadog:TestRunSuit: >-
+  The fake clientset with a reactor that answered every read with the case's
+  Secret, or with the error "api error", became answerSecretReads with a
+  function that does the same, and NewSecretFinder is passed nil for the
+  clientset. The finder is still built with the name "" and the namespace
+  "", as before; a real client would refuse the empty name (survey C8).
+  Assertions unchanged.
+metricproviders/influxdb:TestNewInfluxdbAPI: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the test's Secret; the reactor that the last subtest
+  prepended to fail the read became a second answerSecretReads in that
+  subtest, which returns the error "secret not found" and is put back when
+  the subtest ends. NewInfluxdbAPI is passed nil for the clientset (four
+  calls). Assertions unchanged. The subtests still share and change the
+  Secret and the metric, in order (survey C7).
+metricproviders/newrelic:TestNewNewRelicAPIClient: >-
+  As TestNewInfluxdbAPI: the reactor became answerSecretReads, the error
+  reactor of the last subtest a second answerSecretReads in that subtest,
+  and NewNewRelicAPIClient is passed nil for the clientset (nine calls).
+  Assertions unchanged.
+metricproviders/newrelic:TestAccountIDOverrideReachesQuery: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the test's Secret, and NewNewRelicAPIClient is
+  passed nil for the clientset. Assertions unchanged.
+metricproviders/wavefront:TestNewWavefrontAPI: >-
+  The fake clientset and its reactor became answerSecretReads with a
+  function that returns the test's Secret, and NewWavefrontAPI is passed nil
+  for the clientset (two calls). Assertions unchanged.
+metricproviders/job:TestType: >-
+  newTestJobProvider() became newListerJobProvider(). The test never used the
+  fake clientset it built.
+metricproviders/job:TestResumeRunningJob: >-
+  newTestJobProvider(job) became newListerJobProvider(job): the Job is in the
+  store of the Job lister instead of in a fake clientset whose informer
+  filled the lister. Resume reads the lister only.
+metricproviders/job:TestResumeRunningJobWithFailedPods: >-
+  newTestJobProvider(job, pod) became newListerJobProvider(job, pod): the Job
+  and the Pod are in the stores of the two listers.
+metricproviders/job:TestResumeRunningJobWithFailedInitContainer: >-
+  newTestJobProvider(job, pod) became newListerJobProvider(job, pod).
+metricproviders/job:TestResumeCompletedJob: >-
+  newTestJobProvider(job) became newListerJobProvider(job).
+metricproviders/job:TestResumeFailedJob: >-
+  newTestJobProvider(job) became newListerJobProvider(job).
+metricproviders/job:TestResumeErrorJob: >-
+  newTestJobProvider() became newListerJobProvider(). The lister of an
+  informer is the same generated lister over the informer's store, so the
+  not-found text the test reads is the same.
+metricproviders/job:TestResumeMeasurementNoMetadata: >-
+  newTestJobProvider() became newListerJobProvider(). The test never used the
+  fake clientset it built.
+metricproviders/job:TestTerminateMeasurementNoMetadata: >-
+  newTestJobProvider() became newListerJobProvider(). The test never used the
+  fake clientset it built: Terminate returns before the delete. Were it to
+  get that far, the nil client would panic.

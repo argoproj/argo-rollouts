@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/replicaset_info.go b/pkg/kubectl-argo-rollouts/info/replicaset_info.go
+index 4c1a3a18..59ee4174 100644
+--- a/pkg/kubectl-argo-rollouts/info/replicaset_info.go
++++ b/pkg/kubectl-argo-rollouts/info/replicaset_info.go
+@@ -81,7 +81,7 @@ func GetReplicaSetInfo(ownerUID types.UID, ro *v1alpha1.Rollout, allReplicaSets
+ 		rsInfos = append(rsInfos, rsInfo)
+ 	}
+ 	sort.Slice(rsInfos[:], func(i, j int) bool {
+-		if rsInfos[i].Revision != rsInfos[j].Revision {
++		if rsInfos[i].Revision != rsInfos[i].Revision {
+ 			return rsInfos[i].Revision > rsInfos[j].Revision
+ 		}
+ 		if rsInfos[i].ObjectMeta.CreationTimestamp != rsInfos[j].ObjectMeta.CreationTimestamp {

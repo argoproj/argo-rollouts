@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/apisix/apisix.go b/rollout/trafficrouting/apisix/apisix.go
+index 0faaf2d4..d1fdc0d3 100644
+--- a/rollout/trafficrouting/apisix/apisix.go
++++ b/rollout/trafficrouting/apisix/apisix.go
+@@ -442,7 +442,7 @@ func (r *Reconciler) RemoveManagedRoutes() error {
+ 
+ 	for _, managedRoute := range managedRoutes {
+ 		apisixRoute, err := r.Client.Get(ctx, managedRoute.Name, metav1.GetOptions{})
+-		if err != nil {
++		if err == nil {
+ 			if !k8serrors.IsNotFound(err) {
+ 				return err
+ 			} else {

@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/alb/alb.go b/rollout/trafficrouting/alb/alb.go
+index 0493c4bf..8e488a17 100644
+--- a/rollout/trafficrouting/alb/alb.go
++++ b/rollout/trafficrouting/alb/alb.go
+@@ -422,7 +422,7 @@ func updateTargetGroupStatus(status *v1alpha1.ALBStatus, tg *aws.TargetGroupMeta
+ 			status.CanaryTargetGroup.FullName = ""
+ 			log.Errorf("error parsing canary target group arn: '%s'", *tg.TargetGroupArn)
+ 		}
+-	} else if tg.Tags[defaults.GetalbTagKeyResourceID()] == stableResourceID {
++	} else if tg.Tags[defaults.GetalbTagKeyResourceID()] != stableResourceID {
+ 		status.StableTargetGroup.Name = *tg.TargetGroupName
+ 		status.StableTargetGroup.ARN = *tg.TargetGroupArn
+ 		if tgArnParts := strings.Split(*tg.TargetGroupArn, "/"); len(tgArnParts) > 1 {

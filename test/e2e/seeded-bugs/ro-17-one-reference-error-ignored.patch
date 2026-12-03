@@ -1,0 +1,13 @@
+diff --git a/rollout/controller.go b/rollout/controller.go
+index 153a590d..36adade5 100644
+--- a/rollout/controller.go
++++ b/rollout/controller.go
+@@ -632,7 +632,7 @@ func (c *rolloutContext) getRolloutValidationErrors() error {
+ 	}
+ 
+ 	rolloutValidationErrors = validation.ValidateRolloutReferencedResources(c.rollout, *refResources)
+-	if len(rolloutValidationErrors) > 0 {
++	if len(rolloutValidationErrors) > 1 {
+ 		return rolloutValidationErrors[0]
+ 	}
+ 	return nil

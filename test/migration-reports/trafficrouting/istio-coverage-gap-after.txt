@@ -1,0 +1,6 @@
+rollout/trafficrouting/istio/controller.go
+  209-211   1 stmt  TestGetReferencedMultipleVirtualServices, TestGetReferencedVirtualServices
+rollout/trafficrouting/istio/istio.go
+  783-785   1 stmt  TestMultipleVirtualServiceReconcileAmbiguousRoutes, TestMultipleVirtualServiceReconcileInvalidValidation, TestReconcileAmbiguousRoutes and 5 more
+  1664-1666 1 stmt  TestRemoveManagedRoutesWithInvalidHTTPRoutes, TestRemoveManagedRoutesWithInvalidManagedRouteEntries
+the old tests execute 551 blocks (867 statements); 3 blocks (3 statements) of those are executed by none of the new profiles

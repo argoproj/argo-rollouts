@@ -1,0 +1,13 @@
+diff --git a/rollout/replicaset.go b/rollout/replicaset.go
+index ee03f305..965f5859 100644
+--- a/rollout/replicaset.go
++++ b/rollout/replicaset.go
+@@ -359,7 +359,7 @@ func (c *rolloutContext) reconcileOtherReplicaSets() (bool, error) {
+ 
+ // cleanupUnhealthyReplicas will scale down old replica sets with unhealthy replicas, so that all unhealthy replicas will be deleted.
+ func (c *rolloutContext) cleanupUnhealthyReplicas(oldRSs []*appsv1.ReplicaSet) ([]*appsv1.ReplicaSet, int32, error) {
+-	sort.Sort(controller.ReplicaSetsByCreationTimestamp(oldRSs))
++	sort.Sort(sort.Reverse(controller.ReplicaSetsByCreationTimestamp(oldRSs)))
+ 	// Safely scale down all old replica sets with unhealthy replicas. Replica set will sort the pods in the order
+ 	// such that not-ready < ready, unscheduled < scheduled, and pending < running. This ensures that unhealthy replicas will
+ 	// been deleted first and won't increase unavailability.

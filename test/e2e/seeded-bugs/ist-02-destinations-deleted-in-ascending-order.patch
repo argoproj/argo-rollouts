@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..0632a152 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -102,7 +102,7 @@ func (patches virtualServicePatches) patchVirtualService(httpRoutes []any, tlsRo
+ 			return -1
+ 		}
+ 		if a.toDelete {
+-			return b.destinationIndex - a.destinationIndex
++			return a.destinationIndex - b.destinationIndex
+ 		}
+ 		return 0
+ 	})

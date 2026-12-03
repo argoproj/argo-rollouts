@@ -12,9 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8sfake "k8s.io/client-go/kubernetes/fake"
-	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 )
@@ -206,9 +203,8 @@ func TestNewInfluxdbAPI(t *testing.T) {
 			Name: DefaultInfluxdbTokensSecretName,
 		},
 	}
-	fakeClient := k8sfake.NewSimpleClientset()
-	fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, tokenSecret, nil
+	answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+		return tokenSecret, nil
 	})
 
 	t.Run("with default settings", func(t *testing.T) {
@@ -217,7 +213,7 @@ func TestNewInfluxdbAPI(t *testing.T) {
 			influxdbOrg:     []byte("test-org"),
 			influxdbAddress: []byte("http://localhost:8086"),
 		}
-		_, err := NewInfluxdbAPI(metric, fakeClient)
+		_, err := NewInfluxdbAPI(metric, nil)
 		assert.Nil(t, err)
 	})
 
@@ -225,7 +221,7 @@ func TestNewInfluxdbAPI(t *testing.T) {
 		tokenSecret.Data = map[string][]byte{
 			influxdbToken: []byte("ABCDEFG01234"),
 		}
-		_, err := NewInfluxdbAPI(metric, fakeClient)
+		_, err := NewInfluxdbAPI(metric, nil)
 		assert.EqualError(t, err, "authToken, org, or address not found")
 	})
 
@@ -237,14 +233,14 @@ func TestNewInfluxdbAPI(t *testing.T) {
 			influxdbOrg:     []byte("test-org"),
 			influxdbAddress: []byte("http://localhost:8086"),
 		}
-		_, err := NewInfluxdbAPI(metric, fakeClient)
+		_, err := NewInfluxdbAPI(metric, nil)
 		assert.Nil(t, err)
 	})
 	t.Run("when the secret is not found", func(t *testing.T) {
-		fakeClient.PrependReactor("get", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
-			return true, nil, errors.New("secret not found")
+		answerSecretReads(t, func(namespace, name string) (*corev1.Secret, error) {
+			return nil, errors.New("secret not found")
 		})
-		_, err := NewInfluxdbAPI(metric, fakeClient)
+		_, err := NewInfluxdbAPI(metric, nil)
 		assert.NotNil(t, err)
 	})
 }

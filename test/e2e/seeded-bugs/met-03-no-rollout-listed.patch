@@ -1,0 +1,13 @@
+diff --git a/controller/metrics/rollouts.go b/controller/metrics/rollouts.go
+index 3d25de5a..7112a55e 100644
+--- a/controller/metrics/rollouts.go
++++ b/controller/metrics/rollouts.go
+@@ -50,7 +50,7 @@ func (c *rolloutCollector) Describe(ch chan<- *prometheus.Desc) {
+ 
+ // Collect implements the prometheus.Collector interface
+ func (c *rolloutCollector) Collect(ch chan<- prometheus.Metric) {
+-	rollouts, err := c.store.List(labels.NewSelector())
++	rollouts, err := c.store.List(labels.Nothing())
+ 	if err != nil {
+ 		log.Warnf("Failed to collect rollouts: %v", err)
+ 		return

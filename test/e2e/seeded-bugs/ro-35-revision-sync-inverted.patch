@@ -1,0 +1,13 @@
+diff --git a/rollout/stages.go b/rollout/stages.go
+index 5e0832a2..3902137f 100644
+--- a/rollout/stages.go
++++ b/rollout/stages.go
+@@ -90,7 +90,7 @@ func (c *rolloutContext) runStages(stages []strategyStage) error {
+ }
+ 
+ func canaryStageSyncRevisionOnChange(c *rolloutContext) stageResult {
+-	if !replicasetutil.PodTemplateOrStepsChanged(c.rollout, c.newRS) {
++	if replicasetutil.PodTemplateOrStepsChanged(c.rollout, c.newRS) {
+ 		return stageResult{outcome: stageContinue}
+ 	}
+ 	return c.afterRevisionSyncOnChange(c.getAllReplicaSetsAndSyncRevision())

@@ -1,0 +1,12 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index b7c10d7f..4273fd7c 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -137,7 +137,6 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
+ 		run.Status.Phase = newStatus
+ 		run.Status.Message = newMessage
+ 		if newStatus.Completed() {
+-			c.recordAnalysisRunCompletionEvent(run)
+ 			if run.Status.CompletedAt == nil {
+ 				now := timeutil.MetaNow()
+ 				run.Status.CompletedAt = &now

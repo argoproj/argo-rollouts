@@ -1,0 +1,13 @@
+diff --git a/rollout/trafficrouting/istio/istio.go b/rollout/trafficrouting/istio/istio.go
+index 4b88495c..1249b1bd 100644
+--- a/rollout/trafficrouting/istio/istio.go
++++ b/rollout/trafficrouting/istio/istio.go
+@@ -1469,7 +1469,7 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
+ // match from the trafficRouting.istio.virtualService[s].routes field and returns the []VirtualServiceRouteDestination array
+ // from the istio virtual service this can be useful to get the last set destination percentages on the canary route.
+ func getVirtualServiceSetWeightRoute(rolloutVsvcRouteNames []string, httpRoutes []VirtualServiceHTTPRoute) ([]VirtualServiceRouteDestination, error) {
+-	routeIndexesToPatch, err := getHttpRouteIndexesToPatch(rolloutVsvcRouteNames, httpRoutes)
++	routeIndexesToPatch, err := getHttpRouteIndexesToPatch(nil, httpRoutes)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("[getVirtualServiceSetWeightRoute] failed to get routes that need to be patch when set weight is called: %w", err)
+ 	}

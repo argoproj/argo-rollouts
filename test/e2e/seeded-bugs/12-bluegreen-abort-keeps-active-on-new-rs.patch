@@ -1,0 +1,13 @@
+diff --git a/rollout/service.go b/rollout/service.go
+index 61665ca0..3a74b56d 100644
+--- a/rollout/service.go
++++ b/rollout/service.go
+@@ -115,7 +115,7 @@ func (c *rolloutContext) activeServiceTarget(activeSvc *corev1.Service) (hash st
+ 	}
+ 
+ 	if c.rollout.Status.Abort {
+-		newPodHash = c.rollout.Status.StableRS
++		newPodHash = c.rollout.Status.CurrentPodHash
+ 	}
+ 	return newPodHash, true
+ }

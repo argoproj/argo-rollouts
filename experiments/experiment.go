@@ -55,6 +55,9 @@ type experimentContext struct {
 	// if isTerminating is true, will not create any analysis runs or replicasets, will scale down
 	// all existing replicasets, and terminate all analysis runs
 	isTerminating bool
+	// countsAs has, for an analysis whose run no longer decides how the Experiment ends, the record that
+	// does: the one from before this pass. reconcileAnalysisRun says when that is.
+	countsAs map[string]v1alpha1.ExperimentAnalysisRunStatus
 }
 
 func newExperimentContext(
@@ -93,6 +96,10 @@ func newExperimentContext(
 	}
 	return &exCtx
 }
+
+// scaleRetryDelay is how long the controller waits before it tries again to scale a ReplicaSet whose update the
+// API server refused with anything but a conflict. It is where the back-off of the controller's work queue ends.
+const scaleRetryDelay = 10 * time.Second
 
 func (ec *experimentContext) reconcile() *v1alpha1.ExperimentStatus {
 	for _, template := range ec.ex.Spec.Templates {
@@ -270,16 +277,24 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
 		ctx := context.TODO()
 		updatedRS, err := ec.kubeclientset.AppsV1().ReplicaSets(ec.ex.Namespace).Get(ctx, rs.Name, metav1.GetOptions{})
 		if err != nil {
-			ec.log.Warnf("Unable to get updated rs '%s'", updatedRS.Name)
-		} else {
-			ec.templateRSs[template.Name] = updatedRS
+			// Without the ReplicaSet as it is now there is nothing to scale:
+			// the client hands back an empty object with the error. Look
+			// again shortly. If the ReplicaSet is gone, the next reconcile
+			// creates it.
+			ec.log.Warnf("Unable to get updated rs '%s': %v", rs.Name, err)
+			ec.enqueueExperimentAfter(ec.ex, time.Second)
+			return
 		}
+		ec.templateRSs[template.Name] = updatedRS
 		rs = updatedRS
 	}
 	_, _, err := ec.scaleReplicaSetAndRecordEvent(rs, desiredReplicaCount)
 	if err != nil {
 		templateStatus.Status = v1alpha1.TemplateStatusError
 		templateStatus.Message = fmt.Sprintf("Unable to scale ReplicaSet for template '%s' to desired replica count '%v': %v", templateStatus.Name, desiredReplicaCount, err)
+		// The ReplicaSet does not have the size it should have, and nothing else brings the Experiment back
+		// here: the status above is written once and does not change with the next failure. Look again.
+		ec.enqueueExperimentAfter(ec.ex, scaleRetryDelay)
 	}
 }
 
@@ -316,6 +331,12 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
 			templateStatus.ServiceName = newService.Name
 			templateStatus.PodTemplateHash = podTemplateHash
 		}
+	} else if svc != nil {
+		// The Service is already there. Record it again: the status this
+		// reconcile started from can be older than the one that first recorded
+		// it, and the status patch replaces the whole templateStatuses list.
+		templateStatus.ServiceName = svc.Name
+		templateStatus.PodTemplateHash = podTemplateHash
 	}
 }
 
@@ -504,13 +525,30 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			if err != nil {
 				newStatus.Phase = v1alpha1.AnalysisPhaseError
 				newStatus.Message = err.Error()
+				return
 			}
 		}
-		return
 	}
 
+	// The record follows the run for as long as the run is not over, also while the Experiment is
+	// terminating: an Experiment with an analysis that is required for completion waits for this record,
+	// not for the run, before it ends.
 	newStatus.Phase = run.Status.Phase
 	newStatus.Message = run.Status.Message
+
+	// An Experiment without an analysis that is required for completion does not wait for its runs. It
+	// ends when its templates are done or when it is told to, and tells the runs that are still running
+	// to terminate. How such a run ends is recorded, and does not decide how the Experiment ends: for
+	// that, the run counts as it was recorded before this pass. Otherwise a pass that takes the
+	// Experiment for still running, because its copy is behind the controller's own write or because
+	// that write failed, would take the end of a run the Experiment has stopped (Inconclusive, for a Job
+	// that is cut short) for the result of the Experiment, and write it over the phase it ended with.
+	if ec.isTerminating && !experimentutil.HasRequiredAnalysisRuns(ec.ex) {
+		if ec.countsAs == nil {
+			ec.countsAs = map[string]v1alpha1.ExperimentAnalysisRunStatus{}
+		}
+		ec.countsAs[analysis.Name] = *prevStatus
+	}
 }
 
 // createAnalysisRun creates the analysis run. If an existing runs exists with same name, is
@@ -632,6 +670,9 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
 
 	for _, a := range ec.ex.Spec.Analyses {
 		as := experimentutil.GetAnalysisRunStatus(*ec.newStatus, a.Name)
+		if before, ok := ec.countsAs[a.Name]; ok {
+			as = &before
+		}
 		if analysisutil.IsWorse(worstStatus, as.Phase) {
 			worstStatus = as.Phase
 			message = as.Message

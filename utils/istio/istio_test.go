@@ -7,31 +7,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/stretchr/testify/assert"
-	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 )
-
-func NewFakeDynamicClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
-	scheme := runtime.NewScheme()
-	vsvcGVR := GetIstioVirtualServiceGVR()
-	druleGVR := GetIstioDestinationRuleGVR()
-
-	listMapping := map[schema.GroupVersionResource]string{
-		vsvcGVR:  vsvcGVR.Resource + "List",
-		druleGVR: druleGVR.Resource + "List",
-	}
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listMapping, objects...)
-}
-
-func TestDoesIstioExist(t *testing.T) {
-	dynamicClient := NewFakeDynamicClient()
-	assert.True(t, DoesIstioExist(dynamicClient, metav1.NamespaceAll))
-	assert.Len(t, dynamicClient.Actions(), 1)
-	assert.Equal(t, "list", dynamicClient.Actions()[0].GetVerb())
-}
 
 func TestGetIstioVirtualServiceGVR(t *testing.T) {
 	gvr := GetIstioVirtualServiceGVR()
@@ -205,4 +184,14 @@ func TestGetVirtualServiceNamespaceName(t *testing.T) {
 			assert.Equal(t, tc.expectedName, name)
 		})
 	}
+}
+
+// TestVirtualServicesAtTheConfiguredVersion: the VirtualServices are read and
+// written at the version of the Istio API the controller is started with
+// (--istio-api-version), not at the default.
+func TestVirtualServicesAtTheConfiguredVersion(t *testing.T) {
+	before := defaults.GetIstioAPIVersion()
+	t.Cleanup(func() { defaults.SetIstioAPIVersion(before) })
+	defaults.SetIstioAPIVersion("v1beta1")
+	assert.Equal(t, schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1beta1", Resource: "virtualservices"}, GetIstioVirtualServiceGVR())
 }

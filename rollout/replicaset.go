@@ -148,6 +148,69 @@ func (c *rolloutContext) syncNewRSReplicasAnnotation() error {
 	return nil
 }
 
+// newReplicaSetPlan is what a reconcile does with the new ReplicaSet of a Rollout.
+type newReplicaSetPlan struct {
+	// replicas is the size the ReplicaSet is scaled to, unless it is held.
+	replicas int32
+	// hold: the ReplicaSet keeps the size it has in this pass, and its desired-replicas annotation is brought
+	// up to date. That is for a ReplicaSet that an aborted Rollout keeps for a while (abortScaleDownDelay).
+	hold bool
+	// addDeadline: a ReplicaSet that is held gets a scale-down deadline this far ahead.
+	addDeadline *time.Duration
+	// requeueAfter: the Rollout is looked at again after this time, when the deadline of a ReplicaSet that is
+	// held is up.
+	requeueAfter *time.Duration
+}
+
+// newReplicaSetPlan decides what this pass does with the new ReplicaSet, which would be scaled to
+// newReplicasCount if the Rollout were not aborted. After an abort with a scale-down delay the ReplicaSet is
+// held: it gets a deadline once the stable ReplicaSet has all its pods, and is scaled to zero when the deadline
+// is past.
+func (c *rolloutContext) newReplicaSetPlan(newReplicasCount int32) newReplicaSetPlan {
+	plan := newReplicaSetPlan{replicas: newReplicasCount}
+	if !c.shouldDelayScaleDownOnAbort() {
+		return plan
+	}
+	abortScaleDownDelaySeconds, _ := defaults.GetAbortScaleDownDelaySecondsOrDefault(c.rollout)
+	c.log.Infof("Scale down new rs '%s' on abort (%v)", c.newRS.Name, abortScaleDownDelaySeconds)
+
+	// if the newRS has scale down annotation, check if it should be scaled down now
+	if scaleDownAtStr, ok := c.newRS.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey]; ok {
+		c.log.Infof("New rs '%s' has scaledown deadline annotation: %s", c.newRS.Name, scaleDownAtStr)
+		scaleDownAtTime, err := time.Parse(time.RFC3339, scaleDownAtStr)
+		if err != nil {
+			c.log.Warnf("Unable to read scaleDownAt label on rs '%s'", c.newRS.Name)
+			return plan
+		}
+		now := timeutil.MetaNow()
+		scaleDownAt := metav1.NewTime(scaleDownAtTime)
+		if scaleDownAt.After(now.Time) {
+			c.log.Infof("RS '%s' has not reached the scaleDownTime", c.newRS.Name)
+			remainingTime := scaleDownAt.Sub(now.Time)
+			if remainingTime < c.resyncPeriod {
+				plan.hold = true
+				plan.requeueAfter = &remainingTime
+			}
+			return plan
+		}
+		c.log.Infof("RS '%s' has reached the scaleDownTime", c.newRS.Name)
+		plan.replicas = int32(0)
+		return plan
+	}
+	if abortScaleDownDelaySeconds != nil {
+		plan.hold = true
+		// Don't annotate until the stable RS is fully scaled, i.e. able to serve 100%
+		// of traffic, since the deadline scales the canary to zero unconditionally.
+		// With dynamicStableScale this holds once the abort weight has stepped down to
+		// zero (see GetDesiredCanaryWeight). >= tolerates stable transiently exceeding
+		// spec.Replicas (e.g. HPA scale-in).
+		if c.stableRS.Status.AvailableReplicas >= *c.rollout.Spec.Replicas {
+			plan.addDeadline = abortScaleDownDelaySeconds
+		}
+	}
+	return plan
+}
+
 func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 	if c.newRS == nil {
 		return false, nil
@@ -157,57 +220,32 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 		return false, err
 	}
 
-	if c.shouldDelayScaleDownOnAbort() {
-		abortScaleDownDelaySeconds, _ := defaults.GetAbortScaleDownDelaySecondsOrDefault(c.rollout)
-		c.log.Infof("Scale down new rs '%s' on abort (%v)", c.newRS.Name, abortScaleDownDelaySeconds)
-
-		// if the newRS has scale down annotation, check if it should be scaled down now
-		if scaleDownAtStr, ok := c.newRS.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey]; ok {
-			c.log.Infof("New rs '%s' has scaledown deadline annotation: %s", c.newRS.Name, scaleDownAtStr)
-			scaleDownAtTime, err := time.Parse(time.RFC3339, scaleDownAtStr)
-			if err != nil {
-				c.log.Warnf("Unable to read scaleDownAt label on rs '%s'", c.newRS.Name)
-			} else {
-				now := timeutil.MetaNow()
-				scaleDownAt := metav1.NewTime(scaleDownAtTime)
-				if scaleDownAt.After(now.Time) {
-					c.log.Infof("RS '%s' has not reached the scaleDownTime", c.newRS.Name)
-					remainingTime := scaleDownAt.Sub(now.Time)
-					if remainingTime < c.resyncPeriod {
-						logCtx := logutil.WithRollout(c.rollout)
-						logCtx.Info("rollout enqueue due to scaleDownDelay")
-						c.enqueueRolloutAfter(c.rollout, remainingTime)
-						if err := c.syncNewRSReplicasAnnotation(); err != nil {
-							return false, fmt.Errorf("failed to sync newRS desired-replicas annotation while waiting for abort scale-down deadline: %w", err)
-						}
-						return false, nil
-					}
-				} else {
-					c.log.Infof("RS '%s' has reached the scaleDownTime", c.newRS.Name)
-					newReplicasCount = int32(0)
-				}
-			}
-		} else if abortScaleDownDelaySeconds != nil {
-			// Sync annotations before addScaleDownDelay's patch so a subsequent update of the
-			// stale newRS object cannot clobber the scale-down-deadline annotation.
+	plan := c.newReplicaSetPlan(newReplicasCount)
+	if plan.hold {
+		if plan.requeueAfter != nil {
+			logCtx := logutil.WithRollout(c.rollout)
+			logCtx.Info("rollout enqueue due to scaleDownDelay")
+			c.enqueueRolloutAfter(c.rollout, *plan.requeueAfter)
 			if err := c.syncNewRSReplicasAnnotation(); err != nil {
-				return false, fmt.Errorf("failed to sync newRS desired-replicas annotation before adding abort scale-down delay: %w", err)
+				return false, fmt.Errorf("failed to sync newRS desired-replicas annotation while waiting for abort scale-down deadline: %w", err)
 			}
-			// Don't annotate until the stable RS is fully scaled, i.e. able to serve 100%
-			// of traffic, since the deadline scales the canary to zero unconditionally.
-			// With dynamicStableScale this holds once the abort weight has stepped down to
-			// zero (see GetDesiredCanaryWeight). >= tolerates stable transiently exceeding
-			// spec.Replicas (e.g. HPA scale-in).
-			if c.stableRS.Status.AvailableReplicas >= *c.rollout.Spec.Replicas {
-				err = c.addScaleDownDelay(c.newRS, *abortScaleDownDelaySeconds)
-				if err != nil {
-					return false, err
-				}
-			}
-			// leave newRS scaled up until we annotate
 			return false, nil
 		}
+		// Sync annotations before addScaleDownDelay's patch so a subsequent update of the
+		// stale newRS object cannot clobber the scale-down-deadline annotation.
+		if err := c.syncNewRSReplicasAnnotation(); err != nil {
+			return false, fmt.Errorf("failed to sync newRS desired-replicas annotation before adding abort scale-down delay: %w", err)
+		}
+		if plan.addDeadline != nil {
+			err = c.addScaleDownDelay(c.newRS, *plan.addDeadline)
+			if err != nil {
+				return false, err
+			}
+		}
+		// leave newRS scaled up until we annotate
+		return false, nil
 	}
+	newReplicasCount = plan.replicas
 
 	scaled, _, err := c.scaleReplicaSetAndRecordEvent(c.newRS, newReplicasCount)
 
@@ -215,6 +253,25 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 		return scaled, fmt.Errorf("failed to scaleReplicaSetAndRecordEvent in reconcileNewReplicaSet: %w", err)
 	}
 
+	if targetScale, ok := c.migratedDeploymentScale(newReplicasCount); ok {
+		err = c.scaleDeployment(&targetScale)
+		if err != nil {
+			if c.rollout.Status.Phase == v1alpha1.RolloutPhaseHealthy {
+				c.log.Errorf("Failed to scale deployment to 0 during progressive migration: %v", err)
+			} else {
+				c.log.Errorf("Failed to scale deployment during progressive migration: %v", err)
+			}
+		}
+	}
+
+	return scaled, err
+}
+
+// migratedDeploymentScale is the number of replicas that the Deployment of a workloadRef with scaleDown:
+// progressively is to be scaled to, after the new ReplicaSet was sized for newReplicasCount. ok is false when
+// the Deployment is to be left as it is. A number below zero means zero. It reads the context and changes
+// nothing.
+func (c *rolloutContext) migratedDeploymentScale(newReplicasCount int32) (targetScale int32, ok bool) {
 	revision, _ := replicasetutil.Revision(c.newRS)
 
 	if revision == 1 && c.rollout.Spec.WorkloadRef != nil && c.rollout.Spec.WorkloadRef.ScaleDown == v1alpha1.ScaleDownProgressively {
@@ -226,25 +283,15 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 		// When healthy: Scale deployment to 0 to prevent external controllers (HPA/KEDA) from interfering
 		// When not healthy: Scale deployment based on rollout's ready replicas to maintain availability
 		if c.rollout.Status.Phase == v1alpha1.RolloutPhaseHealthy {
-			var targetScale int32 = 0
-			err = c.scaleDeployment(&targetScale)
-			if err != nil {
-				c.log.Errorf("Failed to scale deployment to 0 during progressive migration: %v", err)
-			}
-		} else {
-			// scale down the deployment when the rollout has ready replicas or scale up the deployment if rollout fails
-			oldScale := defaults.GetReplicasOrDefault(c.newRS.Spec.Replicas)
-			if c.rollout.Spec.Replicas != nil && (c.rollout.Status.ReadyReplicas > 0 || oldScale > newReplicasCount) {
-				targetScale := *c.rollout.Spec.Replicas - c.rollout.Status.ReadyReplicas
-				err = c.scaleDeployment(&targetScale)
-				if err != nil {
-					c.log.Errorf("Failed to scale deployment during progressive migration: %v", err)
-				}
-			}
+			return 0, true
+		}
+		// scale down the deployment when the rollout has ready replicas or scale up the deployment if rollout fails
+		oldScale := defaults.GetReplicasOrDefault(c.newRS.Spec.Replicas)
+		if c.rollout.Spec.Replicas != nil && (c.rollout.Status.ReadyReplicas > 0 || oldScale > newReplicasCount) {
+			return *c.rollout.Spec.Replicas - c.rollout.Status.ReadyReplicas, true
 		}
 	}
-
-	return scaled, err
+	return 0, false
 }
 
 // shouldDelayScaleDownOnAbort returns if we are aborted and we should delay scaledown of canary or preview
@@ -343,26 +390,38 @@ func (c *rolloutContext) cleanupUnhealthyReplicas(oldRSs []*appsv1.ReplicaSet) (
 	return oldRSs, totalScaledDown, nil
 }
 
-func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) (int32, int32, error) {
-	desiredReplicaCount := int32(0)
+// scaleDownDelayPlan is what the scale-down delay means for one old ReplicaSet in one pass.
+type scaleDownDelayPlan struct {
+	// replicas is what the ReplicaSet is to have.
+	replicas int32
+	// counted says that the ReplicaSet counts against scaleDownDelayRevisionLimit.
+	counted bool
+	// addDeadline, if set, is the delay after which the ReplicaSet is to be scaled down: it is written on the
+	// ReplicaSet as its deadline and the Rollout is looked at again after it.
+	addDeadline *time.Duration
+	// requeueAfter, if set, is the time after which the Rollout is looked at again, because the deadline of
+	// the ReplicaSet passes before the next resync.
+	requeueAfter *time.Duration
+}
+
+// scaleDownDelayPlan decides what to do with an old ReplicaSet that is scaled up or has a deadline.
+// annotationedRSs is the number of ReplicaSets before it that count against scaleDownDelayRevisionLimit, and
+// rolloutReplicas what a ReplicaSet inside its delay is to have. It reads the Rollout and the ReplicaSet and
+// changes nothing.
+func (c *rolloutContext) scaleDownDelayPlan(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) scaleDownDelayPlan {
+	plan := scaleDownDelayPlan{}
 	scaleDownRevisionLimit := GetScaleDownRevisionLimit(c.rollout)
 	if !replicasetutil.HasScaleDownDeadline(rs) && *rs.Spec.Replicas > 0 {
 		// This ReplicaSet is scaled up but does not have a scale down deadline. Add one.
 		if annotationedRSs < scaleDownRevisionLimit {
-			annotationedRSs++
-			desiredReplicaCount = *rs.Spec.Replicas
+			plan.counted = true
+			plan.replicas = *rs.Spec.Replicas
 			scaleDownDelaySeconds := defaults.GetScaleDownDelaySecondsOrDefault(c.rollout)
-			err := c.addScaleDownDelay(rs, scaleDownDelaySeconds)
-			if err != nil {
-				return annotationedRSs, desiredReplicaCount, err
-			}
-			logCtx := logutil.WithRollout(c.rollout)
-			logCtx.Info("rollout enqueue due to scaleDownDelay v2")
-			c.enqueueRolloutAfter(c.rollout, scaleDownDelaySeconds)
+			plan.addDeadline = &scaleDownDelaySeconds
 		}
 	} else if replicasetutil.HasScaleDownDeadline(rs) {
-		annotationedRSs++
-		if annotationedRSs > scaleDownRevisionLimit {
+		plan.counted = true
+		if annotationedRSs+1 > scaleDownRevisionLimit {
 			c.log.Infof("At ScaleDownDelayRevisionLimit (%d) and scaling down the rest", scaleDownRevisionLimit)
 		} else {
 			remainingTime, err := replicasetutil.GetTimeRemainingBeforeScaleDownDeadline(rs)
@@ -371,16 +430,41 @@ func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotatione
 			} else if remainingTime != nil {
 				c.log.Infof("RS '%s' has not reached the scaleDownTime", rs.Name)
 				if *remainingTime < c.resyncPeriod {
-					logCtx := logutil.WithRollout(c.rollout)
-					logCtx.Info("rollout enqueue due to scaleDownDelay v3")
-					c.enqueueRolloutAfter(c.rollout, *remainingTime)
+					plan.requeueAfter = remainingTime
 				}
-				desiredReplicaCount = rolloutReplicas
+				plan.replicas = rolloutReplicas
 			}
 		}
 	}
+	return plan
+}
 
-	return annotationedRSs, desiredReplicaCount, nil
+// carryOutScaleDownDelay writes the deadline a scaleDownDelayPlan asks for on the ReplicaSet and asks for the
+// Rollout to be looked at again when the plan says so.
+func (c *rolloutContext) carryOutScaleDownDelay(rs *appsv1.ReplicaSet, plan scaleDownDelayPlan) error {
+	if plan.addDeadline != nil {
+		err := c.addScaleDownDelay(rs, *plan.addDeadline)
+		if err != nil {
+			return err
+		}
+		logCtx := logutil.WithRollout(c.rollout)
+		logCtx.Info("rollout enqueue due to scaleDownDelay v2")
+		c.enqueueRolloutAfter(c.rollout, *plan.addDeadline)
+	}
+	if plan.requeueAfter != nil {
+		logCtx := logutil.WithRollout(c.rollout)
+		logCtx.Info("rollout enqueue due to scaleDownDelay v3")
+		c.enqueueRolloutAfter(c.rollout, *plan.requeueAfter)
+	}
+	return nil
+}
+
+func (c *rolloutContext) scaleDownDelayHelper(rs *appsv1.ReplicaSet, annotationedRSs int32, rolloutReplicas int32) (int32, int32, error) {
+	plan := c.scaleDownDelayPlan(rs, annotationedRSs, rolloutReplicas)
+	if plan.counted {
+		annotationedRSs++
+	}
+	return annotationedRSs, plan.replicas, c.carryOutScaleDownDelay(rs, plan)
 }
 
 // isReplicaSetReferenced returns if the given ReplicaSet is still being referenced by any of

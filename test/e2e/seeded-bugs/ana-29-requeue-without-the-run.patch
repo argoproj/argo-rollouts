@@ -1,0 +1,13 @@
+diff --git a/analysis/analysis.go b/analysis/analysis.go
+index 8961548d..a04326ea 100644
+--- a/analysis/analysis.go
++++ b/analysis/analysis.go
+@@ -176,7 +176,7 @@ func (c *Controller) reconcile(origRun *v1alpha1.AnalysisRun) (*v1alpha1.Analysi
+ 			enqueueSeconds = 0
+ 		}
+ 		logger.Infof("Enqueueing analysis after %v", enqueueSeconds)
+-		c.enqueueAnalysisAfter(run, enqueueSeconds)
++		c.enqueueAnalysisAfter(nil, enqueueSeconds)
+ 	}
+ 	return run, nil
+ }

@@ -1,0 +1,13 @@
+diff --git a/pkg/kubectl-argo-rollouts/info/replicaset_info.go b/pkg/kubectl-argo-rollouts/info/replicaset_info.go
+index 4c1a3a18..aba35850 100644
+--- a/pkg/kubectl-argo-rollouts/info/replicaset_info.go
++++ b/pkg/kubectl-argo-rollouts/info/replicaset_info.go
+@@ -97,7 +97,7 @@ func getReplicaSetHealth(rs *appsv1.ReplicaSet) string {
+ 		cond := getReplicaSetCondition(rs.Status, appsv1.ReplicaSetReplicaFailure)
+ 		if cond != nil && cond.Status == corev1.ConditionTrue {
+ 			return string(appsv1.ReplicaSetReplicaFailure)
+-		} else if rs.Spec.Replicas != nil && rs.Status.AvailableReplicas < *rs.Spec.Replicas {
++		} else if rs.Spec.Replicas != nil && rs.Status.ReadyReplicas < *rs.Spec.Replicas {
+ 			return "Progressing"
+ 		}
+ 	} else {
