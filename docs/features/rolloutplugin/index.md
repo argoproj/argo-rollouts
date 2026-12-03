@@ -52,28 +52,12 @@ revision and is ready. See [Actions and Lifecycle](actions.md) for everything th
 
 ## Enabling the RolloutPlugin controller
 
-The RolloutPlugin controller is disabled by default. Enabling it takes three steps.
+The RolloutPlugin controller is disabled by default. Use a controller image and installation manifests from the
+same release or development revision that includes RolloutPlugin. If your release doesn't include it yet, use a
+build from `master` and the matching [installation manifests](https://github.com/argoproj/argo-rollouts/blob/master/manifests/install.yaml).
+Check that the `rolloutplugins.argoproj.io` CRD is installed before creating a RolloutPlugin.
 
-1. Enable the controller with the `--controllers` flag of the `argo-rollouts` controller. `--controllers=rolloutplugin`
-   runs the default controllers plus the RolloutPlugin controller (`--controllers=analysis,rolloutplugin` runs only the
-   analysis and RolloutPlugin controllers):
-
-    ```yaml
-    apiVersion: apps/v1
-    kind: Deployment
-    metadata:
-      name: argo-rollouts
-      namespace: argo-rollouts
-    spec:
-      template:
-        spec:
-          containers:
-          - name: argo-rollouts
-            args:
-            - --controllers=rolloutplugin
-    ```
-
-2. Enable the resource plugins you use in the `argo-rollouts-config` ConfigMap under the `resourcePlugins` key. The
+1. Enable the resource plugins you use in the `argo-rollouts-config` ConfigMap under the `resourcePlugins` key. The
    built-in StatefulSet plugin uses the `builtin://` location; external plugins use `file://` or `http(s)://` like
    [other plugins](../../plugins.md):
 
@@ -89,7 +73,15 @@ The RolloutPlugin controller is disabled by default. Enabling it takes three ste
           location: "builtin://statefulset"
     ```
 
-3. Restart the controller. The ConfigMap is only read at startup.
+2. Edit the existing controller Deployment (`kubectl -n argo-rollouts edit deployment argo-rollouts`). Add
+   `--controllers=rolloutplugin` to the `argo-rollouts` container's args, keeping your other arguments. If
+   `--controllers` is already set, add `rolloutplugin` to its comma-separated list.
+   `--controllers=rolloutplugin` runs the default controllers plus the RolloutPlugin controller.
+   `--controllers=analysis,rolloutplugin` runs only the analysis and RolloutPlugin controllers.
+
+3. Wait for the updated Deployment with `kubectl -n argo-rollouts rollout status deployment/argo-rollouts`.
+   If the flag was already enabled and you changed only the ConfigMap, run
+   `kubectl -n argo-rollouts rollout restart deployment/argo-rollouts` first. The ConfigMap is read at startup.
 
 The RolloutPlugin controller runs in the same process as the other controllers, and only on the leader replica. If a
 plugin fails to start, the controller exits. `--namespaced` and `--instance-id` apply to RolloutPlugins as they do to
@@ -107,10 +99,22 @@ the controller's service account, so grant it whatever access the plugin's workl
 
 ## Example
 
-A 5-replica StatefulSet with a canary rollout: update 20% of the pods, wait for approval, update 60%, soak for
-5 minutes, then update all pods.
+This example rolls out a five-replica StatefulSet in stages. Save the manifests as `quickstart.yaml` and run the
+commands in the same namespace. The initial partition equals the replica count so the StatefulSet controller
+holds the first update until RolloutPlugin lowers the partition.
 
 ```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-app
+spec:
+  clusterIP: None
+  selector:
+    app: my-app
+  ports:
+  - port: 80
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -128,14 +132,16 @@ spec:
     spec:
       containers:
       - name: my-app
-        image: my-registry/my-app:v1.0.0
+        image: nginx:1.28.0-alpine
   updateStrategy:
     type: RollingUpdate
+    rollingUpdate:
+      partition: 5
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: RolloutPlugin
 metadata:
-  name: my-app
+  name: my-app-rollout
 spec:
   workloadRef:
     apiVersion: apps/v1
@@ -153,21 +159,47 @@ spec:
       - setWeight: 100
 ```
 
-Change the StatefulSet's pod template (for example its image) to start a rollout. See the
-[RolloutPlugin specification](specification.md) for every field.
+Apply the manifests and wait for the RolloutPlugin to report the initial revision as healthy.
+
+```bash
+kubectl apply -f quickstart.yaml
+kubectl wait --for=jsonpath='{.status.phase}'=Healthy rolloutplugin/my-app-rollout --timeout=3m
+```
+
+Change the StatefulSet's image and wait for the first pause. One pod should now run the new revision. Use the
+revision labels to see which pods were updated.
+
+```bash
+kubectl set image statefulset/my-app my-app=nginx:1.28.1-alpine
+kubectl wait --for=jsonpath='{.status.phase}'=Paused rolloutplugin/my-app-rollout --timeout=3m
+kubectl get pods -l app=my-app -L controller-revision-hash
+```
+
+Promote past the pause. The controller updates three pods in total, waits five minutes, then updates the
+remaining pods.
+
+```bash
+kubectl patch rolloutplugin my-app-rollout --type=merge --subresource=status \
+  -p '{"status":{"pauseConditions":null}}'
+kubectl wait --for=jsonpath='{.status.phase}'=Healthy rolloutplugin/my-app-rollout --timeout=10m
+kubectl get pods -l app=my-app -L controller-revision-hash
+```
+
+When the rollout completes, all five pods should run the same revision. See [Actions and Lifecycle](actions.md)
+for other operations and the [RolloutPlugin specification](specification.md) for the available fields.
 
 ## Checking the status
 
 ```bash
-kubectl get rolloutplugin my-app      # or: kubectl get rp my-app
+kubectl get rolloutplugin my-app-rollout      # or: kubectl get rp my-app-rollout
 ```
 
 ```text
-NAME     STATUS        PLUGIN                 AGE
-my-app   Progressing   argoproj/statefulset   3m
+NAME             STATUS        PLUGIN                 AGE
+my-app-rollout   Progressing   argoproj/statefulset   3m
 ```
 
-`kubectl describe rolloutplugin my-app` shows the current step, the status message and the events.
+`kubectl describe rolloutplugin my-app-rollout` shows the current step, the status message and the events.
 
 | Phase         | Meaning                                                                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

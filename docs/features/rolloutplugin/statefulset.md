@@ -37,7 +37,9 @@ a RolloutPlugin with a non-empty `config` is invalid.
 
 ## Prerequisites
 
-The StatefulSet must use the `RollingUpdate` update strategy (the default).
+The StatefulSet must use the `RollingUpdate` update strategy (the default). Before the first pod template
+change, set `spec.updateStrategy.rollingUpdate.partition` to at least the number of replicas. This gives the
+plugin control over which pods update first. For a complete example, see the [quickstart](index.md#example).
 
 ```yaml
 apiVersion: apps/v1
@@ -48,6 +50,8 @@ spec:
   replicas: 5
   updateStrategy:
     type: RollingUpdate
+    rollingUpdate:
+      partition: 5
   ...
 ---
 apiVersion: argoproj.io/v1alpha1
