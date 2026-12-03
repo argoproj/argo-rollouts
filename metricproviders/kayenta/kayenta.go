@@ -112,6 +112,11 @@ func (p *Provider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1alph
 		StartedAt: &startTime,
 	}
 
+	pass, marginal, err := thresholds(metric.Provider.Kayenta.Threshold)
+	if err != nil {
+		return metricutil.MarkMeasurementError(newMeasurement, err)
+	}
+
 	canaryConfigId, err := getCanaryConfigId(metric, p)
 	if err != nil {
 		return metricutil.MarkMeasurementError(newMeasurement, err)
@@ -126,11 +131,6 @@ func (p *Provider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1alph
 			return metricutil.MarkMeasurementError(newMeasurement, err)
 		}
 		scopes[ks.Name] = s
-	}
-
-	pass, marginal, err := thresholds(metric.Provider.Kayenta.Threshold)
-	if err != nil {
-		return metricutil.MarkMeasurementError(newMeasurement, err)
 	}
 
 	req := AnalysisRequest{

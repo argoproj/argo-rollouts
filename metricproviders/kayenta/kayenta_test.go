@@ -708,6 +708,21 @@ func TestResumeNonIntegerThreshold(t *testing.T) {
 	assert.Equal(t, "kayenta threshold pass must be an integer", measurement.Message)
 }
 
+func TestRunNonIntegerThreshold(t *testing.T) {
+	c := NewTestClient(func(req *http.Request) *http.Response {
+		t.Fatalf("unexpected request to %s", req.URL)
+		return nil
+	})
+	p := NewKayentaProvider(log.Entry{}, c)
+	metric := buildMetric()
+	metric.Provider.Kayenta.Threshold.Marginal = intstr.FromString("seventy-five")
+
+	measurement := p.Run(newAnalysisRun(), metric)
+
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, measurement.Phase)
+	assert.Equal(t, "kayenta threshold marginal must be an integer", measurement.Message)
+}
+
 func TestResumeIncompleteStatus(t *testing.T) {
 	e := log.Entry{}
 	c := NewTestClient(func(req *http.Request) *http.Response {
