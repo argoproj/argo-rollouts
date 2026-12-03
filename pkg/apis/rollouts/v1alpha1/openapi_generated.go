@@ -2982,14 +2982,12 @@ func schema_pkg_apis_rollouts_v1alpha1_KayentaThreshold(ref common.ReferenceCall
 				Properties: map[string]spec.Schema{
 					"pass": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Pass is the minimum Kayenta score for a measurement to be Successful. It can be an integer or a string resolved from an analysis argument.",
-							Ref:         ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
+							Ref: ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
 						},
 					},
 					"marginal": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Marginal is the minimum Kayenta score for a measurement to be Inconclusive rather than Failed. It can be an integer or a string resolved from an analysis argument.",
-							Ref:         ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
+							Ref: ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
 						},
 					},
 				},

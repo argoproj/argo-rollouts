@@ -7596,17 +7596,11 @@ spec:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Marginal is the minimum Kayenta score for a measurement to be Inconclusive
-                                    rather than Failed. It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                                 pass:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Pass is the minimum Kayenta score for a measurement to be Successful.
-                                    It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                               required:
                               - marginal
@@ -15734,17 +15728,11 @@ spec:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Marginal is the minimum Kayenta score for a measurement to be Inconclusive
-                                    rather than Failed. It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                                 pass:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Pass is the minimum Kayenta score for a measurement to be Successful.
-                                    It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                               required:
                               - marginal
@@ -23667,17 +23655,11 @@ spec:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Marginal is the minimum Kayenta score for a measurement to be Inconclusive
-                                    rather than Failed. It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                                 pass:
                                   anyOf:
                                   - type: integer
                                   - type: string
-                                  description: |-
-                                    Pass is the minimum Kayenta score for a measurement to be Successful.
-                                    It can be an integer or a string resolved from an analysis argument.
                                   x-kubernetes-int-or-string: true
                               required:
                               - marginal

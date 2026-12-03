@@ -977,12 +977,8 @@ message KayentaScope {
 }
 
 message KayentaThreshold {
-  // Pass is the minimum Kayenta score for a measurement to be Successful.
-  // It can be an integer or a string resolved from an analysis argument.
   optional .k8s.io.apimachinery.pkg.util.intstr.IntOrString pass = 3;
 
-  // Marginal is the minimum Kayenta score for a measurement to be Inconclusive
-  // rather than Failed. It can be an integer or a string resolved from an analysis argument.
   optional .k8s.io.apimachinery.pkg.util.intstr.IntOrString marginal = 4;
 }
 

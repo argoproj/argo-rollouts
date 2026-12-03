@@ -174,54 +174,8 @@ spec:
 | `metricsAccountName` | yes | Kayenta account used to fetch the metrics. |
 | `configurationAccountName` | yes | Kayenta account that stores the canary config; used both to look up the config id by name and when the canary is started. |
 | `storageAccountName` | yes | Kayenta account that stores the canary results. |
-| `threshold.pass` | yes | Score at or above which the measurement is `Successful`. An integer, or a string such as `"{{args.pass}}"` that resolves to one (see below). |
+| `threshold.pass` | yes | Score at or above which the measurement is `Successful`. An integer, or a string such as `"{{args.pass}}"` that resolves to one. |
 | `threshold.marginal` | yes | Score at or above which the measurement is `Inconclusive` instead of `Failed`. An integer, or a string that resolves to one. |
 | `scopes[].name` | yes | Scope name as defined in the canary config. |
 | `scopes[].controlScope`, `scopes[].experimentScope` | yes | Baseline and canary scopes. Each needs `scope`, `region` and `step`; `start` and `end` are optional (see below). |
 | `lookback` | no | When `true`, an omitted `start` is the start of the analysis rather than the current time minus `interval`. |
-
-## Thresholds from arguments
-
-`threshold.pass` and `threshold.marginal` can be set from analysis arguments, so one
-`ClusterAnalysisTemplate` can serve Rollouts that need different thresholds. Quote the
-placeholder; the resolved value must be an integer, or the AnalysisRun errors.
-
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: ClusterAnalysisTemplate
-metadata:
-  name: mann-whitney
-spec:
-  args:
-  - name: stable-hash
-  - name: canary-hash
-  - name: pass-threshold
-    value: "90"
-  - name: marginal-threshold
-    value: "75"
-  metrics:
-  - name: mann-whitney
-    interval: 1h
-    count: 3
-    provider:
-      kayenta:
-        address: https://kayenta.example.com
-        application: guestbook
-        canaryConfigName: my-test
-        metricsAccountName: my-metrics-account
-        configurationAccountName: my-kayenta-account
-        storageAccountName: my-kayenta-account
-        threshold:
-          pass: "{{args.pass-threshold}}"
-          marginal: "{{args.marginal-threshold}}"
-        scopes:
-        - name: default
-          controlScope:
-            scope: app=guestbook and rollouts-pod-template-hash={{args.stable-hash}}
-            region: us-west-2
-            step: 60
-          experimentScope:
-            scope: app=guestbook and rollouts-pod-template-hash={{args.canary-hash}}
-            region: us-west-2
-            step: 60
-```
