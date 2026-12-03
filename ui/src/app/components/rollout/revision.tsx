@@ -1,7 +1,6 @@
 import * as React from 'react';
-import * as moment from 'moment';
 import {RolloutAnalysisRunInfo, RolloutExperimentInfo, RolloutReplicaSetInfo} from '../../../models/rollout/generated';
-import {IconForTag} from '../../shared/utils/utils';
+import {IconForTag, formatTimestamp} from '../../shared/utils/utils';
 import {ReplicaSets} from '../pods/pods';
 import {ImageInfo, parseImages, parseInitContainerImages} from './rollout';
 import './rollout.scss';
@@ -17,15 +16,6 @@ import {AnalysisStatus} from '../analysis-modal/types';
 import {getAdjustedMetricPhase} from '../analysis-modal/transforms';
 
 const {Text} = Typography;
-
-function formatTimestamp(ts: string): string {
-    const inputFormat = 'YYYY-MM-DD HH:mm:ss Z z';
-    const m = moment(ts, inputFormat);
-    if (!ts || !m.isValid()) {
-        return 'Never';
-    }
-    return m.format('MMM D YYYY [at] HH:mm:ss');
-}
 
 export interface Revision {
     number: string;
