@@ -393,13 +393,14 @@ spec:
         - pause: {}
 ```
 
-To see which service is stable after the controller reconciles the example Rollout, run:
+To check which service the controller has recorded as stable for the example Rollout, run:
 
 ```shell
 kubectl get rollout example-rollout -o jsonpath='{.status.canary.stablePingPong}{"\n"}'
 ```
 
 A value of `ping` refers to `pingService`; `pong` refers to `pongService`.
+During initial reconciliation the field can be empty. If the command prints a blank line, check again after the first revision is promoted.
 
 ### Custom annotations-prefix
 
