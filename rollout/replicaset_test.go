@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -1072,9 +1073,13 @@ func TestStaleReplicaSet(t *testing.T) {
 	newRS := func(name, resourceVersion string) *appsv1.ReplicaSet {
 		return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceDefault, Name: name, ResourceVersion: resourceVersion}}
 	}
-	base := reconcilerBase{replicaSetVersionTracker: resourceversionutil.NewTracker()}
-	// The controller wrote to foo and got resourceVersion 100 back. It never wrote to bar.
-	base.recordReplicaSetWrite(newRS("foo", "100"))
+	// newBase returns a reconcilerBase of a controller that wrote to foo and got resourceVersion 100 back. It never
+	// wrote to bar.
+	newBase := func() *reconcilerBase {
+		base := &reconcilerBase{replicaSetVersionTracker: resourceversionutil.NewTracker()}
+		base.recordReplicaSetWrite(newRS("foo", "100"))
+		return base
+	}
 
 	tests := []struct {
 		name      string
@@ -1094,7 +1099,7 @@ func TestStaleReplicaSet(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			stale := base.staleReplicaSet(test.informer)
+			stale := newBase().staleReplicaSet(test.informer)
 			if test.wantStale == "" {
 				assert.Nil(t, stale)
 				return
@@ -1104,9 +1109,24 @@ func TestStaleReplicaSet(t *testing.T) {
 		})
 	}
 
+	// The record of a write is kept only until the informer has caught up with it. After that nothing holds the
+	// Rollout up, whatever resourceVersion the informer has later.
+	t.Run("the record is dropped once the informer has observed the write", func(t *testing.T) {
+		base := newBase()
+		older := []*appsv1.ReplicaSet{newRS("foo", "99")}
+		require.NotNil(t, base.staleReplicaSet(older), "not observed yet: the record is kept")
+		require.NotNil(t, base.staleReplicaSet(older), "and it is kept for as long as the informer is behind")
+		require.Nil(t, base.staleReplicaSet([]*appsv1.ReplicaSet{newRS("foo", "100")}))
+		assert.Nil(t, base.staleReplicaSet(older))
+	})
+	t.Run("a later write is recorded again", func(t *testing.T) {
+		base := newBase()
+		require.Nil(t, base.staleReplicaSet([]*appsv1.ReplicaSet{newRS("foo", "100")}))
+		base.recordReplicaSetWrite(newRS("foo", "120"))
+		assert.NotNil(t, base.staleReplicaSet([]*appsv1.ReplicaSet{newRS("foo", "100")}))
+	})
 	t.Run("forgotten after the ReplicaSet is deleted", func(t *testing.T) {
-		base := reconcilerBase{replicaSetVersionTracker: resourceversionutil.NewTracker()}
-		base.recordReplicaSetWrite(newRS("foo", "100"))
+		base := newBase()
 		base.forgetReplicaSet(newRS("foo", "100"))
 		assert.Nil(t, base.staleReplicaSet([]*appsv1.ReplicaSet{newRS("foo", "99")}))
 	})
@@ -1300,11 +1320,13 @@ func TestSyncHandlerWaitsForReplicaSetInformerToObserveOwnWrite(t *testing.T) {
 		return writes
 	}
 
-	// The informer is behind our write: the reconcile is put off, and nothing is written.
+	// The informer is behind our write: the reconcile is put off, nothing is written, and it is not counted as a
+	// reconcile.
 	err := c.syncHandler(context.Background(), getKey(r3, t))
 	require.ErrorIs(t, err, controllerutil.StaleCacheError)
 	assert.Empty(t, writes(f.kubeclient.Actions()))
 	assert.Empty(t, writes(f.client.Actions()))
+	f.metricsRecorder.AssertNotCalled(t, "IncRolloutReconcile", mock.Anything, mock.Anything)
 	assert.Equal(t, int32(1), *getLiveRS1().Spec.Replicas)
 	assert.Equal(t, deadline, getLiveRS1().Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey])
 
@@ -1312,6 +1334,7 @@ func TestSyncHandlerWaitsForReplicaSetInformerToObserveOwnWrite(t *testing.T) {
 	require.NoError(t, k8sI.Apps().V1().ReplicaSets().Informer().GetIndexer().Update(liveRS1))
 	err = c.syncHandler(context.Background(), getKey(r3, t))
 	require.NoError(t, err)
+	f.metricsRecorder.AssertCalled(t, "IncRolloutReconcile", mock.Anything, mock.Anything)
 	assert.Equal(t, int32(1), *getLiveRS1().Spec.Replicas)
 	assert.Equal(t, deadline, getLiveRS1().Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey])
 }

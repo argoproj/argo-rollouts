@@ -88,7 +88,8 @@ func (c *reconcilerBase) recordReplicaSetWrite(rs *appsv1.ReplicaSet) {
 	c.replicaSetVersionTracker.Record(rs.Namespace+"/"+rs.Name, rs.ResourceVersion)
 }
 
-// forgetReplicaSet drops the record of our last write to a ReplicaSet that has been deleted.
+// forgetReplicaSet drops the record of our last write to a ReplicaSet that has been deleted. staleReplicaSet drops
+// a record once the informer has caught up with the write, which never happens if the ReplicaSet is deleted first.
 func (c *reconcilerBase) forgetReplicaSet(rs *appsv1.ReplicaSet) {
 	if c.replicaSetVersionTracker == nil || rs == nil {
 		return
@@ -109,12 +110,15 @@ func (c *reconcilerBase) forgetReplicaSet(rs *appsv1.ReplicaSet) {
 //
 // Only ReplicaSets that are in the informer are compared. A ReplicaSet that was written to and is not in the list is
 // not treated as stale, because that cannot be told apart from a ReplicaSet that has since been deleted.
+//
+// The record of a write is dropped as soon as the informer is seen to have caught up with it, so the tracker holds
+// only the writes that the informer has not delivered yet.
 func (c *reconcilerBase) staleReplicaSet(rsList []*appsv1.ReplicaSet) *appsv1.ReplicaSet {
 	if c.replicaSetVersionTracker == nil {
 		return nil
 	}
 	for _, rs := range rsList {
-		if c.replicaSetVersionTracker.IsCacheStale(rs.Namespace+"/"+rs.Name, rs.ResourceVersion) {
+		if !c.replicaSetVersionTracker.Observed(rs.Namespace+"/"+rs.Name, rs.ResourceVersion) {
 			return rs
 		}
 	}

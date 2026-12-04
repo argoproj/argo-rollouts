@@ -43,15 +43,22 @@ func (c *rolloutContext) reconcileBlueGreenStableReplicaSet() error {
 	}
 
 	c.log.Infof("Reconciling stable ReplicaSet '%s'", c.stableRS.Name)
+	// Once the Rollout is fully promoted the stable ReplicaSet is also the new one. c.newRS is then the copy to
+	// scale: it is the newer of the two if syncReplicaSetRevision has written to the ReplicaSet in this reconcile.
+	stableRS := c.stableRS
 	stableIsNewRS := c.newRS != nil && c.newRS.Name == c.stableRS.Name
-	_, scaledRS, err := c.scaleReplicaSetAndRecordEvent(c.stableRS, defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas))
+	if stableIsNewRS {
+		stableRS = c.newRS
+	}
+	_, scaledRS, err := c.scaleReplicaSetAndRecordEvent(stableRS, defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas))
 	if err != nil {
 		return fmt.Errorf("failed to scaleReplicaSetAndRecordEvent in reconcileBlueGreenStableReplicaSet: %w", err)
 	}
 	if stableIsNewRS {
-		// Once the Rollout is fully promoted the stable ReplicaSet is also the new one, which reconcileNewReplicaSet
-		// scales next. Hand it the ReplicaSet as it is after this scale. With the copy from before the scale it
-		// would send the same scale a second time and record a second scaling event for it.
+		// reconcileNewReplicaSet scales the same ReplicaSet next. Hand it the ReplicaSet as it is after this scale:
+		// with a copy from before the scale it would send the same scale a second time and record a second scaling
+		// event for it. scaledRS is c.newRS itself if nothing had to be scaled, so this never replaces c.newRS with
+		// an older copy.
 		c.stableRS = scaledRS
 		c.newRS = scaledRS
 	}

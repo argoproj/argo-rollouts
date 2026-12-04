@@ -150,11 +150,12 @@ type reconcilerBase struct {
 	// are scaled, labelled and annotated with patches that carry no resourceVersion, so the API server does not
 	// reject a write that was computed from a ReplicaSet this controller has changed since. See staleReplicaSet.
 	//
-	// A record is dropped when its ReplicaSet is deleted and does not expire otherwise, like the records of
-	// rolloutVersionTracker. This relies on resourceVersions never going backwards. If they do, for example
-	// after etcd is restored from a backup, the informer can hold a ReplicaSet whose resourceVersion is lower
-	// than the recorded one. Its Rollout is then requeued instead of reconciled until the resourceVersions of
-	// the cluster have passed the recorded one again, or until the controller is restarted, which empties the
+	// A record is dropped once the informer has caught up with the write, or when the ReplicaSet is deleted, so
+	// the tracker holds only the writes that the informer has not delivered yet. A record does not expire, and
+	// this relies on resourceVersions never going backwards. If they do, for example after etcd is restored
+	// from a backup, the informer can hold a ReplicaSet with such a record at a resourceVersion lower than the
+	// recorded one. Its Rollout is then requeued instead of reconciled until the resourceVersions of the
+	// cluster have passed the recorded one again, or until the controller is restarted, which empties the
 	// tracker.
 	replicaSetVersionTracker *resourceversionutil.Tracker
 
@@ -441,7 +442,14 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 		return nil
 	}
 
+	// staleReplicaSetCache is set when the reconcile is put off because the ReplicaSet informer is behind our own
+	// writes. Like a reconcile that is put off because the Rollout informer is, it is not counted or logged as a
+	// reconcile: it is retried every StaleCacheRequeueDelay until the informer has caught up.
+	staleReplicaSetCache := false
 	defer func() {
+		if staleReplicaSetCache {
+			return
+		}
 		duration := time.Since(startTime)
 		c.metricsServer.IncRolloutReconcile(r, duration)
 		logCtx.WithField("time_ms", duration.Seconds()*1e3).Info("Reconciliation completed")
@@ -451,6 +459,7 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 	if roCtx == nil {
 		if errors.Is(err, controllerutil.StaleCacheError) {
 			// Not an error: the worker requeues the Rollout after a short delay.
+			staleReplicaSetCache = true
 			return err
 		}
 		if k8serrors.IsConflict(err) {
@@ -520,7 +529,7 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 		return nil, err
 	}
 	if rs := c.staleReplicaSet(rsList); rs != nil {
-		logutil.WithRollout(rollout).Infof("ReplicaSet '%s' in the informer (resourceVersion %s) is older than our last write to it", rs.Name, rs.ResourceVersion)
+		logutil.WithRollout(rollout).Debugf("ReplicaSet '%s' in the informer (resourceVersion %s) is older than our last write to it", rs.Name, rs.ResourceVersion)
 		return nil, controllerutil.StaleCacheError
 	}
 

@@ -12,8 +12,11 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
@@ -21,6 +24,9 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/annotations"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	"github.com/argoproj/argo-rollouts/utils/hash"
+	logutil "github.com/argoproj/argo-rollouts/utils/log"
+	"github.com/argoproj/argo-rollouts/utils/record"
+	resourceversionutil "github.com/argoproj/argo-rollouts/utils/resourceversion"
 	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
@@ -1813,4 +1819,64 @@ func TestBlueGreenFullyPromotedScalesReplicaSetOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, scalingEvents, "events: %v", f.events)
+}
+
+// When the stable ReplicaSet is also the new one, c.newRS can be a newer copy of it than c.stableRS: rolloutBlueGreen
+// takes c.newRS from syncReplicaSetRevision, which returns the ReplicaSet as the API server stored it after an
+// update. reconcileBlueGreenStableReplicaSet must scale that copy and must not put the older one in its place.
+func TestReconcileBlueGreenStableReplicaSetKeepsNewerCopyOfNewRS(t *testing.T) {
+	newContext := func(t *testing.T, rolloutReplicas int) (*rolloutContext, *k8sfake.Clientset, *appsv1.ReplicaSet, *appsv1.ReplicaSet) {
+		t.Helper()
+		ro := newBlueGreenRollout("foo", rolloutReplicas, nil, "active", "")
+		// The copy from the informer, read at the start of the reconcile.
+		cached := newReplicaSetWithStatus(ro, 1, 1)
+		cached.ResourceVersion = "100"
+		// The copy syncReplicaSetRevision returned after it bumped the revision, which is also what the API has.
+		synced := cached.DeepCopy()
+		synced.ResourceVersion = "101"
+		synced.Annotations[annotations.RevisionAnnotation] = "4"
+		kubeclient := k8sfake.NewSimpleClientset(synced.DeepCopy())
+		roCtx := &rolloutContext{
+			log:      logutil.WithRollout(ro),
+			rollout:  ro,
+			stableRS: cached,
+			newRS:    synced,
+			reconcilerBase: reconcilerBase{
+				kubeclientset:            kubeclient,
+				recorder:                 record.NewFakeEventRecorder(),
+				replicaSetVersionTracker: resourceversionutil.NewTracker(),
+			},
+			pauseContext: &pauseContext{rollout: ro},
+		}
+		return roCtx, kubeclient, cached, synced
+	}
+
+	t.Run("nothing to scale", func(t *testing.T) {
+		roCtx, kubeclient, _, synced := newContext(t, 1)
+
+		require.NoError(t, roCtx.reconcileBlueGreenStableReplicaSet())
+
+		assert.Empty(t, kubeclient.Actions())
+		assert.Same(t, synced, roCtx.newRS, "c.newRS must stay the newer copy")
+		assert.Same(t, synced, roCtx.stableRS)
+	})
+	t.Run("scaled", func(t *testing.T) {
+		roCtx, kubeclient, _, synced := newContext(t, 2)
+
+		require.NoError(t, roCtx.reconcileBlueGreenStableReplicaSet())
+
+		require.Len(t, kubeclient.Actions(), 1)
+		patch, ok := kubeclient.Actions()[0].(core.PatchAction)
+		require.True(t, ok, "expected a patch, got %s", kubeclient.Actions()[0].GetVerb())
+		assert.JSONEq(t, fmt.Sprintf(`{"metadata":{"uid":"%s"},"spec":{"replicas":2}}`, synced.UID), string(patch.GetPatch()))
+		// Both are the ReplicaSet as the API has it after the scale: scaled, and with the newer revision.
+		assert.Same(t, roCtx.newRS, roCtx.stableRS)
+		assert.Equal(t, int32(2), *roCtx.newRS.Spec.Replicas)
+		assert.Equal(t, "4", roCtx.newRS.Annotations[annotations.RevisionAnnotation])
+		// reconcileNewReplicaSet, which runs next, has nothing left to scale.
+		scaled, err := roCtx.reconcileNewReplicaSet()
+		require.NoError(t, err)
+		assert.False(t, scaled)
+		assert.Len(t, kubeclient.Actions(), 1)
+	})
 }
