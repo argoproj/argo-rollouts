@@ -351,7 +351,7 @@ modifications to the Service selector labels (`spec.selector`) prevent the AWS L
 The Ping-Pong feature helps address this challenge. At any given moment, one service (e.g., ping) acts as the stable service
 while another (e.g., pong) acts as the canary. At the end of the promotion step, 100% of traffic is directed
 to the "canary" (e.g., pong). The Rollout then swaps the roles of the ping and pong services, making pong the new stable service.
-The Rollout status object tracks which service is currently stable through the `status.canary.currentPingPong` field.
+The Rollout status object tracks which service is currently stable through the `status.canary.stablePingPong` field.
 This approach enables the use of pod readiness gate injection since the services maintain their labels throughout the rollout process.
 
 !!! important
@@ -392,6 +392,14 @@ spec:
         - setWeight: 20
         - pause: {}
 ```
+
+To see which service is stable after the controller reconciles the example Rollout, run:
+
+```shell
+kubectl get rollout example-rollout -o jsonpath='{.status.canary.stablePingPong}{"\n"}'
+```
+
+A value of `ping` refers to `pingService`; `pong` refers to `pongService`.
 
 ### Custom annotations-prefix
 
