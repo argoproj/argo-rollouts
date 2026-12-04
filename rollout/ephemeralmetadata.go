@@ -111,12 +111,16 @@ func (c *rolloutContext) syncEphemeralMetadata(ctx context.Context, rs *appsv1.R
 	// So that any replicas created in the interim between the two steps are using the new updated version.
 	// 1. Update ReplicaSet so that any new pods it creates will have the metadata
 	if modified {
-		_, err := c.patchReplicaSetEphemeralMetadata(ctx, rs, modifiedRS)
+		patchedRS, err := c.patchReplicaSetEphemeralMetadata(ctx, rs, modifiedRS)
 		if err != nil {
 			c.log.Infof("failed to sync ephemeral metadata %v to ReplicaSet %s: %v", podMetadata, originalRSCopy.Name, err)
 			return fmt.Errorf("failed to sync ephemeral metadata: %w", err)
 		}
 		c.log.Infof("synced ephemeral metadata %v to ReplicaSet %s", podMetadata, originalRSCopy.Name)
+		// Decide on the pods from the ReplicaSet as the API server returned it. The copy that was read can predate a
+		// scale sent earlier in this reconcile, which the patch keeps: a blue-green Rollout scales its ReplicaSets
+		// before it syncs their metadata.
+		rs = patchedRS
 	}
 
 	if isZeroReplicaReplicaSet(rs) {

@@ -1018,3 +1018,38 @@ func TestRollbackRemovesEphemeralMetadataFromReplicaSetWrittenToSinceItWasRead(t
 	// The reconcile went on to the scaling: the stable ReplicaSet is being scaled back up.
 	assert.Greater(t, *getReplicaSet(rs1.Name).Spec.Replicas, int32(5))
 }
+
+// A blue-green Rollout scales a ReplicaSet before it syncs its ephemeral metadata, so in that reconcile the copy the
+// metadata change is computed from can still have zero replicas while the ReplicaSet in the API already has pods. The
+// pods are synced all the same: the decision is made from the ReplicaSet the patch returned.
+func TestSyncEphemeralMetadataSyncsPodsOfReplicaSetScaledSinceItWasRead(t *testing.T) {
+	f := newReplicaSetPatchFixture(t, func(rs *v1.ReplicaSet) {
+		rs.Spec.Replicas = ptr.To[int32](0)
+		rs.Status = v1.ReplicaSetStatus{}
+	}, func(rs *v1.ReplicaSet) {
+		rs.Spec.Replicas = ptr.To[int32](2)
+	})
+	f.roCtx.ephemeralMetadataPodRetries = DefaultEphemeralMetadataPodRetries
+	rsGVK := schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "ReplicaSet"}
+	for _, name := range []string{"pod-1", "pod-2"} {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       f.cached.Namespace,
+			Labels:          f.cached.Spec.Template.DeepCopy().Labels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(f.cached, rsGVK)},
+		}}
+		_, err := f.kubeclient.CoreV1().Pods(pod.Namespace).Create(context.Background(), pod, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	preview := &v1alpha1.PodTemplateMetadata{Labels: map[string]string{"role": "preview"}}
+
+	require.NoError(t, f.roCtx.syncEphemeralMetadata(context.Background(), f.cached, preview))
+
+	assert.Equal(t, "preview", f.liveReplicaSet(t).Spec.Template.Labels["role"])
+	assert.Equal(t, int32(2), *f.liveReplicaSet(t).Spec.Replicas, "the patch keeps the scale")
+	for _, name := range []string{"pod-1", "pod-2"} {
+		pod, err := f.kubeclient.CoreV1().Pods(f.cached.Namespace).Get(context.Background(), name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "preview", pod.Labels["role"], "pod %s", name)
+	}
+}
