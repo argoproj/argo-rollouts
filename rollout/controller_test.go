@@ -2866,7 +2866,7 @@ func TestDuplicateEphemeralMetadataWarningEvent(t *testing.T) {
 			f.expectUpdateRolloutStatusAction(r) // sync 1: update status
 			f.expectGetRolloutAction(r)          // re-seed between syncs
 			f.expectPatchRolloutAction(r)        // sync 2: patch status
-			f.expectUpdateReplicaSetAction(rs)   // sync 2: scale up rs
+			f.expectPatchReplicaSetAction(rs)    // sync 2: scale up rs
 			f.runWithSyncs(getKey(r, t), 2)
 
 			warningEvents := 0

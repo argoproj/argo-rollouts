@@ -971,7 +971,7 @@ type replicaSetPatchFixture struct {
 //
 // The kube client rejects an Update that does not carry the resourceVersion of the live ReplicaSet, as the API
 // server does.
-func newReplicaSetPatchFixture(t *testing.T, mutateCached func(*appsv1.ReplicaSet), mutateLive func(*appsv1.ReplicaSet)) *replicaSetPatchFixture {
+func newReplicaSetPatchFixture(t *testing.T, mutateCached, mutateLive func(*appsv1.ReplicaSet)) *replicaSetPatchFixture {
 	t.Helper()
 	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}}
 	ro := newCanaryRollout("foo", 10, nil, steps, ptr.To[int32](0), intstr.FromInt32(1), intstr.FromInt32(0))
