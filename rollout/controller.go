@@ -149,6 +149,13 @@ type reconcilerBase struct {
 	// so that a reconcile can be requeued while the ReplicaSet informer has not caught up with it. ReplicaSets
 	// are scaled, labelled and annotated with patches that carry no resourceVersion, so the API server does not
 	// reject a write that was computed from a ReplicaSet this controller has changed since. See staleReplicaSet.
+	//
+	// A record is dropped when its ReplicaSet is deleted and does not expire otherwise, like the records of
+	// rolloutVersionTracker. This relies on resourceVersions never going backwards. If they do, for example
+	// after etcd is restored from a backup, the informer can hold a ReplicaSet whose resourceVersion is lower
+	// than the recorded one. Its Rollout is then requeued instead of reconciled until the resourceVersions of
+	// the cluster have passed the recorded one again, or until the controller is restarted, which empties the
+	// tracker.
 	replicaSetVersionTracker *resourceversionutil.Tracker
 
 	podRestarter RolloutPodRestarter

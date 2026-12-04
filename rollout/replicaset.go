@@ -73,8 +73,14 @@ func (c *rolloutContext) addScaleDownDelay(rs *appsv1.ReplicaSet, scaleDownDelay
 	return err
 }
 
-// recordReplicaSetWrite remembers the ResourceVersion the API server returned for a write to rs. Every write this
-// controller makes to a ReplicaSet of a Rollout has to be recorded: see staleReplicaSet.
+// recordReplicaSetWrite remembers the ResourceVersion the API server returned for a write to rs. Every write that
+// a later write is computed from has to be recorded: the scale, the ephemeral metadata, the scale-down-deadline and
+// the full Updates. See staleReplicaSet.
+//
+// The patches with which the ControllerRefManager adopts and releases a ReplicaSet are not recorded, and do not
+// have to be. They change only the ownerReferences, which none of our patches names or is computed from. A
+// reconcile that starts before the informer has delivered one of them sends it a second time at most, and the
+// second one changes nothing. RSControlInterface also returns no object to take a resourceVersion from.
 func (c *reconcilerBase) recordReplicaSetWrite(rs *appsv1.ReplicaSet) {
 	if c.replicaSetVersionTracker == nil || rs == nil {
 		return
