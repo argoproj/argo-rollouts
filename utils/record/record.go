@@ -83,10 +83,11 @@ type EventRecorderAdapter struct {
 
 	eventf func(object runtime.Object, warn bool, opts EventOptions, messageFmt string, args ...any)
 	// apiFactory is a notifications engine API factory
-	apiFactory api.Factory
+	apiFactory                     api.Factory
+	selfServiceNotificationEnabled bool
 }
 
-func NewEventRecorder(kubeclientset kubernetes.Interface, rolloutEventCounter *prometheus.CounterVec, notificationFailedCounter *prometheus.CounterVec, notificationSuccessCounter *prometheus.CounterVec, notificationSendPerformance *prometheus.HistogramVec, apiFactory api.Factory) EventRecorder {
+func NewEventRecorder(kubeclientset kubernetes.Interface, rolloutEventCounter *prometheus.CounterVec, notificationFailedCounter *prometheus.CounterVec, notificationSuccessCounter *prometheus.CounterVec, notificationSendPerformance *prometheus.HistogramVec, apiFactory api.Factory, selfServiceNotificationEnabled bool) EventRecorder {
 	// Create event broadcaster
 	// Add argo-rollouts custom resources to the default Kubernetes Scheme so Events can be
 	// logged for argo-rollouts types.
@@ -95,12 +96,13 @@ func NewEventRecorder(kubeclientset kubernetes.Interface, rolloutEventCounter *p
 	eventBroadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: kubeclientset.CoreV1().Events("")})
 	k8srecorder := eventBroadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: controllerAgentName})
 	recorder := &EventRecorderAdapter{
-		Recorder:                    k8srecorder,
-		RolloutEventCounter:         rolloutEventCounter,
-		NotificationFailedCounter:   notificationFailedCounter,
-		NotificationSuccessCounter:  notificationSuccessCounter,
-		NotificationSendPerformance: notificationSendPerformance,
-		apiFactory:                  apiFactory,
+		Recorder:                       k8srecorder,
+		RolloutEventCounter:            rolloutEventCounter,
+		NotificationFailedCounter:      notificationFailedCounter,
+		NotificationSuccessCounter:     notificationSuccessCounter,
+		NotificationSendPerformance:    notificationSendPerformance,
+		apiFactory:                     apiFactory,
+		selfServiceNotificationEnabled: selfServiceNotificationEnabled,
 	}
 	recorder.eventf = recorder.defaultEventf
 	return recorder
@@ -198,6 +200,7 @@ func NewFakeEventRecorder() *FakeEventRecorder {
 			[]string{"namespace", "name"},
 		),
 		NewFakeApiFactory(),
+		false,
 	).(*EventRecorderAdapter)
 	recorder.Recorder = record.NewFakeRecorder(1000)
 	fakeRecorder := &FakeEventRecorder{}
@@ -230,14 +233,15 @@ func (e *EventRecorderAdapter) defaultEventf(object runtime.Object, warn bool, o
 		logCtx = logCtx.WithField("event_reason", opts.EventReason)
 		e.Recorder.Eventf(object, opts.EventType, opts.EventReason, messageFmt, args...)
 
-		// Increment rollout_events_total counter
+		// Increment the events counter (rollout_events_total, or rolloutplugin_events_total for
+		// the RolloutPlugin recorder)
 		kind, namespace, name := logutil.KindNamespaceName(logCtx)
-		if kind == "Rollout" {
+		if kind == "Rollout" || kind == "RolloutPlugin" {
 			e.RolloutEventCounter.WithLabelValues(namespace, name, opts.EventType, opts.EventReason).Inc()
 		}
 
 		if e.apiFactory != nil {
-			apis, err := e.apiFactory.GetAPIsFromNamespace(namespace)
+			apis, err := e.getNotificationAPIs(namespace)
 			if err != nil {
 				logCtx.Errorf("notifications failed to get apis for eventReason %s with error: %s", opts.EventReason, err)
 				e.NotificationFailedCounter.WithLabelValues(namespace, name, opts.EventType, opts.EventReason).Inc()
@@ -257,6 +261,19 @@ func (e *EventRecorderAdapter) defaultEventf(object runtime.Object, warn bool, o
 		logFn = logCtx.Warnf
 	}
 	logFn(messageFmt, args...)
+}
+
+func (e *EventRecorderAdapter) getNotificationAPIs(namespace string) (map[string]api.API, error) {
+	if e.selfServiceNotificationEnabled {
+		return e.apiFactory.GetAPIsFromNamespace(namespace)
+	}
+
+	notificationAPI, err := e.apiFactory.GetAPI()
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]api.API{namespace: notificationAPI}, nil
 }
 
 func (e *EventRecorderAdapter) K8sRecorder() record.EventRecorder {
@@ -302,6 +319,42 @@ func getAnalysisRunsFilterWithLabels(ro v1alpha1.Rollout, arInformer argoinforme
 	err = json.Unmarshal(arBytes, &arsObj)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to unmarshal analysisRuns for rollout revision: %s, err: %w", string(revision), err)
+	}
+
+	return arsObj, nil
+}
+
+func getAnalysisRunsForRolloutPlugin(rp v1alpha1.RolloutPlugin, arInformer argoinformers.AnalysisRunInformer) (any, error) {
+	allArs, err := arInformer.Lister().AnalysisRuns(rp.Namespace).List(labels.Everything())
+	if err != nil {
+		return nil, fmt.Errorf("error getting analysisruns from informer for namespace: %s error: %w", rp.Namespace, err)
+	}
+	ars := make([]*v1alpha1.AnalysisRun, 0, len(allArs))
+	for _, ar := range allArs {
+		if controllerRef := metav1.GetControllerOf(ar); controllerRef != nil && controllerRef.UID == rp.UID {
+			ars = append(ars, ar)
+		}
+	}
+	if len(ars) == 0 {
+		return nil, nil
+	}
+
+	// Sorting by creation timestamp (newest first)
+	sort.Slice(ars, func(i, j int) bool {
+		ts1 := ars[i].ObjectMeta.CreationTimestamp.Time
+		ts2 := ars[j].ObjectMeta.CreationTimestamp.Time
+		return ts1.After(ts2)
+	})
+
+	var arsObj any
+	arBytes, err := json.Marshal(ars)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to marshal analysisRuns for rolloutPlugin %s: %w", rp.Name, err)
+	}
+
+	err = json.Unmarshal(arBytes, &arsObj)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to unmarshal analysisRuns for rolloutPlugin %s: %w", rp.Name, err)
 	}
 
 	return arsObj, nil
@@ -372,6 +425,59 @@ func getNotificationContext(configMap *corev1.ConfigMap) (map[string]string, err
 		}
 	}
 	return notificationContext, nil
+}
+
+// TODO try merging with existing NewAPIFactorySettings if possible
+func NewAPIFactorySettingsForRolloutPlugin(arInformer argoinformers.AnalysisRunInformer) api.Settings {
+	return api.Settings{
+		SecretName:    NotificationSecret,
+		ConfigMapName: NotificationConfigMap,
+		InitGetVars: func(cfg *api.Config, configMap *corev1.ConfigMap, secret *corev1.Secret) (api.GetVars, error) {
+			notificationContext, err := getNotificationContext(configMap)
+			if err != nil {
+				return nil, err
+			}
+
+			return func(obj map[string]any, dest services.Destination) map[string]any {
+				var vars = map[string]any{
+					"rolloutPlugin": obj,
+					"time":          timeExprs,
+					"secrets":       secret.Data,
+					"context":       notificationContext,
+				}
+
+				if arInformer == nil {
+					log.Infof("Notification is not set for analysisRun Informer: %s", dest)
+					return vars
+				}
+
+				var rp v1alpha1.RolloutPlugin
+				err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj, &rp)
+
+				if err != nil {
+					log.Errorf("unable to send notification: bad rolloutPlugin object: %v", err)
+					return vars
+				}
+
+				arsObj, err := getAnalysisRunsForRolloutPlugin(rp, arInformer)
+
+				if err != nil {
+					log.Errorf("Error calling getAnalysisRunsForRolloutPlugin for namespace: %s",
+						rp.Namespace)
+					return vars
+				}
+
+				vars = map[string]any{
+					"rolloutPlugin": obj,
+					"analysisRuns":  arsObj,
+					"time":          timeExprs,
+					"secrets":       secret.Data,
+					"context":       notificationContext,
+				}
+				return vars
+			}, nil
+		},
+	}
 }
 
 // Send notifications for triggered event if user is subscribed
