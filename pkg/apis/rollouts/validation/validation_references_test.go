@@ -713,6 +713,143 @@ func TestValidateAnalysisTemplatesWithType(t *testing.T) {
 		assert.Equal(t, msg, allErrs[0].Error())
 	})
 
+	newParameterizedCountTemplates := func(defaultCount *string, defaultInterval string) AnalysisTemplatesWithType {
+		countParam := intstr.FromString("{{args.count}}")
+		intervalArg := v1alpha1.Argument{
+			Name:  "interval",
+			Value: ptr.To(defaultInterval),
+		}
+		return AnalysisTemplatesWithType{
+			AnalysisTemplates: []*v1alpha1.AnalysisTemplate{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "analysis-template-name",
+				},
+				Spec: v1alpha1.AnalysisTemplateSpec{
+					Args: []v1alpha1.Argument{
+						{
+							Name:  "count",
+							Value: defaultCount,
+						},
+						intervalArg,
+					},
+					Metrics: []v1alpha1.Metric{{
+						Name:     "metric1-name",
+						Interval: v1alpha1.DurationString("{{args.interval}}"),
+						Count:    &countParam,
+					}},
+				},
+			}},
+			ClusterAnalysisTemplates: []*v1alpha1.ClusterAnalysisTemplate{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "cluster-analysis-template-name",
+				},
+				Spec: v1alpha1.AnalysisTemplateSpec{
+					Args: []v1alpha1.Argument{
+						{
+							Name:  "count",
+							Value: defaultCount,
+						},
+						intervalArg,
+					},
+					Metrics: []v1alpha1.Metric{{
+						Name:     "metric2-name",
+						Interval: v1alpha1.DurationString("{{args.interval}}"),
+						Count:    &countParam,
+					}},
+				},
+			}},
+			TemplateType:    InlineAnalysis,
+			CanaryStepIndex: 0,
+		}
+	}
+
+	t.Run("success - inline analysis overrides default count 0", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "count", Value: "4"}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+		assert.Equal(t, "0", *templates.AnalysisTemplates[0].Spec.Args[0].Value)
+		assert.Equal(t, intstr.FromString("{{args.count}}"), *templates.AnalysisTemplates[0].Spec.Metrics[0].Count)
+		assert.Equal(t, "0", *templates.ClusterAnalysisTemplates[0].Spec.Args[0].Value)
+		assert.Equal(t, intstr.FromString("{{args.count}}"), *templates.ClusterAnalysisTemplates[0].Spec.Metrics[0].Count)
+	})
+
+	t.Run("success - blue-green pre and post promotion override default count 0", func(t *testing.T) {
+		rollout := &v1alpha1.Rollout{
+			Spec: v1alpha1.RolloutSpec{
+				Strategy: v1alpha1.RolloutStrategy{
+					BlueGreen: &v1alpha1.BlueGreenStrategy{},
+				},
+			},
+		}
+		for _, templateType := range []AnalysisTemplateType{PrePromotionAnalysis, PostPromotionAnalysis} {
+			templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+			templates.TemplateType = templateType
+			templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "count", Value: "4"}}
+
+			allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+			assert.Empty(t, allErrs)
+		}
+	})
+
+	t.Run("success - inline analysis supplies required count arg without default", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(nil, "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "count", Value: "3"}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+	})
+
+	t.Run("success - inline analysis overrides parameterized interval to empty with count 0", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "interval", Value: ""}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+	})
+
+	t.Run("failure - inline analysis does not override default count 0", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Len(t, allErrs, 2)
+		assert.Contains(t, allErrs[0].Error(), "runs indefinitely. Invalid value for count: 0")
+		assert.Contains(t, allErrs[1].Error(), "runs indefinitely. Invalid value for count: 0")
+	})
+
+	t.Run("failure - inline analysis overrides finite count to 0", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("4"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "count", Value: "0"}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Len(t, allErrs, 2)
+		assert.Contains(t, allErrs[0].Error(), "runs indefinitely. Invalid value for count: 0")
+		assert.Contains(t, allErrs[1].Error(), "runs indefinitely. Invalid value for count: 0")
+	})
+
+	t.Run("success - inline analysis overrides ValueFrom default with Value", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(nil, "30s")
+		secretDefault := &v1alpha1.ValueFrom{
+			SecretKeyRef: &v1alpha1.SecretKeyRef{
+				Name: "analysis-secret",
+				Key:  "count",
+			},
+		}
+		templates.AnalysisTemplates[0].Spec.Args[0].ValueFrom = secretDefault
+		templates.ClusterAnalysisTemplates[0].Spec.Args[0].ValueFrom = secretDefault
+		templates.Args = []v1alpha1.AnalysisRunArgument{{Name: "count", Value: "2"}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+	})
+
 }
 
 func TestValidateAnalysisTemplateWithType(t *testing.T) {
@@ -825,6 +962,27 @@ func TestValidateAnalysisTemplateWithType(t *testing.T) {
 		templates.AnalysisTemplates[0].Spec.Metrics[0].Count = &count
 		allErrs := ValidateAnalysisTemplateWithType(rollout, templates.AnalysisTemplates[0], nil, templates.TemplateType, GetAnalysisTemplateWithTypeFieldPath(templates.TemplateType, templates.CanaryStepIndex))
 		assert.Empty(t, allErrs)
+	})
+
+	t.Run("validate analysisTemplate preserves caller args and metrics", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := getAnalysisTemplatesWithType()
+		countParam := intstr.FromString("{{args.count}}")
+		templates.AnalysisTemplates[0].Spec.Args = []v1alpha1.Argument{
+			{
+				Name: "count",
+			},
+			{
+				Name:  "static",
+				Value: ptr.To("1"),
+			},
+		}
+		templates.AnalysisTemplates[0].Spec.Metrics[0].Interval = ""
+		templates.AnalysisTemplates[0].Spec.Metrics[0].Count = &countParam
+		allErrs := ValidateAnalysisTemplateWithType(rollout, templates.AnalysisTemplates[0], nil, templates.TemplateType, GetAnalysisTemplateWithTypeFieldPath(templates.TemplateType, templates.CanaryStepIndex))
+		assert.Empty(t, allErrs)
+		assert.Nil(t, templates.AnalysisTemplates[0].Spec.Args[0].Value)
+		assert.Equal(t, intstr.FromString("{{args.count}}"), *templates.AnalysisTemplates[0].Spec.Metrics[0].Count)
 	})
 }
 
