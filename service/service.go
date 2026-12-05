@@ -186,6 +186,10 @@ func (c *Controller) syncService(ctx context.Context, key string) error {
 				c.enqueueRollout(rollout)
 				return nil
 			}
+		} else if !k8serrors.IsNotFound(err) {
+			// The Rollout may still use this Service, so retry instead of
+			// removing the selector and sending traffic to every ReplicaSet.
+			return err
 		}
 	} else {
 		// Checks if a service without a managed-by but has a hash selector doesn't have any rollouts reference it. If
