@@ -283,11 +283,8 @@ func (ec *experimentContext) scaleTemplateRS(rs *appsv1.ReplicaSet, template v1a
 	}
 }
 
-// createServiceTemplate creates service for given experiment template
-func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSpec, templateStatus *v1alpha1.TemplateStatus, rs *appsv1.ReplicaSet) {
-	// Create service with has same name, podTemplateHash, and labels as RS
-	podTemplateHash := rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
-	svc := ec.templateServices[template.Name]
+// templateServicePorts exposes every port the ReplicaSet's containers declare.
+func templateServicePorts(rs *appsv1.ReplicaSet) []corev1.ServicePort {
 	var ports []corev1.ServicePort
 	for _, ctr := range rs.Spec.Template.Spec.Containers {
 		for _, port := range ctr.Ports {
@@ -302,7 +299,26 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
 			ports = append(ports, servicePort)
 		}
 	}
-	if (svc == nil || svc.Name != rs.Name) && len(ports) > 0 {
+	return ports
+}
+
+// createServiceTemplate creates service for given experiment template
+func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSpec, templateStatus *v1alpha1.TemplateStatus, rs *appsv1.ReplicaSet) {
+	// Create service with has same name, podTemplateHash, and labels as RS
+	podTemplateHash := rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	svc := ec.templateServices[template.Name]
+	ports := templateServicePorts(rs)
+	if len(ports) == 0 {
+		// A Service needs a port: without one, say why there is none instead of
+		// silently running the template without the Service it asked for.
+		message := fmt.Sprintf("Service for template '%s' not created: none of its containers declares a port", template.Name)
+		if templateStatus.Message != message {
+			templateStatus.Message = message
+			ec.recorder.Warnf(ec.ex, record.EventOptions{EventReason: "ServiceNotCreated"}, "%s", message)
+		}
+		return
+	}
+	if svc == nil || svc.Name != rs.Name {
 		serviceName := rs.Name
 		if template.Service.Name != "" {
 			serviceName = template.Service.Name
