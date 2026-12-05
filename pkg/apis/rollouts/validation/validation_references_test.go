@@ -850,6 +850,65 @@ func TestValidateAnalysisTemplatesWithType(t *testing.T) {
 		assert.Empty(t, allErrs)
 	})
 
+	t.Run("success - unresolved status fieldRef preserves finite template default count", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("5"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{
+			Name: "count",
+			ValueFrom: &v1alpha1.ArgumentValueFrom{
+				FieldRef: &v1alpha1.FieldRef{FieldPath: "status.replicas"},
+			},
+		}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+	})
+
+	t.Run("success - resolved status fieldRef overrides indefinite template default count", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		rollout.Status.Replicas = 3
+		templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{
+			Name: "count",
+			ValueFrom: &v1alpha1.ArgumentValueFrom{
+				FieldRef: &v1alpha1.FieldRef{FieldPath: "status.replicas"},
+			},
+		}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Empty(t, allErrs)
+	})
+
+	t.Run("failure - unresolved status fieldRef still rejects indefinite template default count 0", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("0"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{
+			Name: "count",
+			ValueFrom: &v1alpha1.ArgumentValueFrom{
+				FieldRef: &v1alpha1.FieldRef{FieldPath: "status.replicas"},
+			},
+		}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Len(t, allErrs, 2)
+		assert.Contains(t, allErrs[0].Error(), "runs indefinitely. Invalid value for count: 0")
+		assert.Contains(t, allErrs[1].Error(), "runs indefinitely. Invalid value for count: 0")
+	})
+
+	t.Run("failure - explicit empty value override still rejects finite template default count", func(t *testing.T) {
+		rollout := getAlbRollout("alb-ingress")
+		templates := newParameterizedCountTemplates(ptr.To("5"), "30s")
+		templates.Args = []v1alpha1.AnalysisRunArgument{{
+			Name:  "count",
+			Value: "",
+		}}
+
+		allErrs := ValidateAnalysisTemplatesWithType(rollout, templates)
+		assert.Len(t, allErrs, 2)
+		assert.Contains(t, allErrs[0].Error(), "runs indefinitely")
+		assert.Contains(t, allErrs[1].Error(), "runs indefinitely")
+	})
+
 }
 
 func TestValidateAnalysisTemplateWithType(t *testing.T) {
