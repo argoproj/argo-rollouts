@@ -1,7 +1,6 @@
 ####################################################################################################
 # Builder image
-# Initial stage which pulls prepares build dependencies and CLI tooling we need for our final image
-# Also used as the image in CI jobs so needs all dependencies
+# Provides the CA certificates bundle that is copied into the final controller image
 ####################################################################################################
 FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
 
@@ -10,16 +9,6 @@ RUN apt-get update && apt-get install -y \
     ca-certificates && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
-
-# Install golangci-lint
-RUN curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.11.1 && \
-    golangci-lint linters
-
-COPY .golangci.yml ${GOPATH}/src/dummy/.golangci.yml
-
-RUN cd ${GOPATH}/src/dummy && \
-    touch dummy.go \
-    golangci-lint run
 
 ####################################################################################################
 # UI build stage
