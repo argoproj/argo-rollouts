@@ -28,3 +28,32 @@ func TestIncKubernetesRequest(t *testing.T) {
 	})
 	testHttpResponse(t, metricsServ.Handler, expectedKubernetesRequest, assert.Contains)
 }
+
+func TestIncKubernetesRequestDropsGeneratedNames(t *testing.T) {
+	config := newFakeServerConfig()
+	metricsServ := NewMetricsServer(config)
+	for _, kind := range []string{"pods", "analysisruns", "experiments", "jobs"} {
+		for _, name := range []string{kind + "-abc12", kind + "-def34"} {
+			config.K8SRequestProvider.IncKubernetesRequest(kubeclientmetrics.ResourceInfo{
+				Kind:       kind,
+				Namespace:  "default",
+				Name:       name,
+				Verb:       kubeclientmetrics.Update,
+				StatusCode: 200,
+			})
+		}
+	}
+	config.K8SRequestProvider.IncKubernetesRequest(kubeclientmetrics.ResourceInfo{
+		Kind:       "rollouts",
+		Namespace:  "default",
+		Name:       "guestbook",
+		Verb:       kubeclientmetrics.Update,
+		StatusCode: 200,
+	})
+	expected := `controller_clientset_k8s_request_total{kind="analysisruns",name="N/A",namespace="default",status_code="200",verb="Update"} 2
+controller_clientset_k8s_request_total{kind="experiments",name="N/A",namespace="default",status_code="200",verb="Update"} 2
+controller_clientset_k8s_request_total{kind="jobs",name="N/A",namespace="default",status_code="200",verb="Update"} 2
+controller_clientset_k8s_request_total{kind="pods",name="N/A",namespace="default",status_code="200",verb="Update"} 2
+controller_clientset_k8s_request_total{kind="rollouts",name="guestbook",namespace="default",status_code="200",verb="Update"} 1`
+	testHttpResponse(t, metricsServ.Handler, expected, assert.Contains)
+}
