@@ -290,7 +290,7 @@ var (
 			Name:      "k8s_request_total",
 			Help:      "Number of kubernetes requests executed during application reconciliation.",
 		},
-		[]string{"kind", "namespace", "name", "verb", "status_code"},
+		[]string{"kind", "namespace", "verb", "status_code"},
 	)
 )
 
