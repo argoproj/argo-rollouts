@@ -27,7 +27,7 @@ RUN cd ${GOPATH}/src/dummy && \
 FROM --platform=$BUILDPLATFORM docker.io/library/node:22 AS argo-rollouts-ui
 
 WORKDIR /src
-RUN npm install -g corepack@0.34.6 && corepack enable
+RUN npm install -g --ignore-scripts corepack@0.34.6 && corepack enable
 ADD ["ui/package.json", "ui/pnpm-lock.yaml", "ui/pnpm-workspace.yaml", "./"]
 
 RUN pnpm install --frozen-lockfile
