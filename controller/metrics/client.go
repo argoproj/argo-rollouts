@@ -12,6 +12,17 @@ const (
 	clientsetMetricsNamespace = "controller_clientset"
 )
 
+// unboundedNameKinds are kinds whose object names are generated per revision or per run.
+// Keeping their names as a label value would add a new series for every object, forever.
+var unboundedNameKinds = map[string]bool{
+	"events":       true,
+	"replicasets":  true,
+	"pods":         true,
+	"analysisruns": true,
+	"experiments":  true,
+	"jobs":         true,
+}
+
 type K8sRequestsCountProvider struct {
 	k8sRequestsCount *prometheus.CounterVec
 }
@@ -27,7 +38,7 @@ func (m *K8sRequestsCountProvider) IncKubernetesRequest(resourceInfo kubeclientm
 	namespace := resourceInfo.Namespace
 	kind := resourceInfo.Kind
 	statusCode := strconv.Itoa(resourceInfo.StatusCode)
-	if resourceInfo.Verb == kubeclientmetrics.List || kind == "events" || kind == "replicasets" {
+	if resourceInfo.Verb == kubeclientmetrics.List || unboundedNameKinds[kind] {
 		name = "N/A"
 	}
 	if resourceInfo.Verb == kubeclientmetrics.Unknown {
