@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	kubeinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
@@ -669,6 +670,26 @@ func TestRunningExperimentKeepsReplicaSetWithChangedTemplate(t *testing.T) {
 	assert.False(t, hasDeleteReplicaSetAction(exCtx.kubeclientset.(*k8sfake.Clientset)))
 }
 
+func TestRetryDeleteReplicaSetConflict(t *testing.T) {
+	ex, oldRS := newRetriedExperiment("bar-v2")
+	exCtx := newTestContext(ex, oldRS)
+	exCtx.templateRSs["bar"] = oldRS
+	var preconditions *metav1.Preconditions
+	exCtx.kubeclientset.(*k8sfake.Clientset).PrependReactor("delete", "replicasets", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		preconditions = action.(kubetesting.DeleteAction).GetDeleteOptions().Preconditions
+		return true, nil, k8serrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "replicasets"}, oldRS.Name, errors.New("UID precondition failed"))
+	})
+
+	newStatus := exCtx.reconcile()
+
+	if assert.NotNil(t, preconditions) && assert.NotNil(t, preconditions.UID) {
+		assert.Equal(t, oldRS.UID, *preconditions.UID)
+	}
+	for _, ts := range newStatus.TemplateStatuses {
+		assert.NotEqual(t, v1alpha1.TemplateStatusError, ts.Status)
+	}
+}
+
 func TestRetryDeleteReplicaSetError(t *testing.T) {
 	ex, oldRS := newRetriedExperiment("bar-v2")
 	exCtx := newTestContext(ex, oldRS)
@@ -683,7 +704,7 @@ func TestRetryDeleteReplicaSetError(t *testing.T) {
 	assert.Contains(t, newStatus.TemplateStatuses[0].Message, "Failed to delete outdated ReplicaSet")
 }
 
-func TestRetryUpdatesServiceSelectorForRecreatedReplicaSet(t *testing.T) {
+func TestRetryUpdatesServiceForRecreatedReplicaSet(t *testing.T) {
 	ex, oldRS := newRetriedExperiment("bar-v2")
 	setExperimentService(&ex.Spec.Templates[0])
 	svc := templateToService(ex, ex.Spec.Templates[0], *oldRS)
@@ -705,6 +726,8 @@ func TestRetryUpdatesServiceSelectorForRecreatedReplicaSet(t *testing.T) {
 	updatedSvc, err := kubeclient.CoreV1().Services(ex.Namespace).Get(t.Context(), svc.Name, metav1.GetOptions{})
 	assert.NoError(t, err)
 	assert.Equal(t, newHash, updatedSvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
+	// The old Service targeted 8080; the retried template exposes container port 80.
+	assert.Equal(t, []corev1.ServicePort{{Protocol: "TCP", Port: 80, TargetPort: intstr.FromInt(80)}}, updatedSvc.Spec.Ports)
 }
 
 func TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates(t *testing.T) {

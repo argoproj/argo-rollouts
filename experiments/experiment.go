@@ -135,6 +135,10 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
 		if !replicasetutil.PodTemplateEqualIgnoreHash(&rs.Spec.Template, &desiredRS.Spec.Template) {
 			logCtx.Infof("Template changed since ReplicaSet '%s' was created; recreating it", rs.Name)
 			if err := ec.deleteReplicaSet(rs); err != nil {
+				if k8serrors.IsConflict(err) {
+					// The cached ReplicaSet was already replaced; compare against the new one next reconcile.
+					return
+				}
 				templateStatus.Status = v1alpha1.TemplateStatusError
 				templateStatus.Message = fmt.Sprintf("Failed to delete outdated ReplicaSet '%s' for template '%s': %v", rs.Name, template.Name, err)
 				experimentutil.SetTemplateStatus(ec.newStatus, *templateStatus)

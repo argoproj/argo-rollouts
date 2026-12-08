@@ -95,6 +95,8 @@ func (ec *experimentContext) CreateService(serviceName string, template v1alpha1
 			if !reflect.DeepEqual(svc.Spec.Selector, selector) {
 				svc = svc.DeepCopy()
 				svc.Spec.Selector = selector
+				// Ports come from the same pod template, so they can only change along with the hash.
+				svc.Spec.Ports = ports
 				return ec.kubeclientset.CoreV1().Services(ec.ex.Namespace).Update(ctx, svc, metav1.UpdateOptions{})
 			}
 			return svc, nil

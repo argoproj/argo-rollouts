@@ -313,7 +313,7 @@ func (ec *experimentContext) scaleReplicaSet(rs *appsv1.ReplicaSet, newScale int
 
 func (ec *experimentContext) deleteReplicaSet(rs *appsv1.ReplicaSet) error {
 	ctx := context.TODO()
-	err := ec.kubeclientset.AppsV1().ReplicaSets(rs.Namespace).Delete(ctx, rs.Name, metav1.DeleteOptions{})
+	err := ec.kubeclientset.AppsV1().ReplicaSets(rs.Namespace).Delete(ctx, rs.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &rs.UID}})
 	if err != nil && !k8serrors.IsNotFound(err) {
 		return err
 	}
