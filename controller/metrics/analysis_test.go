@@ -1,7 +1,9 @@
 package metrics
 
 import (
+	"k8s.io/apimachinery/pkg/runtime"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -209,4 +211,27 @@ analysis_template_metric_info{metric="web-metric-2",name="http-benchmark-test",n
 	mux := http.NewServeMux()
 	mux.Handle(MetricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	testHttpResponse(t, mux, expectedResponse, assert.Contains)
+}
+
+func BenchmarkGatherCompletedAnalysisRuns(b *testing.B) {
+	for _, count := range []int{1, 64, 512} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			template := newFakeAnalysisRun(fakeAnalysisRun)
+			objects := make([]runtime.Object, count)
+			for i := range objects {
+				ar := template.DeepCopy()
+				ar.Name = "completed-" + strconv.Itoa(i)
+				objects[i] = ar
+			}
+			config := newFakeServerConfig(objects...)
+			registry := prometheus.NewRegistry()
+			registry.MustRegister(NewAnalysisRunCollector(config.AnalysisRunLister, config.AnalysisTemplateLister, config.ClusterAnalysisTemplateLister))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := registry.Gather(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
