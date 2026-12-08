@@ -730,6 +730,26 @@ func TestRetryUpdatesServiceForRecreatedReplicaSet(t *testing.T) {
 	assert.Equal(t, []corev1.ServicePort{{Protocol: "TCP", Port: 80, TargetPort: intstr.FromInt(80)}}, updatedSvc.Spec.Ports)
 }
 
+func TestRetryDeletesServiceWhenTemplateDropsPorts(t *testing.T) {
+	ex, oldRS := newRetriedExperiment("bar-v2")
+	setExperimentService(&ex.Spec.Templates[0])
+	ex.Spec.Templates[0].Template.Spec.Containers[0].Ports = nil
+	svc := templateToService(ex, ex.Spec.Templates[0], *oldRS)
+	svc.Spec.Selector = map[string]string{"key": "value", v1alpha1.DefaultRolloutUniqueLabelKey: "old-hash"}
+	exCtx := newTestContext(ex, oldRS)
+	kubeclient := exCtx.kubeclientset.(*k8sfake.Clientset)
+	assert.NoError(t, kubeclient.Tracker().Add(svc))
+	exCtx.templateRSs["bar"] = oldRS
+	exCtx.templateServices["bar"] = svc
+
+	exCtx.reconcile()
+	exCtx.reconcile()
+
+	_, err := kubeclient.CoreV1().Services(ex.Namespace).Get(t.Context(), svc.Name, metav1.GetOptions{})
+	assert.True(t, k8serrors.IsNotFound(err))
+	assert.Nil(t, exCtx.templateServices["bar"])
+}
+
 func TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates(t *testing.T) {
 
 	at := analysisTemplateWithNamespacedAnalysisRefs("bar", "bar2")

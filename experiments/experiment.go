@@ -323,7 +323,14 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
 			ports = append(ports, servicePort)
 		}
 	}
-	if (svc == nil || svc.Name != rs.Name || svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey] != podTemplateHash) && len(ports) > 0 {
+	if len(ports) == 0 {
+		// A retried template can drop every port; the old Service would keep selecting the deleted ReplicaSet.
+		if svc != nil && svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey] != podTemplateHash {
+			ec.deleteTemplateService(svc, templateStatus, template.Name)
+		}
+		return
+	}
+	if svc == nil || svc.Name != rs.Name || svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey] != podTemplateHash {
 		serviceName := rs.Name
 		if template.Service.Name != "" {
 			serviceName = template.Service.Name
