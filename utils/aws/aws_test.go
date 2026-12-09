@@ -405,3 +405,62 @@ func TestVerifyTargetGroupBinding(t *testing.T) {
 	assert.Equal(t, expectedRes, *res)
 	assert.NoError(t, err)
 }
+
+func TestVerifyTargetGroupBindingHealthy(t *testing.T) {
+	logCtx := log.NewEntry(log.New())
+	tgb := TargetGroupBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "preview", Namespace: metav1.NamespaceDefault},
+		Spec: TargetGroupBindingSpec{
+			TargetType:     (*TargetType)(ptr.To[string]("ip")),
+			TargetGroupARN: "arn::preview",
+			ServiceRef:     ServiceReference{Name: "preview", Port: intstr.FromInt(80)},
+		},
+	}
+	ep := corev1.Endpoints{
+		ObjectMeta: metav1.ObjectMeta{Name: "preview", Namespace: metav1.NamespaceDefault},
+		Subsets: []corev1.EndpointSubset{{
+			Addresses: []corev1.EndpointAddress{{IP: "1.1.1.1"}, {IP: "2.2.2.2"}},
+			Ports:     []corev1.EndpointPort{{Port: 8080, Protocol: "TCP"}},
+		}},
+	}
+	svc := corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "preview", Namespace: metav1.NamespaceDefault},
+		Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Protocol: "TCP", Port: 80, TargetPort: intstr.FromInt(8080)}}},
+	}
+	target := func(ip string, state elbv2types.TargetHealthStateEnum) elbv2types.TargetHealthDescription {
+		return elbv2types.TargetHealthDescription{
+			Target:       &elbv2types.TargetDescription{Id: ptr.To(ip), Port: ptr.To[int32](8080)},
+			TargetHealth: &elbv2types.TargetHealth{State: state},
+		}
+	}
+	tests := []struct {
+		name            string
+		targets         []elbv2types.TargetHealthDescription
+		wantVerified    bool
+		wantHealthy     bool
+		wantHealthyEndp int
+	}{
+		{"registered but initial", []elbv2types.TargetHealthDescription{
+			target("1.1.1.1", elbv2types.TargetHealthStateEnumInitial), target("2.2.2.2", elbv2types.TargetHealthStateEnumHealthy),
+		}, true, false, 1},
+		{"all healthy, old target draining", []elbv2types.TargetHealthDescription{
+			target("1.1.1.1", elbv2types.TargetHealthStateEnumHealthy), target("2.2.2.2", elbv2types.TargetHealthStateEnumHealthy),
+			target("9.9.9.9", elbv2types.TargetHealthStateEnumDraining),
+		}, true, true, 2},
+		{"one endpoint not registered", []elbv2types.TargetHealthDescription{
+			target("1.1.1.1", elbv2types.TargetHealthStateEnumHealthy),
+		}, false, false, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeELB, awsClnt := newFakeClient()
+			fakeELB.On("DescribeTargetHealth", mock.Anything, mock.Anything).
+				Return(&elbv2.DescribeTargetHealthOutput{TargetHealthDescriptions: tc.targets}, nil)
+			res, err := VerifyTargetGroupBinding(context.TODO(), logCtx, awsClnt, tgb, &ep, &svc)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantVerified, res.Verified)
+			assert.Equal(t, tc.wantHealthy, res.Healthy)
+			assert.Equal(t, tc.wantHealthyEndp, res.EndpointsHealthy)
+		})
+	}
+}

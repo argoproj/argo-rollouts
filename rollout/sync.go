@@ -1366,6 +1366,10 @@ func (c *rolloutContext) shouldFullPromote(newStatus v1alpha1.RolloutStatus) str
 			// active selector is pointing to desired RS, but we have not verify the target group yet
 			return ""
 		}
+		if c.holdBlueGreenCompletion {
+			// blueGreen.trafficRouting: traffic shift or bake in progress
+			return ""
+		}
 		if c.rollout.Status.PromoteFull {
 			return "Full promotion requested"
 		}

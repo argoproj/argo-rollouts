@@ -1315,11 +1315,43 @@ func schema_pkg_apis_rollouts_v1alpha1_BlueGreenStatus(ref common.ReferenceCallb
 							Ref:         ref("github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutAnalysisRunStatus"),
 						},
 					},
+					"weights": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Weights is the traffic split between the \"stable\" service (activeService, or the live ping-pong service) and the \"canary\" service (previewService, or the idle ping-pong service) when spec.strategy.blueGreen.trafficRouting is used.",
+							Ref:         ref("github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.TrafficWeights"),
+						},
+					},
+					"targetsHealthySince": {
+						SchemaProps: spec.SchemaProps{
+							Description: "TargetsHealthySince is when all targets of the service that traffic is about to be moved to were first observed healthy in its load balancer target groups (internal; used to apply spec.minReadySeconds to target health).",
+							Ref:         ref("k8s.io/apimachinery/pkg/apis/meta/v1.Time"),
+						},
+					},
+					"promotingPodTemplateHash": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PromotingPodTemplateHash is the pod template hash of the ReplicaSet whose promotion has been accepted (pause completed / promoted) and is in progress through the traffic shift. While set, the rollout is not paused again and the active service keeps moving to it. Cleared when the promotion completes, is aborted, or the pod template changes.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
+					"weightsVerifiedAt": {
+						SchemaProps: spec.SchemaProps{
+							Description: "WeightsVerifiedAt is when the current Weights were first verified (or, for a traffic router that cannot verify weights, applied). Internal; used for the controller's --traffic-routing-propagation-delay.",
+							Ref:         ref("k8s.io/apimachinery/pkg/apis/meta/v1.Time"),
+						},
+					},
+					"activePingPong": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ActivePingPong is the ping-pong service (spec.strategy.blueGreen.pingPong) that receives the traffic. Empty means ping.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 				},
 			},
 		},
 		Dependencies: []string{
-			"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutAnalysisRunStatus"},
+			"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutAnalysisRunStatus", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.TrafficWeights", "k8s.io/apimachinery/pkg/apis/meta/v1.Time"},
 	}
 }
 
@@ -1423,12 +1455,24 @@ func schema_pkg_apis_rollouts_v1alpha1_BlueGreenStrategy(ref common.ReferenceCal
 							Format:      "int32",
 						},
 					},
+					"trafficRouting": {
+						SchemaProps: spec.SchemaProps{
+							Description: "TrafficRouting makes promotion and rollback move traffic between the preview and active services with a traffic router (the same routers and plugins as canary.trafficRouting) instead of relying only on the activeService selector switch. A load balancer that registers pod IPs in a target group per service (AWS ALB/NLB in IP mode, GKE NEG) then never sends traffic to a target group whose targets were just (re)registered. AppMesh is not supported.",
+							Ref:         ref("github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutTrafficRouting"),
+						},
+					},
+					"pingPong": {
+						SchemaProps: spec.SchemaProps{
+							Description: "PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own service, as canary.pingPong does: a new version is only registered in the idle one of the ping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the previous version stays registered in its service until it is scaled down, so an abort or undo moves traffic back without registering targets. activeService and previewService keep selecting the active and preview ReplicaSets for in-cluster clients and must not be used by the traffic router. With `pingPong: {}` the controller creates and owns the ping and pong services (<rollout>-ping and <rollout>-pong, with activeService's ports and selector).",
+							Ref:         ref("github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.PingPongSpec"),
+						},
+					},
 				},
 				Required: []string{"activeService"},
 			},
 		},
 		Dependencies: []string{
-			"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.AntiAffinity", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.PodTemplateMetadata", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutAnalysis", "k8s.io/apimachinery/pkg/util/intstr.IntOrString"},
+			"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.AntiAffinity", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.PingPongSpec", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.PodTemplateMetadata", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutAnalysis", "github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1.RolloutTrafficRouting", "k8s.io/apimachinery/pkg/util/intstr.IntOrString"},
 	}
 }
 
@@ -3674,22 +3718,19 @@ func schema_pkg_apis_rollouts_v1alpha1_PingPongSpec(ref common.ReferenceCallback
 				Properties: map[string]spec.Schema{
 					"pingService": {
 						SchemaProps: spec.SchemaProps{
-							Description: "name of the ping service",
-							Default:     "",
+							Description: "name of the ping service. Required for canary. For blueGreen, leave pingService and pongService empty to let the controller create and own the services.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
 					},
 					"pongService": {
 						SchemaProps: spec.SchemaProps{
-							Description: "name of the pong service",
-							Default:     "",
+							Description: "name of the pong service. Required for canary. For blueGreen, leave pingService and pongService empty to let the controller create and own the services.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
 					},
 				},
-				Required: []string{"pingService", "pongService"},
 			},
 		},
 	}

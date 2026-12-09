@@ -698,3 +698,20 @@ func TestALBHeaderBasedConditionAnnotationKey(t *testing.T) {
 	}
 	assert.Equal(t, "alb.ingress.kubernetes.io/conditions.route", ALBHeaderBasedConditionAnnotationKey(r, "route"))
 }
+
+func TestGetRolloutIngressKeysBlueGreenALB(t *testing.T) {
+	ro := &v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{Name: "foo", Namespace: "ns"},
+		Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: &v1alpha1.BlueGreenStrategy{
+			ActiveService:  "active",
+			PreviewService: "preview",
+			TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+				ALB: &v1alpha1.ALBTrafficRouting{Ingress: "main", Ingresses: []string{"extra"}, ServicePort: 80},
+			},
+		}}},
+	}
+	assert.ElementsMatch(t, []string{"ns/main", "ns/extra"}, GetRolloutIngressKeys(ro))
+
+	ro.Spec.Strategy.BlueGreen.TrafficRouting = nil
+	assert.Empty(t, GetRolloutIngressKeys(ro))
+}

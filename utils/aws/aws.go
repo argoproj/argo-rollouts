@@ -342,6 +342,11 @@ type TargetGroupVerifyResult struct {
 	Verified            bool
 	EndpointsRegistered int
 	EndpointsTotal      int
+	// EndpointsHealthy is the number of endpoints whose target is in the "healthy" state.
+	EndpointsHealthy int
+	// Healthy is true when every endpoint is registered and healthy. Unlike Verified (which only
+	// checks registration), this tells whether the load balancer can route to all of them.
+	Healthy bool
 }
 
 // VerifyTargetGroupBinding verifies if the underlying AWS TargetGroup has all Pod IPs and ports
@@ -383,6 +388,7 @@ func VerifyTargetGroupBinding(ctx context.Context, logCtx *log.Entry, awsClnt Cl
 	var ignored []string
 	var verified []string
 	var unverified []string
+	healthy := 0
 
 	// Iterate all registered targets in AWS TargetGroup. Mark all endpoint IPs which we see registered
 	for _, target := range targets {
@@ -398,15 +404,20 @@ func VerifyTargetGroupBinding(ctx context.Context, logCtx *log.Entry, awsClnt Cl
 			continue
 		}
 		// Verify we see the endpoint IP registered to the TargetGroup
-		// NOTE: we used to check health here, but health is not relevant for verifying service label change
+		// NOTE: health is not relevant for verifying a service label change (Verified), but it is
+		// reported separately (Healthy) for callers that shift traffic to this target group.
 		endpointIPs[targetStr] = true
 		verified = append(verified, targetStr)
+		if target.TargetHealth != nil && target.TargetHealth.State == elbv2types.TargetHealthStateEnumHealthy {
+			healthy++
+		}
 	}
 
 	tgvr := TargetGroupVerifyResult{
 		Service:             svc.Name,
 		EndpointsTotal:      len(endpointIPs),
 		EndpointsRegistered: len(verified),
+		EndpointsHealthy:    healthy,
 	}
 
 	// Check if any of our desired endpoints are not yet registered
@@ -421,5 +432,6 @@ func VerifyTargetGroupBinding(ctx context.Context, logCtx *log.Entry, awsClnt Cl
 	logCtx.Infof("Unregistered targets: %s", strings.Join(unverified, ", "))
 
 	tgvr.Verified = bool(tgvr.EndpointsRegistered == tgvr.EndpointsTotal)
+	tgvr.Healthy = tgvr.Verified && tgvr.EndpointsTotal > 0 && tgvr.EndpointsHealthy == tgvr.EndpointsTotal
 	return &tgvr, nil
 }

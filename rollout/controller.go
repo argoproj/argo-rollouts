@@ -778,11 +778,10 @@ func (c *rolloutContext) getReferencedAppMeshResources() ([]unstructured.Unstruc
 
 func (c *rolloutContext) getAmbassadorMappings() ([]unstructured.Unstructured, error) {
 	mappings := []unstructured.Unstructured{}
-	if c.rollout.Spec.Strategy.Canary != nil {
-		canary := c.rollout.Spec.Strategy.Canary
-		if canary.TrafficRouting != nil && canary.TrafficRouting.Ambassador != nil {
-			a := canary.TrafficRouting.Ambassador
-			fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting", "ambassador", "mappings")
+	if tr := rolloututil.GetTrafficRouting(c.rollout); tr != nil {
+		if tr.Ambassador != nil {
+			a := tr.Ambassador
+			fldPath := validation.TrafficRoutingPath(c.rollout).Child("ambassador", "mappings")
 			if len(a.Mappings) == 0 {
 				return nil, field.Invalid(fldPath, nil, "must provide at least one mapping")
 			}
@@ -967,35 +966,33 @@ func (c *rolloutContext) getReferencedAnalysisTemplatesFromRef(templateRefs *[]v
 }
 
 func (c *rolloutContext) getReferencedIngresses() (*[]ingressutil.Ingress, error) {
-	canary := c.rollout.Spec.Strategy.Canary
-
-	if canary != nil && canary.TrafficRouting != nil {
-		if canary.TrafficRouting.ALB != nil {
-			return c.getReferencedALBIngresses(canary)
-		} else if canary.TrafficRouting.Nginx != nil {
-			return c.getReferencedNginxIngresses(canary)
+	if tr := rolloututil.GetTrafficRouting(c.rollout); tr != nil {
+		if tr.ALB != nil {
+			return c.getReferencedALBIngresses(tr)
+		} else if tr.Nginx != nil {
+			return c.getReferencedNginxIngresses(tr)
 		}
 	}
 	return &[]ingressutil.Ingress{}, nil
 }
 
-func (c *rolloutContext) getReferencedNginxIngresses(canary *v1alpha1.CanaryStrategy) (*[]ingressutil.Ingress, error) {
+func (c *rolloutContext) getReferencedNginxIngresses(tr *v1alpha1.RolloutTrafficRouting) (*[]ingressutil.Ingress, error) {
 	ingresses := []ingressutil.Ingress{}
 
 	// The rollout resource manages more than 1 ingress.
-	if canary.TrafficRouting.Nginx.StableIngresses != nil {
-		for _, ing := range canary.TrafficRouting.Nginx.StableIngresses {
+	if tr.Nginx.StableIngresses != nil {
+		for _, ing := range tr.Nginx.StableIngresses {
 			ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, ing)
 			if err != nil {
-				return handleCacheError("nginx", []string{"StableIngresses"}, canary.TrafficRouting.Nginx.StableIngresses, err)
+				return handleCacheError(c.rollout, "nginx", []string{"StableIngresses"}, tr.Nginx.StableIngresses, err)
 			}
 			ingresses = append(ingresses, *ingress)
 		}
 	} else {
 		// The rollout resource manages only 1 ingress.
-		ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, canary.TrafficRouting.Nginx.StableIngress)
+		ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, tr.Nginx.StableIngress)
 		if err != nil {
-			return handleCacheError("nginx", []string{"stableIngress"}, canary.TrafficRouting.Nginx.StableIngress, err)
+			return handleCacheError(c.rollout, "nginx", []string{"stableIngress"}, tr.Nginx.StableIngress, err)
 		}
 		ingresses = append(ingresses, *ingress)
 	}
@@ -1003,23 +1000,23 @@ func (c *rolloutContext) getReferencedNginxIngresses(canary *v1alpha1.CanaryStra
 	return &ingresses, nil
 }
 
-func (c *rolloutContext) getReferencedALBIngresses(canary *v1alpha1.CanaryStrategy) (*[]ingressutil.Ingress, error) {
+func (c *rolloutContext) getReferencedALBIngresses(tr *v1alpha1.RolloutTrafficRouting) (*[]ingressutil.Ingress, error) {
 	ingresses := []ingressutil.Ingress{}
 
 	// The rollout resource manages more than 1 ingress.
-	if canary.TrafficRouting.ALB.Ingresses != nil {
-		for _, ing := range canary.TrafficRouting.ALB.Ingresses {
+	if tr.ALB.Ingresses != nil {
+		for _, ing := range tr.ALB.Ingresses {
 			ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, ing)
 			if err != nil {
-				return handleCacheError("alb", []string{"ingresses"}, canary.TrafficRouting.ALB.Ingresses, err)
+				return handleCacheError(c.rollout, "alb", []string{"ingresses"}, tr.ALB.Ingresses, err)
 			}
 			ingresses = append(ingresses, *ingress)
 		}
 	} else {
 		// The rollout resource manages only 1 ingress.
-		ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, canary.TrafficRouting.ALB.Ingress)
+		ingress, err := c.ingressWrapper.GetCached(c.rollout.Namespace, tr.ALB.Ingress)
 		if err != nil {
-			return handleCacheError("alb", []string{"ingress"}, canary.TrafficRouting.ALB.Ingress, err)
+			return handleCacheError(c.rollout, "alb", []string{"ingress"}, tr.ALB.Ingress, err)
 		}
 		ingresses = append(ingresses, *ingress)
 	}
@@ -1027,9 +1024,12 @@ func (c *rolloutContext) getReferencedALBIngresses(canary *v1alpha1.CanaryStrate
 	return &ingresses, nil
 }
 
-func handleCacheError(name string, childFields []string, value any, err error) (*[]ingressutil.Ingress, error) {
+func handleCacheError(ro *v1alpha1.Rollout, name string, childFields []string, value any, err error) (*[]ingressutil.Ingress, error) {
 	if k8serrors.IsNotFound(err) {
 		fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting")
+		if ro.Spec.Strategy.BlueGreen != nil {
+			fldPath = field.NewPath("spec", "strategy", "blueGreen", "trafficRouting")
+		}
 		return nil, field.Invalid(fldPath.Child(name, childFields...), value, err.Error())
 	} else {
 		return nil, err

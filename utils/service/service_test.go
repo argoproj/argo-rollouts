@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -147,4 +148,46 @@ func TestCheckRolloutForService(t *testing.T) {
 		}
 		assert.True(t, CheckRolloutForService(ro, service))
 	})
+}
+
+func TestGetRolloutServiceKeysBlueGreenPingPong(t *testing.T) {
+	ro := &v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{Name: "ro", Namespace: "ns"},
+		Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: &v1alpha1.BlueGreenStrategy{
+			ActiveService: "active", PreviewService: "preview",
+			TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+				ALB: &v1alpha1.ALBTrafficRouting{Ingress: "ing", ServicePort: 80},
+			},
+			PingPong: &v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"},
+		}}},
+	}
+	assert.ElementsMatch(t, []string{"ns/active", "ns/preview", "ns/ping", "ns/pong"}, GetRolloutServiceKeys(ro))
+}
+
+func TestManagedPingPongServiceName(t *testing.T) {
+	assert.Equal(t, "demo-ping", ManagedPingPongServiceName("demo", "ping"))
+	assert.Equal(t, "my-app-pong", ManagedPingPongServiceName("my.app", "pong"))
+	assert.Equal(t, "ro-1app-ping", ManagedPingPongServiceName("1app", "ping"), "Service names must start with a letter")
+	long1 := strings.Repeat("a", 60) + "-one"
+	long2 := strings.Repeat("a", 60) + "-two"
+	n1, n2 := ManagedPingPongServiceName(long1, "ping"), ManagedPingPongServiceName(long2, "ping")
+	assert.LessOrEqual(t, len(n1), 63)
+	assert.True(t, strings.HasSuffix(n1, "-ping"))
+	assert.NotEqual(t, n1, n2, "truncated names stay unique")
+	assert.NotContains(t, n1, "--")
+}
+
+func TestBlueGreenPingPongServiceNames(t *testing.T) {
+	ro := &v1alpha1.Rollout{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "ns"},
+		Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: &v1alpha1.BlueGreenStrategy{
+			ActiveService:  "active",
+			TrafficRouting: &v1alpha1.RolloutTrafficRouting{ALB: &v1alpha1.ALBTrafficRouting{Ingress: "ing", ServicePort: 80}},
+			PingPong:       &v1alpha1.PingPongSpec{},
+		}}}}
+	ping, pong, managed := BlueGreenPingPongServiceNames(ro)
+	assert.Equal(t, []any{"demo-ping", "demo-pong", true}, []any{ping, pong, managed})
+	assert.ElementsMatch(t, []string{"ns/active", "ns/demo-ping", "ns/demo-pong"}, GetRolloutServiceKeys(ro))
+	ro.Spec.Strategy.BlueGreen.PingPong = &v1alpha1.PingPongSpec{PingService: "a", PongService: "b"}
+	ping, pong, managed = BlueGreenPingPongServiceNames(ro)
+	assert.Equal(t, []any{"a", "b", false}, []any{ping, pong, managed})
 }

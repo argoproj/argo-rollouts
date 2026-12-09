@@ -11,6 +11,7 @@ import (
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 func DoesIstioExist(dynamicClient dynamic.Interface, namespace string) bool {
@@ -61,25 +62,25 @@ func GetVirtualServiceNamespaceName(vsv string) (string, string) {
 }
 
 func MultipleVirtualServiceConfigured(rollout *v1alpha1.Rollout) bool {
-	return rollout.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualServices != nil
+	return rolloututil.GetTrafficRouting(rollout).Istio.VirtualServices != nil
 }
 
 // GetRolloutVirtualServiceKeys gets the referenced VirtualService and its namespace from a Rollout
 func GetRolloutVirtualServiceKeys(ro *v1alpha1.Rollout) []string {
 	var virtualServices []v1alpha1.IstioVirtualService
 	var virtualServiceKeys []string
-	canary := ro.Spec.Strategy.Canary
+	tr := rolloututil.GetTrafficRouting(ro)
 
-	if canary == nil || canary.TrafficRouting == nil || canary.TrafficRouting.Istio == nil ||
-		(canary.TrafficRouting.Istio.VirtualServices == nil && canary.TrafficRouting.Istio.VirtualService == nil) ||
-		(canary.TrafficRouting.Istio.VirtualServices != nil && canary.TrafficRouting.Istio.VirtualService != nil) {
+	if tr == nil || tr.Istio == nil ||
+		(tr.Istio.VirtualServices == nil && tr.Istio.VirtualService == nil) ||
+		(tr.Istio.VirtualServices != nil && tr.Istio.VirtualService != nil) {
 		return []string{}
 	}
 
 	if MultipleVirtualServiceConfigured(ro) {
-		virtualServices = ro.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualServices
+		virtualServices = tr.Istio.VirtualServices
 	} else {
-		virtualServices = []v1alpha1.IstioVirtualService{*ro.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualService}
+		virtualServices = []v1alpha1.IstioVirtualService{*tr.Istio.VirtualService}
 	}
 
 	for _, virtualService := range virtualServices {
@@ -99,9 +100,9 @@ func GetRolloutVirtualServiceKeys(ro *v1alpha1.Rollout) []string {
 
 // GetRolloutDesinationRuleKeys gets the referenced DestinationRule and its namespace from a Rollout
 func GetRolloutDesinationRuleKeys(ro *v1alpha1.Rollout) []string {
-	canary := ro.Spec.Strategy.Canary
-	if canary == nil || canary.TrafficRouting == nil || canary.TrafficRouting.Istio == nil || canary.TrafficRouting.Istio.DestinationRule == nil || canary.TrafficRouting.Istio.DestinationRule.Name == "" {
+	tr := rolloututil.GetTrafficRouting(ro)
+	if tr == nil || tr.Istio == nil || tr.Istio.DestinationRule == nil || tr.Istio.DestinationRule.Name == "" {
 		return []string{}
 	}
-	return []string{fmt.Sprintf("%s/%s", ro.Namespace, canary.TrafficRouting.Istio.DestinationRule.Name)}
+	return []string{fmt.Sprintf("%s/%s", ro.Namespace, tr.Istio.DestinationRule.Name)}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 )
 
@@ -217,70 +218,83 @@ func setArgValuePlaceHolder(Args []v1alpha1.Argument) {
 	}
 }
 
+// TrafficRoutingPath returns the field path of the rollout's traffic routing configuration
+// (canary.trafficRouting or blueGreen.trafficRouting).
+func TrafficRoutingPath(rollout *v1alpha1.Rollout) *field.Path {
+	if rollout.Spec.Strategy.BlueGreen != nil {
+		return field.NewPath("spec", "strategy", "blueGreen", "trafficRouting")
+	}
+	return field.NewPath("spec", "strategy", "canary", "trafficRouting")
+}
+
 func ValidateIngress(rollout *v1alpha1.Rollout, ingress *ingressutil.Ingress) field.ErrorList {
 	allErrs := field.ErrorList{}
-	fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting")
-	canary := rollout.Spec.Strategy.Canary
+	fldPath := TrafficRoutingPath(rollout)
+	tr := rolloututil.GetTrafficRouting(rollout)
+	if tr == nil {
+		return allErrs
+	}
+	// the service the stable Ingress rules must use: canary.stableService, or blueGreen.activeService
+	stableService := ""
+	if rollout.Spec.Strategy.Canary != nil {
+		stableService = rollout.Spec.Strategy.Canary.StableService
+	} else if rollout.Spec.Strategy.BlueGreen != nil {
+		stableService = rollout.Spec.Strategy.BlueGreen.ActiveService
+	}
 
 	ingressName := ingress.GetName()
 
 	// Check NGINX ingresses first
-	if nginx := canary.TrafficRouting.Nginx; nginx != nil {
+	if nginx := tr.Nginx; nginx != nil {
 		if nginx.StableIngress == ingressName ||
 			(nginx.StableIngresses != nil && slices.Contains(nginx.StableIngresses, ingressName)) {
-			return validateNginxIngress(canary, ingress, fldPath)
+			return validateNginxIngress(tr, stableService, ingress, fldPath)
 		}
 	}
 
 	// Check ALB ingresses
-	if alb := canary.TrafficRouting.ALB; alb != nil {
+	if alb := tr.ALB; alb != nil {
 		if alb.Ingress == ingressName ||
 			(alb.Ingresses != nil && slices.Contains(alb.Ingresses, ingressName)) {
-			return validateAlbIngress(canary, ingress, fldPath)
+			return validateAlbIngress(tr, stableService, ingress, fldPath)
 		}
 	}
 
 	return allErrs
 }
 
-func validateNginxIngress(canary *v1alpha1.CanaryStrategy, ingress *ingressutil.Ingress, fldPath *field.Path) field.ErrorList {
-	stableIngresses := canary.TrafficRouting.Nginx.StableIngresses
+func validateNginxIngress(tr *v1alpha1.RolloutTrafficRouting, stableService string, ingress *ingressutil.Ingress, fldPath *field.Path) field.ErrorList {
+	stableIngresses := tr.Nginx.StableIngresses
 	allErrs := field.ErrorList{}
 	// If there are additional stable Nginx ingresses, and one of them is being validated,
 	// use that ingress name.
 	if stableIngresses != nil && slices.Contains(stableIngresses, ingress.GetName()) {
 		fldPath = fldPath.Child("nginx").Child("stableIngresses")
-		serviceName := canary.StableService
 		ingressName := ingress.GetName()
-		return reportErrors(ingress, serviceName, ingressName, fldPath, allErrs)
+		return reportErrors(ingress, stableService, ingressName, fldPath, allErrs)
 	} else {
 		fldPath = fldPath.Child("nginx").Child("stableIngress")
-		serviceName := canary.StableService
-		ingressName := canary.TrafficRouting.Nginx.StableIngress
-		return reportErrors(ingress, serviceName, ingressName, fldPath, allErrs)
+		ingressName := tr.Nginx.StableIngress
+		return reportErrors(ingress, stableService, ingressName, fldPath, allErrs)
 	}
 }
 
-func validateAlbIngress(canary *v1alpha1.CanaryStrategy, ingress *ingressutil.Ingress, fldPath *field.Path) field.ErrorList {
-	ingresses := canary.TrafficRouting.ALB.Ingresses
+func validateAlbIngress(tr *v1alpha1.RolloutTrafficRouting, stableService string, ingress *ingressutil.Ingress, fldPath *field.Path) field.ErrorList {
+	ingresses := tr.ALB.Ingresses
 	allErrs := field.ErrorList{}
+	serviceName := stableService
+	if tr.ALB.RootService != "" {
+		serviceName = tr.ALB.RootService
+	}
 	// If there are multiple ALB ingresses, and one of them is being validated,
 	// use that ingress name.
 	if ingresses != nil && slices.Contains(ingresses, ingress.GetName()) {
 		fldPath = fldPath.Child("alb").Child("ingresses")
-		serviceName := canary.StableService
 		ingressName := ingress.GetName()
-		if canary.TrafficRouting.ALB.RootService != "" {
-			serviceName = canary.TrafficRouting.ALB.RootService
-		}
 		return reportErrors(ingress, serviceName, ingressName, fldPath, allErrs)
 	} else {
 		fldPath = fldPath.Child("alb").Child("ingress")
-		serviceName := canary.StableService
-		ingressName := canary.TrafficRouting.ALB.Ingress
-		if canary.TrafficRouting.ALB.RootService != "" {
-			serviceName = canary.TrafficRouting.ALB.RootService
-		}
+		ingressName := tr.ALB.Ingress
 		return reportErrors(ingress, serviceName, ingressName, fldPath, allErrs)
 	}
 }
@@ -296,14 +310,12 @@ func reportErrors(ingress *ingressutil.Ingress, serviceName, ingressName string,
 // Validates that only one or the other of the two fields
 // (StableIngress, StableIngresses) is defined on the Nginx struct
 func ValidateRolloutNginxIngressesConfig(r *v1alpha1.Rollout) error {
-	fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting", "nginx")
+	fldPath := TrafficRoutingPath(r).Child("nginx")
 	var err error
 
-	// If the traffic strategy isn't canary -> Nginx, no need to validate
+	// If the traffic strategy doesn't use Nginx, no need to validate
 	// fields on Nginx struct.
-	if r.Spec.Strategy.Canary == nil ||
-		r.Spec.Strategy.Canary.TrafficRouting == nil ||
-		r.Spec.Strategy.Canary.TrafficRouting.Nginx == nil {
+	if tr := rolloututil.GetTrafficRouting(r); tr == nil || tr.Nginx == nil {
 		return nil
 	}
 
@@ -321,14 +333,12 @@ func ValidateRolloutNginxIngressesConfig(r *v1alpha1.Rollout) error {
 // ValidateRolloutAlbIngressesConfig checks that only one or the other of the two fields
 // (Ingress, Ingresses) is defined on the ALB struct
 func ValidateRolloutAlbIngressesConfig(r *v1alpha1.Rollout) error {
-	fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting", "alb")
+	fldPath := TrafficRoutingPath(r).Child("alb")
 	var err error
 
-	// If the traffic strategy isn't canary -> ALB, no need to validate
+	// If the traffic strategy doesn't use ALB, no need to validate
 	// fields on ALB struct.
-	if r.Spec.Strategy.Canary == nil ||
-		r.Spec.Strategy.Canary.TrafficRouting == nil ||
-		r.Spec.Strategy.Canary.TrafficRouting.ALB == nil {
+	if tr := rolloututil.GetTrafficRouting(r); tr == nil || tr.ALB == nil {
 		return nil
 	}
 
@@ -347,20 +357,17 @@ func ValidateRolloutAlbIngressesConfig(r *v1alpha1.Rollout) error {
 // It returns an error if both VirtualService and VirtualServices are configured.
 // Also, returns an error if both are not configured.
 func ValidateRolloutVirtualServicesConfig(r *v1alpha1.Rollout) error {
-	fldPath := field.NewPath("spec", "strategy", "canary", "trafficRouting", "istio")
+	fldPath := TrafficRoutingPath(r).Child("istio")
 	errorString := "either VirtualService or VirtualServices must be configured"
 
-	if r.Spec.Strategy.Canary != nil {
-		canary := r.Spec.Strategy.Canary
-		if canary.TrafficRouting != nil && canary.TrafficRouting.Istio != nil {
-			if istioutil.MultipleVirtualServiceConfigured(r) {
-				if r.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualService != nil {
-					return field.InternalError(fldPath, errors.New(errorString))
-				}
-			} else {
-				if r.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualService == nil {
-					return field.InternalError(fldPath, errors.New(errorString))
-				}
+	if tr := rolloututil.GetTrafficRouting(r); tr != nil && tr.Istio != nil {
+		if istioutil.MultipleVirtualServiceConfigured(r) {
+			if tr.Istio.VirtualService != nil {
+				return field.InternalError(fldPath, errors.New(errorString))
+			}
+		} else {
+			if tr.Istio.VirtualService == nil {
+				return field.InternalError(fldPath, errors.New(errorString))
 			}
 		}
 	}
@@ -373,21 +380,19 @@ func ValidateVirtualService(rollout *v1alpha1.Rollout, obj unstructured.Unstruct
 	allErrs := field.ErrorList{}
 	newObj := obj.DeepCopy()
 
-	if rollout.Spec.Strategy.Canary == nil ||
-		rollout.Spec.Strategy.Canary.TrafficRouting == nil ||
-		rollout.Spec.Strategy.Canary.TrafficRouting.Istio == nil {
-
+	tr := rolloututil.GetTrafficRouting(rollout)
+	if tr == nil || tr.Istio == nil {
 		msg := "Rollout object is not configured with Istio traffic routing"
-		allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "strategy", "canary", "trafficRouting", "istio"), rollout.Name, msg))
+		allErrs = append(allErrs, field.Invalid(TrafficRoutingPath(rollout).Child("istio"), rollout.Name, msg))
 		return allErrs
 	}
 
 	if istioutil.MultipleVirtualServiceConfigured(rollout) {
-		fldPath = field.NewPath("spec", "strategy", "canary", "trafficRouting", "istio", "virtualServices", "name")
-		virtualServices = rollout.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualServices
+		fldPath = TrafficRoutingPath(rollout).Child("istio", "virtualServices", "name")
+		virtualServices = tr.Istio.VirtualServices
 	} else {
-		fldPath = field.NewPath("spec", "strategy", "canary", "trafficRouting", "istio", "virtualService", "name")
-		virtualServices = []v1alpha1.IstioVirtualService{*rollout.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualService}
+		fldPath = TrafficRoutingPath(rollout).Child("istio", "virtualService", "name")
+		virtualServices = []v1alpha1.IstioVirtualService{*tr.Istio.VirtualService}
 	}
 
 	virtualServiceRecordName := obj.GetName()

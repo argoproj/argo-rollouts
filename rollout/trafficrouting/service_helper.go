@@ -2,6 +2,7 @@ package trafficrouting
 
 import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 )
 
 // GetStableAndCanaryServices return a service names for current stable and canary services.
@@ -13,7 +14,19 @@ import (
 // for other trafficRouting, isPingpongPreferred is false. It uses stable/canary service
 // This is to ensure it is compatible with previous release.
 
+// For blue-green with spec.strategy.blueGreen.trafficRouting, "stable" is the service that receives the
+// traffic and "canary" the other one: the live and the idle ping-pong service with blueGreen.pingPong
+// (status.blueGreen.activePingPong, empty means ping), otherwise activeService and previewService.
 func GetStableAndCanaryServices(ro *v1alpha1.Rollout, isPingpongPreferred bool) (string, string) {
+	if bg := ro.Spec.Strategy.BlueGreen; bg != nil {
+		if ping, pong, _ := serviceutil.BlueGreenPingPongServiceNames(ro); ping != "" {
+			if ro.Status.BlueGreen.ActivePingPong == v1alpha1.PPPong {
+				return pong, ping
+			}
+			return ping, pong
+		}
+		return bg.ActiveService, bg.PreviewService
+	}
 	if ro.Spec.Strategy.Canary == nil {
 		return "", ""
 	}

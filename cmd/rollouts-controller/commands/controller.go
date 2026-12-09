@@ -125,6 +125,7 @@ func NewCommand() *cobra.Command {
 		albIngressClasses              []string
 		nginxIngressClasses            []string
 		awsVerifyTargetGroup           bool
+		trafficRoutingPropagationDelay time.Duration
 		namespaced                     bool
 		printVersion                   bool
 		selfServiceNotificationEnabled bool
@@ -162,6 +163,7 @@ func NewCommand() *cobra.Command {
 			ctx := signals.SetupSignalHandlerContext()
 
 			defaults.SetVerifyTargetGroup(awsVerifyTargetGroup)
+			defaults.SetTrafficRoutingPropagationDelay(trafficRoutingPropagationDelay)
 			defaults.SetTargetGroupBindingAPIVersion(targetGroupBindingVersion)
 			defaults.SetalbTagKeyResourceID(albTagKeyResourceID)
 			defaults.SetIstioAPIVersion(istioVersion)
@@ -650,6 +652,7 @@ func NewCommand() *cobra.Command {
 	command.Flags().BoolVar(&awsVerifyTargetGroup, "alb-verify-weight", false, "Verify ALB target group weights before progressing through steps (requires AWS privileges)")
 	command.Flags().MarkDeprecated("alb-verify-weight", "Use --aws-verify-target-group instead")
 	command.Flags().BoolVar(&awsVerifyTargetGroup, "aws-verify-target-group", false, "Verify ALB target group before progressing through steps (requires AWS privileges)")
+	command.Flags().DurationVar(&trafficRoutingPropagationDelay, "traffic-routing-propagation-delay", defaults.DefaultTrafficRoutingPropagationDelay, "With blueGreen.trafficRouting: how long to wait after a traffic weight change was verified (or applied, for traffic routers that cannot verify weights) before relying on it, i.e. switching the active service or completing the promotion")
 	command.Flags().BoolVar(&printVersion, "version", false, "Print version")
 	command.Flags().BoolVar(&electOpts.LeaderElect, "leader-elect", controller.DefaultLeaderElect, "If true, controller will perform leader election between instances to ensure no more than one instance of controller operates at a time")
 	command.Flags().DurationVar(&electOpts.LeaderElectionLeaseDuration, "leader-election-lease-duration", controller.DefaultLeaderElectionLeaseDuration, "The duration that non-leader candidates will wait after observing a leadership renewal until attempting to acquire leadership of a led but unrenewed leader slot. This is effectively the maximum duration that a leader can be stopped before it is replaced by another candidate. This is only applicable if leader election is enabled.")

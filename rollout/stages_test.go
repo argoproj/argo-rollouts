@@ -44,11 +44,14 @@ func TestCanaryStageTableMatchesLegacyOrder(t *testing.T) {
 func TestBlueGreenStageTableMatchesLegacyOrder(t *testing.T) {
 	expected := []string{
 		"previewService",
+		"pingPongServices",
 		"podTemplateChange",
 		"podRestart",
 		"replicaSets",
 		"pause",
+		"trafficToPreview",
 		"activeService",
+		"trafficToActive",
 		"targetGroups",
 		"analysis",
 		"ephemeralMetadata",

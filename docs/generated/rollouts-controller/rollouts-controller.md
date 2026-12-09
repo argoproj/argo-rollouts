@@ -69,6 +69,7 @@ rollouts-controller [flags]
       --token string                                  Bearer token for authentication to the API server
       --traefik-api-group string                      Set the default Traefik apiGroup that controller uses. (default "traefik.io")
       --traefik-api-version string                    Set the default Traefik apiVersion that controller uses. (default "traefik.io/v1alpha1")
+      --traffic-routing-propagation-delay duration    With blueGreen.trafficRouting: how long to wait after a traffic weight change was verified (or applied, for traffic routers that cannot verify weights) before relying on it, i.e. switching the active service or completing the promotion (default 15s)
       --traffic-split-api-version string              Set the default TrafficSplit apiVersion that controller uses when creating TrafficSplits. (default "v1alpha1")
       --user string                                   The name of the kubeconfig user to use
       --username string                               Username for basic authentication to the API server

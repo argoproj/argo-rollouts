@@ -1351,3 +1351,115 @@ func TestGetRolloutWarnings(t *testing.T) {
 		})
 	}
 }
+
+func bgFields(errs field.ErrorList) []string {
+	out := []string{}
+	for _, e := range errs {
+		out = append(out, e.Field)
+	}
+	return out
+}
+
+func TestValidateRolloutStrategyBlueGreenTrafficRouting(t *testing.T) {
+	newRollout := func(tr *v1alpha1.RolloutTrafficRouting, preview string) *v1alpha1.Rollout {
+		return &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{
+			BlueGreen: &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: preview, TrafficRouting: tr},
+		}}}
+	}
+	path := field.NewPath("spec", "strategy", "blueGreen")
+	alb := &v1alpha1.ALBTrafficRouting{Ingress: "ingress", ServicePort: 80}
+
+	// every traffic router of canary.trafficRouting except AppMesh
+	for name, tr := range map[string]*v1alpha1.RolloutTrafficRouting{
+		"alb":        {ALB: alb},
+		"istio":      {Istio: &v1alpha1.IstioTrafficRouting{VirtualService: &v1alpha1.IstioVirtualService{Name: "vs"}}},
+		"nginx":      {Nginx: &v1alpha1.NginxTrafficRouting{StableIngress: "ingress"}},
+		"smi":        {SMI: &v1alpha1.SMITrafficRouting{}},
+		"ambassador": {Ambassador: &v1alpha1.AmbassadorTrafficRouting{Mappings: []string{"m"}}},
+		"traefik":    {Traefik: &v1alpha1.TraefikTrafficRouting{WeightedTraefikServiceName: "ts"}},
+		"apisix":     {Apisix: &v1alpha1.ApisixTrafficRouting{Route: &v1alpha1.ApisixRoute{Name: "r"}}},
+		"plugin":     {Plugins: map[string]json.RawMessage{"argoproj-labs/gatewayAPI": json.RawMessage(`{"httpRoute":"r"}`)}},
+	} {
+		assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(tr, "preview"), path), name)
+	}
+
+	// rejected combinations
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{}, "preview"), path)), "no router")
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.appMesh"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{AppMesh: &v1alpha1.AppMeshTrafficRouting{}}, "preview"), path)))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.managedRoutes"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{ALB: alb, ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "h"}}}, "preview"), path)))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.maxTrafficWeight"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{ALB: alb, MaxTrafficWeight: ptr.To[int32](1000)}, "preview"), path)), "maxTrafficWeight: nginx and plugins only, as for canary")
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{Nginx: &v1alpha1.NginxTrafficRouting{StableIngress: "i"}, MaxTrafficWeight: ptr.To[int32](1000)}, "preview"), path))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.previewService"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{ALB: alb}, ""), path)), "generic mode moves traffic to the preview service")
+	assert.ElementsMatch(t, []string{
+		"spec.strategy.blueGreen.trafficRouting.alb.ingress",
+		"spec.strategy.blueGreen.trafficRouting.alb.servicePort",
+	}, bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{ALB: &v1alpha1.ALBTrafficRouting{}}, "preview"), path)))
+
+	// pingPong without trafficRouting
+	ro := newRollout(nil, "preview")
+	ro.Spec.Strategy.BlueGreen.PingPong = &v1alpha1.PingPongSpec{}
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
+	// no traffic routing: unchanged
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(nil, ""), path))
+}
+
+func TestValidateRolloutStrategyBlueGreenPingPong(t *testing.T) {
+	path := field.NewPath("spec", "strategy", "blueGreen")
+	alb := &v1alpha1.ALBTrafficRouting{Ingress: "ingress", ServicePort: 80, RootService: "root"}
+	newRollout := func(pp *v1alpha1.PingPongSpec, preview string) *v1alpha1.Rollout {
+		return &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{
+			BlueGreen: &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: preview,
+				TrafficRouting: &v1alpha1.RolloutTrafficRouting{ALB: alb.DeepCopy()},
+				PingPong:       pp,
+			},
+		}}}
+	}
+	// previewService is optional with pingPong
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"}, ""), path))
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"}, "preview"), path))
+
+	// pingPong: {} = controller-managed ping and pong services
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{}, ""), path))
+	// explicit names: both or none
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong.pongService"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PingService: "ping"}, ""), path)))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong.pingService"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PongService: "pong"}, ""), path)))
+	// a managed name must not be the active service ("<rollout>-ping")
+	ro := newRollout(&v1alpha1.PingPongSpec{}, "")
+	ro.Name = "demo"
+	ro.Spec.Strategy.BlueGreen.ActiveService = "demo-ping"
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong.pongService"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PingService: "ping", PongService: "ping"}, ""), path)))
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.PingPongSpec{PingService: "active", PongService: "pong"}, ""), path)))
+
+	// ALB ping-pong needs a rootService (as for canary)
+	ro = newRollout(&v1alpha1.PingPongSpec{}, "")
+	ro.Spec.Strategy.BlueGreen.TrafficRouting.ALB.RootService = ""
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.alb.rootService"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
+	// ping-pong: ALB, Istio and plugins only (as for canary)
+	ro = newRollout(&v1alpha1.PingPongSpec{}, "")
+	ro.Spec.Strategy.BlueGreen.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Nginx: &v1alpha1.NginxTrafficRouting{StableIngress: "i"}}
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
+	ro.Spec.Strategy.BlueGreen.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Plugins: map[string]json.RawMessage{"p": json.RawMessage(`{}`)}}
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(ro, path))
+	ro.Spec.Strategy.BlueGreen.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{VirtualService: &v1alpha1.IstioVirtualService{Name: "vs"}}}
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(ro, path))
+}
+
+func TestValidateRolloutStrategyCanaryPingPongStillNeedsNames(t *testing.T) {
+	ro := &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{Canary: &v1alpha1.CanaryStrategy{
+		PingPong:       &v1alpha1.PingPongSpec{},
+		TrafficRouting: &v1alpha1.RolloutTrafficRouting{ALB: &v1alpha1.ALBTrafficRouting{Ingress: "i", ServicePort: 80, RootService: "root"}},
+	}}}}
+	errs := ValidateRolloutStrategyCanary(ro, field.NewPath("spec", "strategy", "canary"))
+	assert.Contains(t, bgFields(errs), "spec.strategy.canary.pingPong.pingService")
+	assert.Contains(t, bgFields(errs), "spec.strategy.canary.pingPong.pongService")
+}

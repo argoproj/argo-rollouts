@@ -721,6 +721,19 @@ func (in *BlueGreenStatus) DeepCopyInto(out *BlueGreenStatus) {
 		*out = new(RolloutAnalysisRunStatus)
 		**out = **in
 	}
+	if in.Weights != nil {
+		in, out := &in.Weights, &out.Weights
+		*out = new(TrafficWeights)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.TargetsHealthySince != nil {
+		in, out := &in.TargetsHealthySince, &out.TargetsHealthySince
+		*out = (*in).DeepCopy()
+	}
+	if in.WeightsVerifiedAt != nil {
+		in, out := &in.WeightsVerifiedAt, &out.WeightsVerifiedAt
+		*out = (*in).DeepCopy()
+	}
 	return
 }
 
@@ -790,6 +803,16 @@ func (in *BlueGreenStrategy) DeepCopyInto(out *BlueGreenStrategy) {
 	if in.AbortScaleDownDelaySeconds != nil {
 		in, out := &in.AbortScaleDownDelaySeconds, &out.AbortScaleDownDelaySeconds
 		*out = new(int32)
+		**out = **in
+	}
+	if in.TrafficRouting != nil {
+		in, out := &in.TrafficRouting, &out.TrafficRouting
+		*out = new(RolloutTrafficRouting)
+		(*in).DeepCopyInto(*out)
+	}
+	if in.PingPong != nil {
+		in, out := &in.PingPong, &out.PingPong
+		*out = new(PingPongSpec)
 		**out = **in
 	}
 	return

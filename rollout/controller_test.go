@@ -701,7 +701,7 @@ func (f *fixture) newController(resync resyncFunc) (*Controller, informers.Share
 	}
 	if f.fakeTrafficRouting != nil {
 		c.newTrafficRoutingReconciler = func(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) {
-			if roCtx.rollout.Spec.Strategy.Canary == nil || roCtx.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
+			if rolloututil.GetTrafficRouting(roCtx.rollout) == nil {
 				return nil, nil
 			}
 			var reconcilers = []trafficrouting.TrafficRoutingReconciler{}

@@ -9,6 +9,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/plugin/client"
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/plugin/rpc"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 )
 
 type ReconcilerConfig struct {
@@ -33,13 +34,42 @@ func NewReconciler(cfg *ReconcilerConfig) (*Reconciler, error) {
 	}
 
 	reconciler := &Reconciler{
-		Rollout:             cfg.Rollout,
+		Rollout:             RolloutForPlugin(cfg.Rollout),
 		Client:              cfg.Client,
 		Recorder:            cfg.Recorder,
 		PluginName:          cfg.PluginName,
 		TrafficRouterPlugin: pluginClient,
 	}
 	return reconciler, nil
+}
+
+// RolloutForPlugin returns the rollout as sent to traffic router plugins. Plugins read their
+// configuration from spec.strategy.canary.trafficRouting.plugins and the services they route to from
+// spec.strategy.canary (stableService/canaryService, or pingPong with status.canary.stablePingPong).
+// For a blue-green rollout with spec.strategy.blueGreen.trafficRouting it returns a copy with an
+// equivalent spec.strategy.canary, so that existing plugins work unchanged: "stable" is the active
+// service (or the live ping-pong service) and "canary" the preview service (or the idle ping-pong
+// service). spec.strategy.blueGreen stays set, so a plugin can still tell the strategies apart. No
+// canary steps are added.
+func RolloutForPlugin(ro *v1alpha1.Rollout) *v1alpha1.Rollout {
+	if ro == nil || ro.Spec.Strategy.BlueGreen == nil || ro.Spec.Strategy.BlueGreen.TrafficRouting == nil || ro.Spec.Strategy.Canary != nil {
+		return ro
+	}
+	view := ro.DeepCopy()
+	bg := view.Spec.Strategy.BlueGreen
+	canary := &v1alpha1.CanaryStrategy{TrafficRouting: bg.TrafficRouting.DeepCopy()}
+	if ping, pong, _ := serviceutil.BlueGreenPingPongServiceNames(ro); ping != "" {
+		canary.PingPong = &v1alpha1.PingPongSpec{PingService: ping, PongService: pong}
+		view.Status.Canary.StablePingPong = v1alpha1.PPPing
+		if ro.Status.BlueGreen.ActivePingPong == v1alpha1.PPPong {
+			view.Status.Canary.StablePingPong = v1alpha1.PPPong
+		}
+	} else {
+		canary.StableService = bg.ActiveService
+		canary.CanaryService = bg.PreviewService
+	}
+	view.Spec.Strategy.Canary = canary
+	return view
 }
 
 // UpdateHash informs a traffic routing reconciler about new canary, stable, and additionalDestination(s) pod hashes

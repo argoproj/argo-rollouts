@@ -273,7 +273,10 @@ func (c *rolloutContext) reconcileNewReplicaSet() (bool, error) {
 			// With dynamicStableScale this holds once the abort weight has stepped down to
 			// zero (see GetDesiredCanaryWeight). >= tolerates stable transiently exceeding
 			// spec.Replicas (e.g. HPA scale-in).
-			if c.stableRS.Status.AvailableReplicas >= *c.rollout.Spec.Replicas {
+			// With blueGreen.trafficRouting the preview target group may still carry traffic after an
+			// abort (it is moved back to the active target group once that one is healthy again);
+			// the preview pods must outlive that.
+			if c.stableRS.Status.AvailableReplicas >= *c.rollout.Spec.Replicas && !c.blueGreenTrafficOnPreview() {
 				err = c.addScaleDownDelay(c.newRS, *abortScaleDownDelaySeconds)
 				if err != nil {
 					return false, err

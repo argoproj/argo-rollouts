@@ -48,11 +48,14 @@ var canaryStages = []strategyStage{
 
 var blueGreenStages = []strategyStage{
 	{"previewService", blueGreenStagePreviewService},
+	{"pingPongServices", blueGreenStagePingPongServices},
 	{"podTemplateChange", blueGreenStagePodTemplateChange},
 	{"podRestart", blueGreenStagePodRestart},
 	{"replicaSets", blueGreenStageReplicaSets},
 	{"pause", blueGreenStagePause},
+	{"trafficToPreview", blueGreenStageTrafficToPreview},
 	{"activeService", blueGreenStageActiveService},
+	{"trafficToActive", blueGreenStageTrafficToActive},
 	{"targetGroups", blueGreenStageTargetGroups},
 	{"analysis", blueGreenStageAnalysis},
 	{"ephemeralMetadata", blueGreenStageEphemeralMetadata},

@@ -1,7 +1,10 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -27,6 +30,10 @@ func GetRolloutServiceKeys(rollout *v1alpha1.Rollout) []string {
 		}
 		if rollout.Spec.Strategy.BlueGreen.PreviewService != "" {
 			services = append(services, fmt.Sprintf("%s/%s", rollout.Namespace, rollout.Spec.Strategy.BlueGreen.PreviewService))
+		}
+		// ping/pong services of blueGreen.trafficRouting.pingPong (explicit or controller-managed)
+		if ping, pong, _ := BlueGreenPingPongServiceNames(rollout); ping != "" && pong != "" {
+			services = append(services, fmt.Sprintf("%s/%s", rollout.Namespace, ping), fmt.Sprintf("%s/%s", rollout.Namespace, pong))
 		}
 	} else if rollout.Spec.Strategy.Canary != nil {
 		if rollout.Spec.Strategy.Canary.CanaryService != "" {
@@ -61,4 +68,42 @@ func CheckRolloutForService(rollout *v1alpha1.Rollout, svc *corev1.Service) bool
 		}
 	}
 	return false
+}
+
+// BlueGreenPingPongServiceLabel is set on the ping and pong services the controller creates for
+// spec.strategy.blueGreen.trafficRouting.pingPong. The value is "ping" or "pong".
+const BlueGreenPingPongServiceLabel = "rollouts.argoproj.io/blue-green-ping-pong"
+
+const dns1035LabelMaxLength = 63
+
+// BlueGreenPingPongServiceNames returns the ping and pong service names of a blue-green rollout
+// with trafficRouting and pingPong, and whether the controller creates and owns them (pingPong: {}).
+func BlueGreenPingPongServiceNames(ro *v1alpha1.Rollout) (ping, pong string, managed bool) {
+	if ro == nil || ro.Spec.Strategy.BlueGreen == nil || ro.Spec.Strategy.BlueGreen.TrafficRouting == nil ||
+		ro.Spec.Strategy.BlueGreen.PingPong == nil {
+		return "", "", false
+	}
+	pp := ro.Spec.Strategy.BlueGreen.PingPong
+	if pp.PingService != "" || pp.PongService != "" {
+		return pp.PingService, pp.PongService, false
+	}
+	return ManagedPingPongServiceName(ro.Name, "ping"), ManagedPingPongServiceName(ro.Name, "pong"), true
+}
+
+// ManagedPingPongServiceName returns "<rollout>-<suffix>" as a valid Service name (DNS-1035 label):
+// dots are replaced, a leading digit gets an "ro-" prefix, and names longer than 63 characters are
+// shortened to "<truncated rollout>-<hash>-<suffix>" so they stay unique.
+func ManagedPingPongServiceName(rolloutName, suffix string) string {
+	base := strings.ReplaceAll(rolloutName, ".", "-")
+	if base == "" || base[0] < 'a' || base[0] > 'z' {
+		base = "ro-" + base
+	}
+	name := base + "-" + suffix
+	if len(name) <= dns1035LabelMaxLength {
+		return name
+	}
+	sum := sha256.Sum256([]byte(rolloutName))
+	hash := hex.EncodeToString(sum[:])[:8]
+	keep := dns1035LabelMaxLength - len(suffix) - len(hash) - 2
+	return strings.TrimRight(base[:keep], "-") + "-" + hash + "-" + suffix
 }

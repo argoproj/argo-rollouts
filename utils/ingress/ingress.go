@@ -15,6 +15,7 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 	"github.com/argoproj/argo-rollouts/utils/diff"
 	"github.com/argoproj/argo-rollouts/utils/json"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 const (
@@ -76,30 +77,32 @@ type ALBTargetGroup struct {
 }
 
 func MultipleNginxIngressesConfigured(rollout *v1alpha1.Rollout) bool {
-	return rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngresses != nil
+	return rolloututil.GetTrafficRouting(rollout).Nginx.StableIngresses != nil
 }
 
 func SingleNginxIngressConfigured(rollout *v1alpha1.Rollout) bool {
-	return rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress != ""
+	return rolloututil.GetTrafficRouting(rollout).Nginx.StableIngress != ""
 }
 
 func MultipleAlbIngressesConfigured(rollout *v1alpha1.Rollout) bool {
-	return rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses != nil
+	return rolloututil.GetTrafficRouting(rollout).ALB.Ingresses != nil
 }
 
 func SingleAlbIngressConfigured(rollout *v1alpha1.Rollout) bool {
-	return rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress != ""
+	return rolloututil.GetTrafficRouting(rollout).ALB.Ingress != ""
 }
 
 // GetRolloutIngressKeys returns ingresses keys (namespace/ingressName) which are referenced by specified rollout
 func GetRolloutIngressKeys(rollout *v1alpha1.Rollout) []string {
 	var ingresses []string
-	if rollout.Spec.Strategy.Canary != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.Nginx != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress != "" {
+	// canary.trafficRouting or blueGreen.trafficRouting. Without this the ingress controller would treat
+	// the rollout's managed Ingress changes (e.g. the ALB action) as orphaned and reset them.
+	tr := rolloututil.GetTrafficRouting(rollout)
+	if tr != nil &&
+		tr.Nginx != nil &&
+		tr.Nginx.StableIngress != "" {
 
-		stableIngress := rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress
+		stableIngress := tr.Nginx.StableIngress
 		// Also start watcher for `-canary` ingress which is created by the trafficmanagement controller
 		ingresses = append(
 			ingresses,
@@ -109,12 +112,11 @@ func GetRolloutIngressKeys(rollout *v1alpha1.Rollout) []string {
 	}
 
 	// Scenario where one rollout is managing multiple Ngnix ingresses.
-	if rollout.Spec.Strategy.Canary != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.Nginx != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngresses != nil {
+	if tr != nil &&
+		tr.Nginx != nil &&
+		tr.Nginx.StableIngresses != nil {
 
-		for _, stableIngress := range rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngresses {
+		for _, stableIngress := range tr.Nginx.StableIngresses {
 			// Also start watcher for `-canary` ingress which is created by the trafficmanagement controller
 			ingresses = append(
 				ingresses,
@@ -124,23 +126,21 @@ func GetRolloutIngressKeys(rollout *v1alpha1.Rollout) []string {
 		}
 	}
 
-	if rollout.Spec.Strategy.Canary != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress != "" {
+	if tr != nil &&
+		tr.ALB != nil &&
+		tr.ALB.Ingress != "" {
 		ingresses = append(
 			ingresses,
-			fmt.Sprintf("%s/%s", rollout.Namespace, rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress),
+			fmt.Sprintf("%s/%s", rollout.Namespace, tr.ALB.Ingress),
 		)
 	}
 
 	// Scenario where one rollout is managing multiple ALB ingresses.
-	if rollout.Spec.Strategy.Canary != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil &&
-		rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses != nil {
+	if tr != nil &&
+		tr.ALB != nil &&
+		tr.ALB.Ingresses != nil {
 
-		for _, ingress := range rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses {
+		for _, ingress := range tr.ALB.Ingresses {
 			ingresses = append(
 				ingresses,
 				fmt.Sprintf("%s/%s", rollout.Namespace, ingress),
@@ -258,7 +258,13 @@ func NewManagedALBActions(annotation string) (ManagedALBActions, error) {
 
 // ALBActionAnnotationKey returns the annotation key for a specific action
 func ALBActionAnnotationKey(r *v1alpha1.Rollout) string {
-	actionService := defaults.GetStringOrDefault(r.Spec.Strategy.Canary.TrafficRouting.ALB.RootService, r.Spec.Strategy.Canary.StableService)
+	stableService := ""
+	if r.Spec.Strategy.Canary != nil {
+		stableService = r.Spec.Strategy.Canary.StableService
+	} else if r.Spec.Strategy.BlueGreen != nil {
+		stableService = r.Spec.Strategy.BlueGreen.ActiveService
+	}
+	actionService := defaults.GetStringOrDefault(rolloututil.GetTrafficRouting(r).ALB.RootService, stableService)
 	return albIngressKubernetesIoKey(r, ALBActionPrefix, actionService)
 }
 
@@ -273,7 +279,7 @@ func ALBHeaderBasedConditionAnnotationKey(r *v1alpha1.Rollout, action string) st
 }
 
 func albIngressKubernetesIoKey(r *v1alpha1.Rollout, action, service string) string {
-	prefix := defaults.GetStringOrDefault(r.Spec.Strategy.Canary.TrafficRouting.ALB.AnnotationPrefix, ALBIngressAnnotation)
+	prefix := defaults.GetStringOrDefault(rolloututil.GetTrafficRouting(r).ALB.AnnotationPrefix, ALBIngressAnnotation)
 	return fmt.Sprintf("%s%s%s", prefix, action, service)
 }
 

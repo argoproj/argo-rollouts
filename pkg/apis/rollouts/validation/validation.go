@@ -22,6 +22,7 @@ import (
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
+	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 	"github.com/argoproj/argo-rollouts/utils/weightutil"
 )
 
@@ -58,6 +59,18 @@ const (
 	InvalidStrategyMessage = "Multiple Strategies can not be listed"
 	// DuplicatedServicesBlueGreenMessage the message to indicate that the rollout uses the same service for the active and preview services
 	DuplicatedServicesBlueGreenMessage = "This rollout uses the same service for the active and preview services, but two different services are required."
+	// BlueGreenTrafficRoutingRequiresRouterMessage indicates blueGreen.trafficRouting has no traffic router
+	BlueGreenTrafficRoutingRequiresRouterMessage = "blueGreen.trafficRouting requires a traffic router"
+	// BlueGreenTrafficRoutingAppMeshMessage indicates AppMesh is not supported by blueGreen.trafficRouting
+	BlueGreenTrafficRoutingAppMeshMessage = "blueGreen.trafficRouting does not support appMesh"
+	// BlueGreenTrafficRoutingManagedRoutesMessage indicates managedRoutes are canary-only
+	BlueGreenTrafficRoutingManagedRoutesMessage = "managedRoutes are set by canary steps and are not supported with blueGreen"
+	// BlueGreenTrafficRoutingRequiresPreviewMessage indicates blueGreen.trafficRouting needs a preview service
+	BlueGreenTrafficRoutingRequiresPreviewMessage = "blueGreen.trafficRouting without pingPong requires a previewService: traffic is moved to it during promotion"
+	// BlueGreenPingPongRequiresTrafficRoutingMessage indicates blueGreen.pingPong is set without trafficRouting
+	BlueGreenPingPongRequiresTrafficRoutingMessage = "blueGreen.pingPong requires blueGreen.trafficRouting"
+	// BlueGreenPingPongDistinctMessage indicates the ping/pong services overlap with each other or the active/preview service
+	BlueGreenPingPongDistinctMessage = "blueGreen.pingPong services must be different from each other and from activeService/previewService"
 	// DuplicatedServicesCanaryMessage indicates that the rollout uses the same service for the stable and canary services
 	DuplicatedServicesCanaryMessage = "This rollout uses the same service for the stable and canary services, but two different services are required."
 	// InvalidAntiAffinityStrategyMessage indicates that Anti-Affinity can only have one strategy listed
@@ -267,6 +280,78 @@ func ValidateRolloutStrategyBlueGreen(rollout *v1alpha1.Rollout, fldPath *field.
 		allErrs = append(allErrs, field.Invalid(fldPath.Child("scaleDownDelayRevisionLimit"), *blueGreen.ScaleDownDelayRevisionLimit, ScaleDownLimitLargerThanRevisionLimit))
 	}
 	allErrs = append(allErrs, ValidateRolloutStrategyAntiAffinity(blueGreen.AntiAffinity, fldPath.Child("antiAffinity"))...)
+	allErrs = append(allErrs, validateBlueGreenTrafficRouting(rollout.Name, blueGreen, fldPath)...)
+	return allErrs
+}
+
+func validateBlueGreenTrafficRouting(rolloutName string, blueGreen *v1alpha1.BlueGreenStrategy, bgPath *field.Path) field.ErrorList {
+	allErrs := field.ErrorList{}
+	tr := blueGreen.TrafficRouting
+	fldPath := bgPath.Child("trafficRouting")
+	if tr == nil {
+		if blueGreen.PingPong != nil {
+			allErrs = append(allErrs, field.Required(fldPath, BlueGreenPingPongRequiresTrafficRoutingMessage))
+		}
+		return allErrs
+	}
+	if tr.AppMesh != nil {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("appMesh"), tr.AppMesh, BlueGreenTrafficRoutingAppMeshMessage))
+	}
+	if tr.ALB == nil && tr.Istio == nil && tr.Nginx == nil && tr.SMI == nil && tr.Ambassador == nil &&
+		tr.Traefik == nil && tr.Apisix == nil && tr.AppMesh == nil && len(tr.Plugins) == 0 {
+		allErrs = append(allErrs, field.Required(fldPath, BlueGreenTrafficRoutingRequiresRouterMessage))
+	}
+	if len(tr.ManagedRoutes) > 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("managedRoutes"), tr.ManagedRoutes, BlueGreenTrafficRoutingManagedRoutesMessage))
+	}
+	if tr.MaxTrafficWeight != nil {
+		if tr.Nginx == nil && len(tr.Plugins) == 0 {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("maxTrafficWeight"), *tr.MaxTrafficWeight, InvalidCanaryMaxWeightOnlySupportInNginxAndPlugins))
+		}
+		if *tr.MaxTrafficWeight < 1 {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("maxTrafficWeight"), *tr.MaxTrafficWeight, InvalidMaxTrafficWeightMessage))
+		}
+	}
+	if pp := blueGreen.PingPong; pp != nil {
+		ppPath := bgPath.Child("pingPong")
+		if tr.ALB == nil && tr.Istio == nil && len(tr.Plugins) == 0 {
+			allErrs = append(allErrs, field.Invalid(ppPath, pp, PingPongWithRouterOnlyMessage))
+		}
+		if tr.ALB != nil && tr.ALB.RootService == "" {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("alb").Child("rootService"), tr.ALB.RootService, MissedAlbRootServiceMessage))
+		}
+		ping, pong := pp.PingService, pp.PongService
+		switch {
+		case ping == "" && pong == "":
+			// controller-managed ping and pong services: their names must not be taken by active/preview
+			for _, svc := range []string{serviceutil.ManagedPingPongServiceName(rolloutName, "ping"), serviceutil.ManagedPingPongServiceName(rolloutName, "pong")} {
+				if svc == blueGreen.ActiveService || svc == blueGreen.PreviewService {
+					allErrs = append(allErrs, field.Invalid(ppPath, svc, BlueGreenPingPongDistinctMessage))
+				}
+			}
+		case ping == "":
+			allErrs = append(allErrs, field.Required(ppPath.Child("pingService"), "pingService is required when pongService is set"))
+		case pong == "":
+			allErrs = append(allErrs, field.Required(ppPath.Child("pongService"), "pongService is required when pingService is set"))
+		case ping == pong:
+			allErrs = append(allErrs, field.Invalid(ppPath.Child("pongService"), pp.PongService, BlueGreenPingPongDistinctMessage))
+		}
+		for _, svc := range []string{pp.PingService, pp.PongService} {
+			if svc != "" && (svc == blueGreen.ActiveService || svc == blueGreen.PreviewService) {
+				allErrs = append(allErrs, field.Invalid(ppPath, svc, BlueGreenPingPongDistinctMessage))
+			}
+		}
+	} else if blueGreen.PreviewService == "" {
+		allErrs = append(allErrs, field.Required(bgPath.Child("previewService"), BlueGreenTrafficRoutingRequiresPreviewMessage))
+	}
+	if tr.ALB != nil {
+		if tr.ALB.Ingress == "" && len(tr.ALB.Ingresses) == 0 {
+			allErrs = append(allErrs, field.Required(fldPath.Child("alb", "ingress"), "an ingress or ingresses is required"))
+		}
+		if tr.ALB.ServicePort <= 0 {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("alb", "servicePort"), tr.ALB.ServicePort, "servicePort must be greater than 0"))
+		}
+	}
 	return allErrs
 }
 

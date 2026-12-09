@@ -1,6 +1,8 @@
 package rollout
 
 import (
+	"time"
+
 	log "github.com/sirupsen/logrus"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -68,6 +70,25 @@ type rolloutContext struct {
 	// blueGreenPreviewSvc and blueGreenActiveSvc are set for the duration of runBlueGreenStages.
 	blueGreenPreviewSvc *corev1.Service
 	blueGreenActiveSvc  *corev1.Service
+
+	// holdActiveServiceSwitch is set by the blue-green traffic routing stage when the active service
+	// selector must not be switched yet, because traffic has not been moved to the preview target
+	// group (spec.strategy.blueGreen.trafficRouting).
+	holdActiveServiceSwitch bool
+
+	// blueGreenRouteStable and blueGreenRouteCanary are the services behind the ALB forward action
+	// when blueGreen.trafficRouting.pingPong is used (the live and the idle ping-pong service). Nil means
+	// activeService/previewService.
+	blueGreenRouteStable *corev1.Service
+	blueGreenRouteCanary *corev1.Service
+
+	// holdBlueGreenCompletion keeps the new ReplicaSet from being marked stable
+	// (blueGreen.trafficRouting.bakeSeconds, or a traffic shift in progress).
+	holdBlueGreenCompletion bool
+
+	// blueGreenSettleExtra extends targetGroupSettleSeconds when target health cannot be read (no
+	// readiness gate on the pods and no --aws-verify-target-group).
+	blueGreenSettleExtra time.Duration
 }
 
 func (c *rolloutContext) reconcile() error {

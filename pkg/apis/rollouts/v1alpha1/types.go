@@ -221,6 +221,23 @@ type BlueGreenStrategy struct {
 	// Default is 30 second
 	// +optional
 	AbortScaleDownDelaySeconds *int32 `json:"abortScaleDownDelaySeconds,omitempty" protobuf:"varint,14,opt,name=abortScaleDownDelaySeconds"`
+	// TrafficRouting makes promotion and rollback move traffic between the preview and active
+	// services with a traffic router (the same routers and plugins as canary.trafficRouting) instead
+	// of relying only on the activeService selector switch. A load balancer that registers pod IPs
+	// in a target group per service (AWS ALB/NLB in IP mode, GKE NEG) then never sends traffic to a
+	// target group whose targets were just (re)registered. AppMesh is not supported.
+	// +optional
+	TrafficRouting *RolloutTrafficRouting `json:"trafficRouting,omitempty" protobuf:"bytes,15,opt,name=trafficRouting"`
+	// PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own
+	// service, as canary.pingPong does: a new version is only registered in the idle one of the
+	// ping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the
+	// previous version stays registered in its service until it is scaled down, so an abort or undo
+	// moves traffic back without registering targets. activeService and previewService keep
+	// selecting the active and preview ReplicaSets for in-cluster clients and must not be used by
+	// the traffic router. With `pingPong: {}` the controller creates and owns the ping and pong
+	// services (<rollout>-ping and <rollout>-pong, with activeService's ports and selector).
+	// +optional
+	PingPong *PingPongSpec `json:"pingPong,omitempty" protobuf:"bytes,16,opt,name=pingPong"`
 }
 
 // AntiAffinity defines which inter-pod scheduling rule to use for anti-affinity injection
@@ -343,10 +360,14 @@ type CanaryStrategy struct {
 
 // PingPongSpec holds the ping and pong service name.
 type PingPongSpec struct {
-	// name of the ping service
-	PingService string `json:"pingService" protobuf:"bytes,1,opt,name=pingService"`
-	// name of the pong service
-	PongService string `json:"pongService" protobuf:"bytes,2,opt,name=pongService"`
+	// name of the ping service. Required for canary. For blueGreen, leave pingService and
+	// pongService empty to let the controller create and own the services.
+	// +optional
+	PingService string `json:"pingService,omitempty" protobuf:"bytes,1,opt,name=pingService"`
+	// name of the pong service. Required for canary. For blueGreen, leave pingService and
+	// pongService empty to let the controller create and own the services.
+	// +optional
+	PongService string `json:"pongService,omitempty" protobuf:"bytes,2,opt,name=pongService"`
 }
 
 // AnalysisRunStrategy configuration for the analysis runs and experiments to retain
@@ -1163,6 +1184,31 @@ type BlueGreenStatus struct {
 	PrePromotionAnalysisRunStatus *RolloutAnalysisRunStatus `json:"prePromotionAnalysisRunStatus,omitempty" protobuf:"bytes,4,opt,name=prePromotionAnalysisRunStatus"`
 	// PostPromotionAnalysisRunStatus indicates the status of the current post promotion analysis run
 	PostPromotionAnalysisRunStatus *RolloutAnalysisRunStatus `json:"postPromotionAnalysisRunStatus,omitempty" protobuf:"bytes,5,opt,name=postPromotionAnalysisRunStatus"`
+	// Weights is the traffic split between the "stable" service (activeService, or the live
+	// ping-pong service) and the "canary" service (previewService, or the idle ping-pong service)
+	// when spec.strategy.blueGreen.trafficRouting is used.
+	// +optional
+	Weights *TrafficWeights `json:"weights,omitempty" protobuf:"bytes,6,opt,name=weights"`
+	// TargetsHealthySince is when all targets of the service that traffic is about to be moved to
+	// were first observed healthy in its load balancer target groups (internal; used to apply
+	// spec.minReadySeconds to target health).
+	// +optional
+	TargetsHealthySince *metav1.Time `json:"targetsHealthySince,omitempty" protobuf:"bytes,7,opt,name=targetsHealthySince"`
+	// PromotingPodTemplateHash is the pod template hash of the ReplicaSet whose promotion has been
+	// accepted (pause completed / promoted) and is in progress through the traffic shift.
+	// While set, the rollout is not paused again and the active service keeps moving to it.
+	// Cleared when the promotion completes, is aborted, or the pod template changes.
+	// +optional
+	PromotingPodTemplateHash string `json:"promotingPodTemplateHash,omitempty" protobuf:"bytes,8,opt,name=promotingPodTemplateHash"`
+	// WeightsVerifiedAt is when the current Weights were first verified (or, for a traffic router
+	// that cannot verify weights, applied). Internal; used for the controller's
+	// --traffic-routing-propagation-delay.
+	// +optional
+	WeightsVerifiedAt *metav1.Time `json:"weightsVerifiedAt,omitempty" protobuf:"bytes,9,opt,name=weightsVerifiedAt"`
+	// ActivePingPong is the ping-pong service (spec.strategy.blueGreen.pingPong) that receives the
+	// traffic. Empty means ping.
+	// +optional
+	ActivePingPong PingPongType `json:"activePingPong,omitempty" protobuf:"bytes,10,opt,name=activePingPong,casttype=PingPongType"`
 }
 
 // CanaryStatus status fields that only pertain to the canary rollout

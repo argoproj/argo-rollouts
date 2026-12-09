@@ -28,6 +28,11 @@ func (c *rolloutContext) rolloutBlueGreen() error {
 		return fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in rolloutBlueGreen create true: %w", err)
 	}
 	c.newRS = newRS
+	if blueGreenTrafficRouting(c.rollout) != nil {
+		// newStatus is rebuilt every reconcile; keep the traffic routing state even when a stage
+		// ends the pass early
+		c.carryBlueGreenTrafficStatus()
+	}
 
 	stageErr := c.runBlueGreenStages(previewSvc, activeSvc)
 	if c.skipStatusSync {
@@ -135,6 +140,11 @@ func (c *rolloutContext) reconcileBlueGreenPause(activeSvc, previewSvc *corev1.S
 	}
 	if c.rollout.Status.BlueGreen.ScaleUpPreviewCheckPoint {
 		c.log.Debug("skipping pause: scaleUpPreviewCheckPoint passed")
+		c.pauseContext.RemovePauseCondition(v1alpha1.PauseReasonBlueGreenPause)
+		return
+	}
+	if c.blueGreenPromotionInProgress() {
+		c.log.Debug("skipping pause: promotion in progress via blueGreen.trafficRouting")
 		c.pauseContext.RemovePauseCondition(v1alpha1.PauseReasonBlueGreenPause)
 		return
 	}

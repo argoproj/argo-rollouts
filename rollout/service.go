@@ -101,6 +101,52 @@ func (c *rolloutContext) reconcileActiveService(activeSvc *corev1.Service) error
 		return nil
 	}
 
+	newPodHash := c.desiredActiveServiceSelector(activeSvc)
+	if c.holdActiveServiceSwitch && newPodHash != activeSvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey] {
+		c.log.Infof("holding active service switch to '%s': traffic is not on the preview target group yet", newPodHash)
+		return nil
+	}
+
+	if current := serviceutil.GetRolloutSelectorLabel(activeSvc); current != "" && newPodHash != current {
+		c.warnSelectorSwitchInTargetGroup(activeSvc)
+	}
+	err := c.switchServiceSelector(activeSvc, newPodHash, c.rollout)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// selectorSwitchInTargetGroupReason is the event reason of warnSelectorSwitchInTargetGroup.
+const selectorSwitchInTargetGroupReason = "ActiveServiceInTargetGroup"
+
+// warnSelectorSwitchInTargetGroup records a warning event when a blue-green rollout without
+// trafficRouting switches an active service whose pods are registered as IP targets in a load balancer
+// target group: the switch deregisters the old pods and registers the new ones in the target group that
+// serves all the traffic, so requests can fail until the new targets are healthy. It only reads the
+// TargetGroupBindings (no change in behaviour; nothing happens on clusters without them).
+func (c *rolloutContext) warnSelectorSwitchInTargetGroup(activeSvc *corev1.Service) {
+	if c.rollout.Spec.Strategy.BlueGreen == nil || c.rollout.Spec.Strategy.BlueGreen.TrafficRouting != nil {
+		return
+	}
+	tgbs, err := c.blueGreenTargetGroupBindings(activeSvc)
+	if err != nil {
+		c.log.Debugf("could not list TargetGroupBindings of service '%s': %v", activeSvc.Name, err)
+		return
+	}
+	for _, tgb := range tgbs {
+		if tgb.Spec.TargetType != nil && *tgb.Spec.TargetType == aws.TargetTypeIP {
+			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: selectorSwitchInTargetGroupReason},
+				"Active service '%s' is registered in load balancer target group %s with IP targets: switching its selector re-registers the pods in the target group that serves all traffic and can fail requests until they are healthy. Consider spec.strategy.blueGreen.trafficRouting",
+				activeSvc.Name, tgb.Spec.TargetGroupARN)
+			return
+		}
+	}
+}
+
+// desiredActiveServiceSelector returns the ReplicaSet pod template hash the active service should
+// select, assuming the guards in reconcileActiveService (halt, saturation) have passed.
+func (c *rolloutContext) desiredActiveServiceSelector(activeSvc *corev1.Service) string {
 	newPodHash := activeSvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]
 	if c.isBlueGreenFastTracked(activeSvc) {
 		newPodHash = c.newRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
@@ -108,16 +154,15 @@ func (c *rolloutContext) reconcileActiveService(activeSvc *corev1.Service) error
 	if c.pauseContext.CompletedBlueGreenPause() && c.completedPrePromotionAnalysis() {
 		newPodHash = c.newRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
 	}
+	if c.blueGreenPromotionInProgress() {
+		// promotion accepted earlier; blueGreen.trafficRouting switches over several reconciles
+		newPodHash = c.newRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	}
 
 	if c.rollout.Status.Abort {
 		newPodHash = c.rollout.Status.StableRS
 	}
-
-	err := c.switchServiceSelector(activeSvc, newPodHash, c.rollout)
-	if err != nil {
-		return err
-	}
-	return nil
+	return newPodHash
 }
 
 // areTargetsVerified is a convenience to determine if the pod targets have been verified with

@@ -31955,6 +31955,28 @@ spec:
                           MaxUnavailable The maximum number of pods that can be unavailable during a restart operation.
                           Defaults to 25% of total replicas.
                         x-kubernetes-int-or-string: true
+                      pingPong:
+                        description: |-
+                          PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own
+                          service, as canary.pingPong does: a new version is only registered in the idle one of the
+                          ping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the
+                          previous version stays registered in its service until it is scaled down, so an abort or undo
+                          moves traffic back without registering targets. activeService and previewService keep
+                          selecting the active and preview ReplicaSets for in-cluster clients and must not be used by
+                          the traffic router. With `pingPong: {}` the controller creates and owns the ping and pong
+                          services (<rollout>-ping and <rollout>-pong, with activeService's ports and selector).
+                        properties:
+                          pingService:
+                            description: |-
+                              name of the ping service. Required for canary. For blueGreen, leave pingService and
+                              pongService empty to let the controller create and own the services.
+                            type: string
+                          pongService:
+                            description: |-
+                              name of the pong service. Required for canary. For blueGreen, leave pingService and
+                              pongService empty to let the controller create and own the services.
+                            type: string
+                        type: object
                       postPromotionAnalysis:
                         description: PostPromotionAnalysis configuration to run analysis
                           after a selector switch
@@ -32227,6 +32249,386 @@ spec:
                           more information
                         format: int32
                         type: integer
+                      trafficRouting:
+                        description: |-
+                          TrafficRouting makes promotion and rollback move traffic between the preview and active
+                          services with a traffic router (the same routers and plugins as canary.trafficRouting) instead
+                          of relying only on the activeService selector switch. A load balancer that registers pod IPs
+                          in a target group per service (AWS ALB/NLB in IP mode, GKE NEG) then never sends traffic to a
+                          target group whose targets were just (re)registered. AppMesh is not supported.
+                        properties:
+                          alb:
+                            description: Nginx holds ALB Ingress specific configuration
+                              to route traffic
+                            properties:
+                              annotationPrefix:
+                                description: AnnotationPrefix has to match the configured
+                                  annotation prefix on the alb ingress controller
+                                type: string
+                              ingress:
+                                description: Ingress refers to the name of an `Ingress`
+                                  resource in the same namespace as the `Rollout`
+                                type: string
+                              ingresses:
+                                description: Ingresses refers to the name of an `Ingress`
+                                  resource in the same namespace as the `Rollout`
+                                  in a multi ingress scenario
+                                items:
+                                  type: string
+                                type: array
+                              rootService:
+                                description: RootService references the service in
+                                  the ingress to the controller should add the action
+                                  to
+                                type: string
+                              servicePort:
+                                description: ServicePort refers to the port that the
+                                  Ingress action should route traffic to
+                                format: int32
+                                type: integer
+                              stickinessConfig:
+                                description: StickinessConfig refers to the duration-based
+                                  stickiness of the target groups associated with
+                                  an `Ingress`
+                                properties:
+                                  durationSeconds:
+                                    format: int64
+                                    type: integer
+                                  enabled:
+                                    type: boolean
+                                required:
+                                - durationSeconds
+                                - enabled
+                                type: object
+                            required:
+                            - servicePort
+                            type: object
+                          ambassador:
+                            description: Ambassador holds specific configuration to
+                              use Ambassador to route traffic
+                            properties:
+                              mappings:
+                                description: |-
+                                  Mappings refer to the name of the Ambassador Mappings used to route traffic to the
+                                  service
+                                items:
+                                  type: string
+                                type: array
+                            required:
+                            - mappings
+                            type: object
+                          apisix:
+                            description: Apisix holds specific configuration to use
+                              Apisix to route traffic
+                            properties:
+                              route:
+                                description: Route references an Apisix Route to modify
+                                  to shape traffic
+                                properties:
+                                  name:
+                                    description: Name refer to the name of the APISIX
+                                      Route used to route traffic to the service
+                                    type: string
+                                  rules:
+                                    description: RuleRef a list of the APISIX Route
+                                      HTTP Rules used to route traffic to the service
+                                    items:
+                                      type: string
+                                    type: array
+                                required:
+                                - name
+                                type: object
+                            type: object
+                          appMesh:
+                            description: AppMesh holds specific configuration to use
+                              AppMesh to route traffic
+                            properties:
+                              virtualNodeGroup:
+                                description: VirtualNodeGroup references an AppMesh
+                                  Route targets that are formed by a set of VirtualNodes
+                                  that are used to shape traffic
+                                properties:
+                                  canaryVirtualNodeRef:
+                                    description: CanaryVirtualNodeRef is the virtual
+                                      node ref to modify labels with canary ReplicaSet
+                                      pod template hash value
+                                    properties:
+                                      name:
+                                        description: Name is the name of VirtualNode
+                                          CR
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                  stableVirtualNodeRef:
+                                    description: StableVirtualNodeRef is the virtual
+                                      node name to modify labels with stable ReplicaSet
+                                      pod template hash value
+                                    properties:
+                                      name:
+                                        description: Name is the name of VirtualNode
+                                          CR
+                                        type: string
+                                    required:
+                                    - name
+                                    type: object
+                                required:
+                                - canaryVirtualNodeRef
+                                - stableVirtualNodeRef
+                                type: object
+                              virtualService:
+                                description: VirtualService references an AppMesh
+                                  VirtualService and VirtualRouter to modify to shape
+                                  traffic
+                                properties:
+                                  name:
+                                    description: Name is the name of virtual service
+                                    type: string
+                                  routes:
+                                    description: Routes is list of HTTP routes within
+                                      virtual router associated with virtual service
+                                      to edit. If omitted, virtual service must have
+                                      a single route of this type.
+                                    items:
+                                      type: string
+                                    type: array
+                                required:
+                                - name
+                                type: object
+                            type: object
+                          istio:
+                            description: Istio holds Istio specific configuration
+                              to route traffic
+                            properties:
+                              destinationRule:
+                                description: DestinationRule references an Istio DestinationRule
+                                  to modify to shape traffic
+                                properties:
+                                  additionalSubsetNames:
+                                    description: AdditionalSubsetNames contains a
+                                      list of additional names for subset DestinationRules
+                                      that are not controlled by Argo Rollouts
+                                    items:
+                                      type: string
+                                    type: array
+                                  canarySubsetName:
+                                    description: CanarySubsetName is the subset name
+                                      to modify labels with canary ReplicaSet pod
+                                      template hash value
+                                    type: string
+                                  name:
+                                    description: Name holds the name of the DestinationRule
+                                    type: string
+                                  stableSubsetName:
+                                    description: StableSubsetName is the subset name
+                                      to modify labels with stable ReplicaSet pod
+                                      template hash value
+                                    type: string
+                                required:
+                                - canarySubsetName
+                                - name
+                                - stableSubsetName
+                                type: object
+                              virtualService:
+                                description: VirtualService references an Istio VirtualService
+                                  to modify to shape traffic
+                                properties:
+                                  name:
+                                    description: Name holds the name of the VirtualService
+                                    type: string
+                                  routes:
+                                    description: A list of HTTP routes within VirtualService
+                                      to edit. If omitted, VirtualService must have
+                                      a single route of this type.
+                                    items:
+                                      type: string
+                                    type: array
+                                  tcpRoutes:
+                                    description: A list of TCP routes within VirtualService
+                                      to edit. If omitted, VirtualService must have
+                                      a single route of this type.
+                                    items:
+                                      description: TCPRoute holds the information
+                                        on the virtual service's TCP routes that are
+                                        desired to be matched for changing weights.
+                                      properties:
+                                        port:
+                                          description: Port number of the TCP Route
+                                            desired to be matched in the given Istio
+                                            VirtualService.
+                                          format: int64
+                                          type: integer
+                                      type: object
+                                    type: array
+                                  tlsRoutes:
+                                    description: A list of TLS/HTTPS routes within
+                                      VirtualService to edit. If omitted, VirtualService
+                                      must have a single route of this type.
+                                    items:
+                                      description: TLSRoute holds the information
+                                        on the virtual service's TLS/HTTPS routes
+                                        that are desired to be matched for changing
+                                        weights.
+                                      properties:
+                                        port:
+                                          description: Port number of the TLS Route
+                                            desired to be matched in the given Istio
+                                            VirtualService.
+                                          format: int64
+                                          type: integer
+                                        sniHosts:
+                                          description: A list of all the SNI Hosts
+                                            of the TLS Route desired to be matched
+                                            in the given Istio VirtualService.
+                                          items:
+                                            type: string
+                                          type: array
+                                      type: object
+                                    type: array
+                                required:
+                                - name
+                                type: object
+                              virtualServices:
+                                description: VirtualServices references a list of
+                                  Istio VirtualService to modify to shape traffic
+                                items:
+                                  description: IstioVirtualService holds information
+                                    on the virtual service the rollout needs to modify
+                                  properties:
+                                    name:
+                                      description: Name holds the name of the VirtualService
+                                      type: string
+                                    routes:
+                                      description: A list of HTTP routes within VirtualService
+                                        to edit. If omitted, VirtualService must have
+                                        a single route of this type.
+                                      items:
+                                        type: string
+                                      type: array
+                                    tcpRoutes:
+                                      description: A list of TCP routes within VirtualService
+                                        to edit. If omitted, VirtualService must have
+                                        a single route of this type.
+                                      items:
+                                        description: TCPRoute holds the information
+                                          on the virtual service's TCP routes that
+                                          are desired to be matched for changing weights.
+                                        properties:
+                                          port:
+                                            description: Port number of the TCP Route
+                                              desired to be matched in the given Istio
+                                              VirtualService.
+                                            format: int64
+                                            type: integer
+                                        type: object
+                                      type: array
+                                    tlsRoutes:
+                                      description: A list of TLS/HTTPS routes within
+                                        VirtualService to edit. If omitted, VirtualService
+                                        must have a single route of this type.
+                                      items:
+                                        description: TLSRoute holds the information
+                                          on the virtual service's TLS/HTTPS routes
+                                          that are desired to be matched for changing
+                                          weights.
+                                        properties:
+                                          port:
+                                            description: Port number of the TLS Route
+                                              desired to be matched in the given Istio
+                                              VirtualService.
+                                            format: int64
+                                            type: integer
+                                          sniHosts:
+                                            description: A list of all the SNI Hosts
+                                              of the TLS Route desired to be matched
+                                              in the given Istio VirtualService.
+                                            items:
+                                              type: string
+                                            type: array
+                                        type: object
+                                      type: array
+                                  required:
+                                  - name
+                                  type: object
+                                type: array
+                            type: object
+                          managedRoutes:
+                            description: |-
+                              ManagedRoutes A list of HTTP routes that Argo Rollouts manages, the order of this array also becomes the precedence in the upstream
+                              traffic router.
+                            items:
+                              properties:
+                                name:
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                          maxTrafficWeight:
+                            description: MaxTrafficWeight The total weight of traffic.
+                              If unspecified, it defaults to 100
+                            format: int32
+                            type: integer
+                          nginx:
+                            description: Nginx holds Nginx Ingress specific configuration
+                              to route traffic
+                            properties:
+                              additionalIngressAnnotations:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              annotationPrefix:
+                                description: AnnotationPrefix has to match the configured
+                                  annotation prefix on the nginx ingress controller
+                                type: string
+                              canaryIngressAnnotations:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              stableIngress:
+                                description: StableIngress refers to the name of an
+                                  `Ingress` resource in the same namespace as the
+                                  `Rollout`
+                                type: string
+                              stableIngresses:
+                                description: StableIngresses refers to the names of
+                                  `Ingress` resources in the same namespace as the
+                                  `Rollout` in a multi ingress scenario
+                                items:
+                                  type: string
+                                type: array
+                            type: object
+                          plugins:
+                            description: Plugins holds specific configuration that
+                              traffic router plugins can use for routing traffic
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                          smi:
+                            description: SMI holds TrafficSplit specific configuration
+                              to route traffic
+                            properties:
+                              rootService:
+                                description: RootService holds the name of that clients
+                                  use to communicate.
+                                type: string
+                              trafficSplitName:
+                                description: TrafficSplitName holds the name of the
+                                  TrafficSplit.
+                                type: string
+                            type: object
+                          traefik:
+                            description: Traefik holds specific configuration to use
+                              Traefik to route traffic
+                            properties:
+                              weightedTraefikServiceName:
+                                description: TraefikServiceName refer to the name
+                                  of the Traefik service used to route traffic to
+                                  the service
+                                type: string
+                            required:
+                            - weightedTraefikServiceName
+                            type: object
+                        type: object
                     required:
                     - activeService
                     type: object
@@ -32456,14 +32858,15 @@ spec:
                         description: PingPongSpec holds the ping and pong services
                         properties:
                           pingService:
-                            description: name of the ping service
+                            description: |-
+                              name of the ping service. Required for canary. For blueGreen, leave pingService and
+                              pongService empty to let the controller create and own the services.
                             type: string
                           pongService:
-                            description: name of the pong service
+                            description: |-
+                              name of the pong service. Required for canary. For blueGreen, leave pingService and
+                              pongService empty to let the controller create and own the services.
                             type: string
-                        required:
-                        - pingService
-                        - pongService
                         type: object
                       replicaProgressThreshold:
                         description: |-
@@ -40023,6 +40426,11 @@ spec:
               blueGreen:
                 description: BlueGreen describes the state of the bluegreen rollout
                 properties:
+                  activePingPong:
+                    description: |-
+                      ActivePingPong is the ping-pong service (spec.strategy.blueGreen.pingPong) that receives the
+                      traffic. Empty means ping.
+                    type: string
                   activeSelector:
                     description: ActiveSelector indicates which replicas set the active
                       service is serving traffic to
@@ -40063,11 +40471,109 @@ spec:
                     description: PreviewSelector indicates which replicas set the
                       preview service is serving traffic to
                     type: string
+                  promotingPodTemplateHash:
+                    description: |-
+                      PromotingPodTemplateHash is the pod template hash of the ReplicaSet whose promotion has been
+                      accepted (pause completed / promoted) and is in progress through the traffic shift.
+                      While set, the rollout is not paused again and the active service keeps moving to it.
+                      Cleared when the promotion completes, is aborted, or the pod template changes.
+                    type: string
                   scaleUpPreviewCheckPoint:
                     description: ScaleUpPreviewCheckPoint indicates that the Replicaset
                       receiving traffic from the preview service is ready to be scaled
                       up after the rollout is unpaused
                     type: boolean
+                  targetsHealthySince:
+                    description: |-
+                      TargetsHealthySince is when all targets of the service that traffic is about to be moved to
+                      were first observed healthy in its load balancer target groups (internal; used to apply
+                      spec.minReadySeconds to target health).
+                    format: date-time
+                    type: string
+                  weights:
+                    description: |-
+                      Weights is the traffic split between the "stable" service (activeService, or the live
+                      ping-pong service) and the "canary" service (previewService, or the idle ping-pong service)
+                      when spec.strategy.blueGreen.trafficRouting is used.
+                    properties:
+                      additional:
+                        description: Additional holds the weights split to additional
+                          ReplicaSets such as experiment ReplicaSets
+                        items:
+                          properties:
+                            podTemplateHash:
+                              description: PodTemplateHash is the pod template hash
+                                label for this destination
+                              type: string
+                            serviceName:
+                              description: ServiceName is the Kubernetes service name
+                                traffic is being sent to
+                              type: string
+                            weight:
+                              description: Weight is an percentage of traffic being
+                                sent to this destination
+                              format: int32
+                              type: integer
+                          required:
+                          - weight
+                          type: object
+                        type: array
+                      canary:
+                        description: Canary is the current traffic weight split to
+                          canary ReplicaSet
+                        properties:
+                          podTemplateHash:
+                            description: PodTemplateHash is the pod template hash
+                              label for this destination
+                            type: string
+                          serviceName:
+                            description: ServiceName is the Kubernetes service name
+                              traffic is being sent to
+                            type: string
+                          weight:
+                            description: Weight is an percentage of traffic being
+                              sent to this destination
+                            format: int32
+                            type: integer
+                        required:
+                        - weight
+                        type: object
+                      stable:
+                        description: Stable is the current traffic weight split to
+                          stable ReplicaSet
+                        properties:
+                          podTemplateHash:
+                            description: PodTemplateHash is the pod template hash
+                              label for this destination
+                            type: string
+                          serviceName:
+                            description: ServiceName is the Kubernetes service name
+                              traffic is being sent to
+                            type: string
+                          weight:
+                            description: Weight is an percentage of traffic being
+                              sent to this destination
+                            format: int32
+                            type: integer
+                        required:
+                        - weight
+                        type: object
+                      verified:
+                        description: |-
+                          Verified is an optional indicator that the weight has been verified to have taken effect.
+                          This is currently only applicable to ALB traffic router
+                        type: boolean
+                    required:
+                    - canary
+                    - stable
+                    type: object
+                  weightsVerifiedAt:
+                    description: |-
+                      WeightsVerifiedAt is when the current Weights were first verified (or, for a traffic router
+                      that cannot verify weights, applied). Internal; used for the controller's
+                      --traffic-routing-propagation-delay.
+                    format: date-time
+                    type: string
                 type: object
               canary:
                 description: Canary describes the state of the canary rollout

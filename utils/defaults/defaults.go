@@ -162,6 +162,9 @@ func GetCanaryIngressAnnotationPrefixOrDefault(rollout *v1alpha1.Rollout) string
 	if rollout.Spec.Strategy.Canary != nil && rollout.Spec.Strategy.Canary.TrafficRouting != nil && rollout.Spec.Strategy.Canary.TrafficRouting.Nginx != nil && rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AnnotationPrefix != "" {
 		return rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AnnotationPrefix
 	}
+	if bg := rollout.Spec.Strategy.BlueGreen; bg != nil && bg.TrafficRouting != nil && bg.TrafficRouting.Nginx != nil && bg.TrafficRouting.Nginx.AnnotationPrefix != "" {
+		return bg.TrafficRouting.Nginx.AnnotationPrefix
+	}
 	return "nginx.ingress.kubernetes.io"
 }
 
@@ -279,6 +282,26 @@ func Namespace() string {
 		}
 	}
 	return "argo-rollouts"
+}
+
+// DefaultTrafficRoutingPropagationDelay is the default of --traffic-routing-propagation-delay: load
+// balancer APIs report a new weight before every load balancer node applies it.
+const DefaultTrafficRoutingPropagationDelay = 15 * time.Second
+
+var trafficRoutingPropagationDelay = DefaultTrafficRoutingPropagationDelay
+
+// SetTrafficRoutingPropagationDelay sets how long blue-green traffic routing waits after a weight change
+// was verified (or applied) before relying on it.
+func SetTrafficRoutingPropagationDelay(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	trafficRoutingPropagationDelay = d
+}
+
+// GetTrafficRoutingPropagationDelay returns the value of --traffic-routing-propagation-delay.
+func GetTrafficRoutingPropagationDelay() time.Duration {
+	return trafficRoutingPropagationDelay
 }
 
 // SetDefaultVerifyTargetGroup sets the default setWeight verification when instantiating the reconciler

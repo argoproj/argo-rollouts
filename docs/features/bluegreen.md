@@ -72,6 +72,7 @@ spec:
       previewReplicaCount: *int32
       scaleDownDelaySeconds: *int32
       scaleDownDelayRevisionLimit: *int32
+      trafficRouting: object
 ```
 
 ## Sequence of Events
@@ -152,4 +153,105 @@ Defaults to 30
 The ScaleDownDelayRevisionLimit limits the number of old active ReplicaSets to keep scaled up while they wait for the scaleDownDelay to pass after being removed from the active service. 
 
 If omitted, all ReplicaSets will be retained for the specified scaleDownDelay
+
+### trafficRouting
+
+!!! important
+    Available since v1.12
+
+By default a promotion switches the `activeService` selector. Load balancers that register pod IPs in
+a target group per Service (AWS ALB or NLB in IP mode through the AWS Load Balancer Controller, GKE
+container-native load balancing) then deregister the old pods and register the new ones in the target
+group that serves all the traffic. A new target only receives traffic once the load balancer has seen
+it pass its health checks, so for a few seconds the target group can have no routable targets and
+clients receive HTTP 502/503 (see [#4834](https://github.com/argoproj/argo-rollouts/issues/4834)).
+In-cluster proxies (Istio, Nginx, Envoy-based gateways, ...) are not affected.
+
+`trafficRouting` takes the same configuration as
+[canary traffic routing](traffic-management/index.md) (every router and traffic router plugin
+except App Mesh). The controller then moves traffic between the preview and the active Service with
+that router, and never sends traffic to a Service whose targets are not healthy yet:
+
+```yaml
+spec:
+  minReadySeconds: 10          # recommended with ALB/NLB: how long targets must be healthy first
+  strategy:
+    blueGreen:
+      activeService: active-service
+      previewService: preview-service    # required with trafficRouting (unless pingPong is used)
+      trafficRouting:                    # same fields as canary.trafficRouting
+        alb:
+          ingress: ingress               # or ingresses: [...]
+          servicePort: 80
+          rootService: root-service      # ingress backend with port name 'use-annotation'
+```
+
+On promotion the controller:
+
+1. waits until the preview Service's targets are healthy (see below), then `minReadySeconds`
+1. moves all traffic to the preview Service, waits until the router applied it (`VerifyWeight`,
+   where the router supports it) and `--traffic-routing-propagation-delay` (default 15s)
+1. switches the `activeService` selector to the new ReplicaSet, which re-registers its targets while
+   it carries no traffic
+1. waits until the active Service's targets are healthy, moves traffic back to it and only then marks
+   the new ReplicaSet stable (the old ReplicaSet's `scaleDownDelaySeconds` starts after this)
+
+On abort the `activeService` is switched back to the stable ReplicaSet as usual. If traffic is on the
+preview Service at that moment it stays there (and the preview ReplicaSet is not scaled down) until
+the active Service's targets are healthy again.
+
+"Targets healthy" means:
+
+| Service | Check |
+|---|---|
+| Bound to a `TargetGroupBinding` (AWS Load Balancer Controller), controller run with `--aws-verify-target-group` | every endpoint registered and healthy in the target group (`DescribeTargetHealth`, same IAM policy as [target group verification](traffic-management/alb.md#zero-downtime-updates-with-aws-targetgroup-verification)) |
+| Bound to a `TargetGroupBinding`, without the flag | every pod carries the Load Balancer Controller readiness gate of the target group and it is True (label the namespace `elbv2.k8s.aws/pod-readiness-gate-inject=enabled`). Pods without the gate fall back to Ready plus the Ingress health check time, with a `ReadinessGateMissing` warning event |
+| No target group (in-cluster proxies) | the Service's endpoints are the Ready pods of the ReplicaSet it selects |
+
+Without `--aws-verify-target-group` no AWS API is called; the ALB router then cannot verify weights
+and the controller relies on `--traffic-routing-propagation-delay` after the Ingress was updated.
+
+#### pingPong
+
+With `pingPong` each version lives in its own Service, as with [canary ping-pong](traffic-management/alb.md#ping-pong):
+a new version is registered only in the idle one of the two Services, a promotion moves the traffic
+to it, and ping and pong swap roles. The previous version stays registered in its Service until it is
+scaled down, so moving traffic back never registers targets:
+
+- an abort during `postPromotionAnalysis` moves traffic back to the previous version immediately
+- an `undo` within `scaleDownDelaySeconds` does the same (the previous pods are still running and registered)
+
+```yaml
+spec:
+  strategy:
+    blueGreen:
+      activeService: active-service      # in-cluster clients; previewService is optional
+      scaleDownDelaySeconds: 600         # how long a rollback stays instant
+      trafficRouting:
+        alb:
+          ingress: ingress
+          servicePort: 80
+          rootService: root-service
+      pingPong: {}                       # the controller creates <rollout>-ping and <rollout>-pong
+```
+
+- `pingPong: {}`: the controller creates and owns `<rollout>-ping` and `<rollout>-pong` (ClusterIP,
+  with `activeService`'s ports and selector, each pinned to a ReplicaSet from creation). They are
+  deleted with the Rollout. Set `pingService` and `pongService` to use existing Services instead.
+- The traffic router must send to the ping and pong Services (ALB: the controller writes the forward
+  action; Gateway API, Istio: reference both Services in the route). `activeService` and
+  `previewService` keep selecting the active and preview ReplicaSets for in-cluster clients.
+- Supported with `alb` (requires `rootService`), `istio` and traffic router plugins, as for canary.
+
+#### Traffic router plugins
+
+Plugins receive the Rollout with an equivalent `spec.strategy.canary` (stable = active Service, or the
+live ping-pong Service; canary = preview Service, or the idle ping-pong Service), so plugins written
+for canary work unchanged. `spec.strategy.blueGreen` stays set.
+
+A plugin whose `VerifyWeight` cannot check the load balancer (for example the Gateway API plugin,
+which reports every weight as verified) leaves only `--traffic-routing-propagation-delay` between a
+weight change and the next step. Behind a cloud load balancer, set it to at least the time the
+load balancer controller plus the load balancer need to apply a route change (20-30 s for an ALB
+through the AWS Load Balancer Controller Gateway API).
 

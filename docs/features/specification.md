@@ -150,6 +150,21 @@ spec:
       # if update is aborted. 0 means not to scale down. Default is 30 second
       abortScaleDownDelaySeconds: 30
 
+      # Move traffic between the preview and active services with a traffic router instead of
+      # relying only on the active selector switch (avoids errors with load balancers that
+      # register pod IPs, e.g. AWS ALB/NLB in IP mode). Same fields as canary.trafficRouting,
+      # except appMesh. Requires previewService unless pingPong is set. Optional.
+      trafficRouting:
+        alb:
+          ingress: ingress
+          servicePort: 80
+          rootService: root-service
+
+      # Keep each version in its own service (ping/pong) so that rollback never registers
+      # targets. Requires trafficRouting with alb, istio or plugins. {} lets the controller
+      # create <rollout>-ping and <rollout>-pong. Optional.
+      pingPong: {}
+
       # Anti Affinity configuration between desired and previous ReplicaSet.
       # Only one must be specified
       antiAffinity:
