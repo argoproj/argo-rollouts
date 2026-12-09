@@ -134,6 +134,7 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
 		rs = ec.templateRSs[template.Name]
 	} else {
 		if template.Service != nil {
+			ec.restoreTemplateServiceStatus(&template, templateStatus, rs)
 			// Create service for template if service field is set
 			if desiredReplicaCount != 0 {
 				ec.createTemplateService(&template, templateStatus, rs)
@@ -317,6 +318,25 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
 			templateStatus.PodTemplateHash = podTemplateHash
 		}
 	}
+}
+
+// restoreTemplateServiceStatus records the template's existing Service in its status. A status patch computed from
+// a stale informer copy of the experiment may have dropped serviceName, so this runs on every reconcile while the
+// Service exists, including while the template scales down.
+func (ec *experimentContext) restoreTemplateServiceStatus(template *v1alpha1.TemplateSpec, templateStatus *v1alpha1.TemplateStatus, rs *appsv1.ReplicaSet) {
+	serviceName := rs.Name
+	if template.Service.Name != "" {
+		serviceName = template.Service.Name
+	}
+	svc := ec.templateServices[template.Name]
+	if svc == nil || svc.Name != serviceName {
+		return
+	}
+	if templateStatus.ServiceName != svc.Name {
+		ec.log.Infof("Restored Service '%s' missing from status of template '%s'", svc.Name, template.Name)
+	}
+	templateStatus.ServiceName = svc.Name
+	templateStatus.PodTemplateHash = rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
 }
 
 // createReplicaSetForTemplate initializes ReplicaSet with zero replicas for given experiment template
