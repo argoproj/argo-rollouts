@@ -114,12 +114,12 @@ The native histogram settings used are:
 Native histograms are an opt-in feature on the Prometheus side. To start ingesting and querying the native histogram data exposed by the controller:
 
 1. Enable native histogram support in your Prometheus server. Check the [Prometheus feature flags documentation](https://prometheus.io/docs/prometheus/latest/feature_flags/) for the current flag name and minimum supported Prometheus version — both have changed across Prometheus releases, so don't rely on older blog posts or third-party guides for this. Enabling the flag alone is not sufficient (as of Prometheus 3.9, it's a no-op by itself) — see the next step.
-2. Explicitly opt the relevant scrape job in: set `scrape_native_histograms: true` on it in your Prometheus scrape config. Using a protocol that can carry native histograms (the Prometheus protobuf exposition format) is necessary but not sufficient on its own.
+2. Explicitly opt the relevant scrape job in (Prometheus v3.8 and later): set `scrape_native_histograms: true` on it in your Prometheus scrape config. On Prometheus v2.40 through v3.7, enable native histograms with `--enable-feature=native-histograms` instead. Using a protocol that can carry native histograms (the Prometheus protobuf exposition format) is necessary but not sufficient on its own.
 3. If you forward metrics via remote write, confirm your remote-write receiver and configuration also support native histograms — this is a separate capability from scraping.
 
 If you don't make any of these changes, nothing breaks: your Prometheus instance keeps scraping and storing only the classic histogram series, exactly as before this change, other than the bucket layout update described next.
 
-If your Prometheus instance already scrapes the controller (or other targets) with native histograms enabled, check whether `always_scrape_classic_histograms: true` is also set on that job. Without it, Prometheus can stop storing classic `_bucket`/`_sum`/`_count` samples for a target once native histogram data becomes available for it, which would silently break any existing classic-histogram queries or dashboards — including the example dashboard covered below — that depend on those series.
+If your Prometheus instance already scrapes the controller (or other targets) with native histograms enabled, check whether `always_scrape_classic_histograms: true` (Prometheus 3.0 and later) or `scrape_classic_histograms: true` (Prometheus releases before 3.0) is also set on that job. Without it, Prometheus can stop storing classic `_bucket`/`_sum`/`_count` samples for a target once native histogram data becomes available for it, which would silently break any existing classic-histogram queries or dashboards — including the example dashboard covered below — that depend on those series.
 
 ### Backward compatibility: classic bucket boundaries changed
 
