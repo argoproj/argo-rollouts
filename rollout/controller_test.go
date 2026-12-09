@@ -981,12 +981,6 @@ func (f *fixture) expectCreateReplicaSetAction(r *appsv1.ReplicaSet) int {
 	return len
 }
 
-func (f *fixture) expectUpdateReplicaSetAction(r *appsv1.ReplicaSet) int {
-	len := len(f.kubeactions)
-	f.kubeactions = append(f.kubeactions, core.NewUpdateAction(schema.GroupVersionResource{Resource: "replicasets"}, r.Namespace, r))
-	return len
-}
-
 func (f *fixture) expectPatchReplicaSetAction(rs *appsv1.ReplicaSet) int {
 	len := len(f.kubeactions)
 	f.kubeactions = append(f.kubeactions, core.NewPatchAction(schema.GroupVersionResource{Resource: "replicasets"}, rs.Namespace, rs.Name, types.MergePatchType, nil))
@@ -1180,11 +1174,21 @@ func (f *fixture) getReplicaSetAfterPatch(index int, rs *appsv1.ReplicaSet) *app
 	if !ok {
 		f.t.Fatalf("Expected Patch action, not %s", f.kubeActionAt(index).GetVerb())
 	}
-	if patchAction.GetPatchType() != types.MergePatchType {
-		f.t.Fatalf("Expected a merge patch, not %s: %s", patchAction.GetPatchType(), patchAction.GetPatch())
-	}
 	assert.Equal(f.t, rs.Name, patchAction.GetName())
-	return applyReplicaSetMergePatch(f.t, rs, patchAction.GetPatch())
+	switch patchAction.GetPatchType() {
+	case types.MergePatchType:
+		return applyReplicaSetMergePatch(f.t, rs, patchAction.GetPatch())
+	case types.StrategicMergePatchType:
+		original, err := json.Marshal(rs)
+		require.NoError(f.t, err)
+		patched, err := strategicpatch.StrategicMergePatch(original, patchAction.GetPatch(), appsv1.ReplicaSet{})
+		require.NoError(f.t, err)
+		patchedRS := &appsv1.ReplicaSet{}
+		require.NoError(f.t, json.Unmarshal(patched, patchedRS))
+		return patchedRS
+	}
+	f.t.Fatalf("Expected a merge or strategic merge patch, not %s: %s", patchAction.GetPatchType(), patchAction.GetPatch())
+	return nil
 }
 
 // applyReplicaSetMergePatch returns the ReplicaSet rs as it is after the JSON merge patch is applied to it.

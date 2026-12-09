@@ -10,6 +10,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	patchtypes "k8s.io/apimachinery/pkg/types"
@@ -55,6 +56,28 @@ func (c *rolloutContext) getAllReplicaSetsAndSyncRevision() (*appsv1.ReplicaSet,
 	return newRS, nil
 }
 
+// setNewRS makes rs, a newer copy of the new ReplicaSet such as the one the API server returned for a write, the
+// copy that the rest of the reconcile uses: as c.newRS and as its entry in c.allRSs. Replacing only c.newRS would
+// leave two copies of the ReplicaSet in the reconcile, and calculateBaseStatus, which counts replicas over c.allRSs
+// and updatedReplicas on c.newRS, could then report more updated replicas than replicas.
+//
+// The entry is matched by name and replaced in a new slice, so a slice that c.allRSs shares with the caller is not
+// changed.
+func (c *rolloutContext) setNewRS(rs *appsv1.ReplicaSet) {
+	c.newRS = rs
+	if rs == nil {
+		return
+	}
+	allRSs := make([]*appsv1.ReplicaSet, len(c.allRSs))
+	for i, existing := range c.allRSs {
+		if existing != nil && existing.Namespace == rs.Namespace && existing.Name == rs.Name {
+			existing = rs
+		}
+		allRSs[i] = existing
+	}
+	c.allRSs = allRSs
+}
+
 // Returns a replica set that matches the intent of the given rollout. Returns nil if the new replica set doesn't exist yet.
 // 1. Get existing new RS (the RS that the given rollout targets, whose pod template is the same as rollout's).
 // 2. If there's existing new RS, update its revision number if it's smaller than (maxOldRevision + 1), where maxOldRevision is the max revision number among all old RSes.
@@ -81,11 +104,7 @@ func (c *rolloutContext) syncReplicaSetRevision() (*appsv1.ReplicaSet, error) {
 	affinityNeedsUpdate := replicasetutil.IfInjectedAntiAffinityRuleNeedsUpdate(rsCopy.Spec.Template.Spec.Affinity, *c.rollout)
 
 	if annotationsUpdated || minReadySecondsNeedsUpdate || affinityNeedsUpdate {
-
-		rsCopy.Spec.MinReadySeconds = c.rollout.Spec.MinReadySeconds
-		rsCopy.Spec.Template.Spec.Affinity = replicasetutil.GenerateReplicaSetAffinity(*c.rollout)
-
-		rs, err := c.updateReplicaSet(ctx, rsCopy)
+		rs, err := c.patchReplicaSetRevision(ctx, c.newRS, rsCopy.Annotations, c.rollout.Spec.MinReadySeconds, replicasetutil.GenerateReplicaSetAffinity(*c.rollout))
 		if err != nil {
 			return nil, fmt.Errorf("failed to update replicaset revision on %s: %w", rsCopy.Name, err)
 		}
@@ -115,6 +134,94 @@ func (c *rolloutContext) syncReplicaSetRevision() (*appsv1.ReplicaSet, error) {
 		c.log.Infof("Initialized Progressing condition: %v", condition)
 	}
 	return rsCopy, nil
+}
+
+// patchReplicaSetRevision sets the annotations, spec.minReadySeconds and pod template affinity that
+// syncReplicaSetRevision computed on the ReplicaSet from, the copy they were computed for, and returns the ReplicaSet
+// as the API server stored it.
+//
+// Like the scale (see patchReplicaSetScale), the change is sent as a patch without a resourceVersion, so that it is
+// not rejected when something else has written to the ReplicaSet since it was read. The sync runs before anything is
+// scaled, so a full Update that is rejected on every reconcile stops the Rollout, and the ReplicaSet controller
+// writes the status of the new ReplicaSet each time one of its pods changes readiness. That is most likely on a
+// rollback, where the ReplicaSet that gets the new revision already has its pods (see #5258 and #5227).
+//
+// The patch is built from the values passed in, not from a modified copy of the ReplicaSet, so it can only write
+// what it names. Those values are computed from the Rollout and the older ReplicaSets, and newRolloutContext does not
+// start a reconcile before the informer has delivered our previous write to any of them (see staleReplicaSet).
+// Everything else, including the status, is left as it is on the server.
+func (c *rolloutContext) patchReplicaSetRevision(ctx context.Context, from *appsv1.ReplicaSet, rsAnnotations map[string]string, minReadySeconds int32, affinity *corev1.Affinity) (*appsv1.ReplicaSet, error) {
+	patch, err := replicaSetRevisionPatch(from, rsAnnotations, minReadySeconds, affinity)
+	if err != nil {
+		return nil, fmt.Errorf("error creating the revision patch for replicaset %s: %w", from.Name, err)
+	}
+	if patch == nil {
+		return from, nil
+	}
+	patchedRS, err := c.kubeclientset.AppsV1().ReplicaSets(from.Namespace).Patch(ctx, from.Name, patchtypes.StrategicMergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("error patching the revision of replicaset %s: %w", from.Name, err)
+	}
+	c.recordReplicaSetWrite(patchedRS)
+	return patchedRS, nil
+}
+
+// replicaSetRevisionPatch returns the strategic merge patch that gives the ReplicaSet from the annotations,
+// spec.minReadySeconds and pod template affinity passed in, or nil if it already has them.
+//
+// Annotations are patched key by key (see stringMapPatch). The affinity is sent as a whole (see
+// affinityReplacePatch), so it becomes the one computed from the Rollout whatever the server has. The UID is a
+// precondition: the API server rejects the patch if the ReplicaSet was deleted and recreated under the same name.
+func replicaSetRevisionPatch(from *appsv1.ReplicaSet, rsAnnotations map[string]string, minReadySeconds int32, affinity *corev1.Affinity) ([]byte, error) {
+	metadata := map[string]any{}
+	if annotationsPatch := stringMapPatch(from.Annotations, rsAnnotations); annotationsPatch != nil {
+		metadata["annotations"] = annotationsPatch
+	}
+	spec := map[string]any{}
+	if from.Spec.MinReadySeconds != minReadySeconds {
+		spec["minReadySeconds"] = minReadySeconds
+	}
+	if !apiequality.Semantic.DeepEqual(from.Spec.Template.Spec.Affinity, affinity) {
+		affinityPatch, err := affinityReplacePatch(affinity)
+		if err != nil {
+			return nil, err
+		}
+		spec["template"] = map[string]any{"spec": map[string]any{"affinity": affinityPatch}}
+	}
+	if len(metadata) == 0 && len(spec) == 0 {
+		return nil, nil
+	}
+
+	if from.UID != "" {
+		metadata["uid"] = string(from.UID)
+	}
+	patch := map[string]any{}
+	if len(metadata) > 0 {
+		patch["metadata"] = metadata
+	}
+	if len(spec) > 0 {
+		patch["spec"] = spec
+	}
+	return json.Marshal(patch)
+}
+
+// affinityReplacePatch returns the value of spec.template.spec.affinity in a strategic merge patch that sets the
+// affinity to to as a whole: with $patch: replace, the API server uses the value as it is instead of merging it
+// with the affinity it has. A nil affinity is sent as null, which removes it.
+func affinityReplacePatch(to *corev1.Affinity) (any, error) {
+	if to == nil {
+		return nil, nil
+	}
+	toJSON, err := json.Marshal(to)
+	if err != nil {
+		return nil, err
+	}
+	affinity := map[string]any{}
+	if err := json.Unmarshal(toJSON, &affinity); err != nil {
+		return nil, err
+	}
+	affinity["$patch"] = "replace"
+	return affinity, nil
 }
 
 func (c *rolloutContext) setRolloutRevision(revision string) error {
@@ -274,11 +381,11 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 // syncReplicasOnly is responsible for reconciling rollouts on scaling events.
 func (c *rolloutContext) syncReplicasOnly() error {
 	c.log.Infof("Syncing replicas only due to scaling event")
-	var err error
-	c.newRS, err = c.getAllReplicaSetsAndSyncRevision()
+	newRS, err := c.getAllReplicaSetsAndSyncRevision()
 	if err != nil {
 		return fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in syncReplicasOnly: %w", err)
 	}
+	c.setNewRS(newRS)
 	newStatus := c.rollout.Status.DeepCopy()
 
 	// NOTE: it is possible for newRS to be nil (e.g. when template and replicas changed at same time)
@@ -321,11 +428,11 @@ func (c *rolloutContext) syncReplicasOnly() error {
 //
 // rsList should come from getReplicaSetsForRollout(r).
 func (c *rolloutContext) isScalingEvent() (bool, error) {
-	var err error
-	c.newRS, err = c.getAllReplicaSetsAndSyncRevision()
+	newRS, err := c.getAllReplicaSetsAndSyncRevision()
 	if err != nil {
 		return false, fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in isScalingEvent: %w", err)
 	}
+	c.setNewRS(newRS)
 
 	// We only care about scaling events on the newRS and stableRS because these are the only replicasets that we ever
 	// adjust the replicas counts on as well as the desired annotation. When we have stacked rollouts going the middle
