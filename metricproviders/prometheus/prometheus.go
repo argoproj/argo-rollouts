@@ -156,6 +156,12 @@ func sampleValuesToResultStr(sampleValues []model.SampleValue) string {
 	return fmt.Sprintf("[%s]", strings.Join(results, ","))
 }
 
+// errNativeHistogram is returned for a query result that holds native histogram
+// samples. Such a sample carries no float value: model.Sample.Value is 0, and
+// evaluating it would compare the conditions against a value Prometheus never
+// returned.
+var errNativeHistogram = errors.New("Prometheus returned native histogram samples, which have no float value; reduce them in the query, for example with histogram_quantile, histogram_count or histogram_sum")
+
 func (p *Provider) processResponse(metric v1alpha1.Metric, response model.Value) (string, v1alpha1.AnalysisPhase, error) {
 	switch value := response.(type) {
 	case *model.Scalar:
@@ -167,6 +173,9 @@ func (p *Provider) processResponse(metric v1alpha1.Metric, response model.Value)
 		sampleValues := []model.SampleValue{}
 		for _, sample := range value {
 			if sample != nil {
+				if len(sample.Histograms) > 0 {
+					return "", v1alpha1.AnalysisPhaseError, errNativeHistogram
+				}
 				for _, s := range sample.Values {
 					sampleValues = append(sampleValues, s.Value)
 				}
@@ -179,6 +188,9 @@ func (p *Provider) processResponse(metric v1alpha1.Metric, response model.Value)
 		sampleValues := []model.SampleValue{}
 		for _, s := range value {
 			if s != nil {
+				if s.Histogram != nil {
+					return "", v1alpha1.AnalysisPhaseError, errNativeHistogram
+				}
 				sampleValues = append(sampleValues, s.Value)
 			}
 		}

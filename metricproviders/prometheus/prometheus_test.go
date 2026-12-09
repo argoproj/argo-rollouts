@@ -606,6 +606,61 @@ func TestProcessVectorResponse(t *testing.T) {
 
 }
 
+func newSampleHistogram() *model.SampleHistogram {
+	return &model.SampleHistogram{
+		Count: 12,
+		Sum:   3.4,
+		Buckets: model.HistogramBuckets{
+			{Boundaries: 0, Lower: 0, Upper: 0.5, Count: 12},
+		},
+	}
+}
+
+// A native histogram sample has no float value. Evaluating it as 0 would make
+// a condition such as "result[0] < 0.5" pass for any data.
+func TestProcessVectorResponseWithNativeHistogram(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	metric := v1alpha1.Metric{
+		SuccessCondition: "result[0] < 0.5",
+	}
+
+	response := model.Vector{
+		{
+			Histogram: newSampleHistogram(),
+			Timestamp: model.Time(0),
+		},
+	}
+	value, status, err := p.processResponse(metric, response)
+	assert.ErrorIs(t, err, errNativeHistogram)
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, status)
+	assert.Equal(t, "", value)
+}
+
+func TestProcessMatrixResponseWithNativeHistogram(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	metric := v1alpha1.Metric{
+		SuccessCondition: "len(result) == 0 || result[0] < 0.5",
+	}
+
+	response := model.Matrix{
+		&model.SampleStream{
+			Histograms: []model.SampleHistogramPair{
+				{Timestamp: 1234, Histogram: newSampleHistogram()},
+			},
+		},
+	}
+	value, status, err := p.processResponse(metric, response)
+	assert.ErrorIs(t, err, errNativeHistogram)
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, status)
+	assert.Equal(t, "", value)
+}
+
 func TestProcessInvalidResponse(t *testing.T) {
 	logCtx := log.WithField("test", "test")
 	p := Provider{
