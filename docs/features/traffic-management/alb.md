@@ -301,11 +301,14 @@ spec:
         - name: argo-rollouts
           args: [--aws-verify-target-group]
           # NOTE: in v1.0, the --alb-verify-weight flag should be used instead
+          env:
+            - name: AWS_REGION
+              value: us-west-2 # the region of your ALB
 ```
 
 !!! note
 
-    The `--aws-region` flag is mandatory for enabling AWS integrations, including TargetGroup verification. If the Argo Rollouts controller does not have the correct AWS region specified, or lacks access to validate the AWS ALB, the promotion process will fail. Ensure that the necessary AWS API permissions are granted to the controller and that the region is correctly configured.
+    The controller needs to know the AWS region to enable AWS integrations, including TargetGroup verification. There is no `--aws-region` flag; set the `AWS_REGION` environment variable on the controller container instead, as shown in the example above. If the region is not set correctly, or the controller lacks access to validate the AWS ALB, the promotion process will fail. Ensure that the necessary AWS API permissions are granted to the controller and that the region is correctly configured.
 
 For this feature to work, the argo-rollouts deployment requires the following AWS API permissions
 under the [Elastic Load Balancing API](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/Welcome.html):
@@ -348,7 +351,7 @@ modifications to the Service selector labels (`spec.selector`) prevent the AWS L
 The Ping-Pong feature helps address this challenge. At any given moment, one service (e.g., ping) acts as the stable service
 while another (e.g., pong) acts as the canary. At the end of the promotion step, 100% of traffic is directed
 to the "canary" (e.g., pong). The Rollout then swaps the roles of the ping and pong services, making pong the new stable service.
-The Rollout status object tracks which service is currently stable through the `status.canary.currentPingPong` field.
+The Rollout status object tracks which service is currently stable through the `status.canary.stablePingPong` field.
 This approach enables the use of pod readiness gate injection since the services maintain their labels throughout the rollout process.
 
 !!! important
@@ -389,6 +392,15 @@ spec:
         - setWeight: 20
         - pause: {}
 ```
+
+To check which service the controller has recorded as stable for the example Rollout, run:
+
+```shell
+kubectl get rollout example-rollout -o jsonpath='{.status.canary.stablePingPong}{"\n"}'
+```
+
+A value of `ping` refers to `pingService`; `pong` refers to `pongService`.
+During initial reconciliation the field can be empty. If the command prints a blank line, check again after the first revision is promoted.
 
 ### Custom annotations-prefix
 

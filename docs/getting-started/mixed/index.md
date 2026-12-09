@@ -93,9 +93,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: rollouts-demo-stable
-  annotations:
-    kubernetes.io/ingress.class: nginx
 spec:
+  ingressClassName: nginx
   rules:
   - host: rollouts-demo.local
     http:
@@ -214,22 +213,26 @@ are added to the annotations.
 
 
 ```yaml
-apiVersion: extensions/v1beta1
+apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: rollouts-demo-rollouts-demo-stable-canary
   annotations:
-    kubernetes.io/ingress.class: nginx
     nginx.ingress.kubernetes.io/canary: "true"
     nginx.ingress.kubernetes.io/canary-weight: "5"
 spec:
+  ingressClassName: nginx
   rules:
   - host: rollouts-demo.local
     http:
       paths:
-      - backend:
-          serviceName: rollouts-demo-canary
-          servicePort: 80
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: rollouts-demo-canary
+            port:
+              number: 80
 ```
 
 As the Rollout progresses through steps, the weights in the TrafficSplit and Ingress resource will be adjusted

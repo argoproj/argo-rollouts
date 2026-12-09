@@ -43,11 +43,26 @@ func (c *rolloutContext) reconcileBlueGreenStableReplicaSet() error {
 	}
 
 	c.log.Infof("Reconciling stable ReplicaSet '%s'", c.stableRS.Name)
-	_, _, err := c.scaleReplicaSetAndRecordEvent(c.stableRS, defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas))
+	// Once the Rollout is fully promoted the stable ReplicaSet is also the new one. c.newRS is then the copy to
+	// scale: it is the newer of the two if syncReplicaSetRevision has written to the ReplicaSet in this reconcile.
+	stableRS := c.stableRS
+	stableIsNewRS := c.newRS != nil && c.newRS.Name == c.stableRS.Name
+	if stableIsNewRS {
+		stableRS = c.newRS
+	}
+	_, scaledRS, err := c.scaleReplicaSetAndRecordEvent(stableRS, defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas))
 	if err != nil {
 		return fmt.Errorf("failed to scaleReplicaSetAndRecordEvent in reconcileBlueGreenStableReplicaSet: %w", err)
 	}
-	return err
+	if stableIsNewRS {
+		// reconcileNewReplicaSet scales the same ReplicaSet next. Hand it the ReplicaSet as it is after this scale:
+		// with a copy from before the scale it would send the same scale a second time and record a second scaling
+		// event for it. scaledRS is c.newRS itself if nothing had to be scaled, so this never replaces c.newRS with
+		// an older copy.
+		c.stableRS = scaledRS
+		c.newRS = scaledRS
+	}
+	return nil
 }
 
 func (c *rolloutContext) reconcileBlueGreenReplicaSets(activeSvc *corev1.Service) error {
@@ -186,7 +201,7 @@ func (c *rolloutContext) scaleDownOldReplicaSetsForBlueGreen(oldRSs []*appsv1.Re
 	rolloutReplicas := defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas)
 	for _, targetRS := range oldRSs {
 		if c.isReplicaSetReferenced(targetRS) {
-			// We might get here if user interrupted an an update in order to move back to stable.
+			// We might get here if user interrupted an update in order to move back to stable.
 			c.log.Infof("Skip scale down of older RS '%s': still referenced", targetRS.Name)
 			continue
 		}
