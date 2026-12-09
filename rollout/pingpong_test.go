@@ -167,7 +167,7 @@ func TestPingPongServiceReuseStopsOnRoutingError(t *testing.T) {
 
 			svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
 			require.NoError(t, err)
-			assert.Equal(t, canaryService.Spec.Selector, svc.Spec.Selector)
+			assert.Equal(t, replicasetutil.GetPodTemplateHash(rss[1]), svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
 			for i, want := range []int32{10, 5, 0} {
 				rs, err := f.kubeclient.AppsV1().ReplicaSets(ro.Namespace).Get(context.Background(), rss[i].Name, metav1.GetOptions{})
 				require.NoError(t, err)
@@ -287,7 +287,7 @@ func TestPingPongServiceReuseStillEvaluatesProgressDeadline(t *testing.T) {
 				assert.Equal(t, ro.Status.Abort, progressing.Reason == conditions.RolloutAbortedReason, progressing.Reason)
 				svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
 				require.NoError(t, err)
-				assert.Equal(t, canaryService.Spec.Selector, svc.Spec.Selector)
+				assert.Equal(t, replicasetutil.GetPodTemplateHash(rss[1]), svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
 			})
 		}
 	}
@@ -341,7 +341,7 @@ func TestPingPongServiceReuseReleasesUnusedCapacity(t *testing.T) {
 			}
 			svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
 			require.NoError(t, err)
-			assert.Equal(t, canaryService.Spec.Selector, svc.Spec.Selector)
+			assert.Equal(t, replicasetutil.GetPodTemplateHash(rss[1]), svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
 		})
 	}
 }
@@ -453,7 +453,8 @@ func TestPingPongServiceReuseNotTriggeredByRollbackToStable(t *testing.T) {
 		require.NoError(t, err)
 		svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
 		require.NoError(t, err)
-		assert.Equal(t, canaryService.Spec.Selector, svc.Spec.Selector)
+		// The fixture shares canaryService with the informer, which the controller mutates on a switch.
+		assert.Equal(t, replicasetutil.GetPodTemplateHash(rss[1]), svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
 	}
 	assert.Equal(t, ro.Status.StableRS, ro.Status.CurrentPodHash)
 	assert.Equal(t, ptr.To[int32](1), ro.Status.CurrentStepIndex)
