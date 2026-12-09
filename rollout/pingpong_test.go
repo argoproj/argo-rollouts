@@ -364,3 +364,97 @@ func TestPingPongServiceReuseCannotBeBypassedByScaling(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, replicasetutil.GetPodTemplateHash(rss[1]), svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
 }
+
+// TestPingPongServiceReuseHoldsDuringAbortAndRollback covers the paths the pending guard in
+// syncRolloutStatusCanary runs ahead of: an already aborted rollout and a rollback inside the
+// rollback window. Neither may move the selector or skip steps before weight 0 verifies.
+func TestPingPongServiceReuseHoldsDuringAbortAndRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		prepare       func(*v1alpha1.Rollout, []*appsv1.ReplicaSet)
+		wantAbort     bool
+		wantStepIndex int32
+	}{
+		{
+			name: "already aborted",
+			prepare: func(ro *v1alpha1.Rollout, _ []*appsv1.ReplicaSet) {
+				ro.Status.Abort = true
+				ro.Status.AbortedAt = ptr.To(timeutil.MetaNow())
+			},
+			wantAbort: true,
+		},
+		{
+			name: "rollback within window",
+			prepare: func(ro *v1alpha1.Rollout, rss []*appsv1.ReplicaSet) {
+				// The desired revision predates stable, so it is a rollback that skips steps.
+				ro.Spec.RollbackWindow = &v1alpha1.RollbackWindowSpec{Revisions: 3}
+				rss[2].CreationTimestamp = metav1.NewTime(rss[0].CreationTimestamp.Add(-time.Hour))
+			},
+			wantStepIndex: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ro, canaryService, rss := newPingPongReuseFixture(t)
+			tc.prepare(ro, rss)
+			oldCanaryHash := replicasetutil.GetPodTemplateHash(rss[1])
+			newHash := replicasetutil.GetPodTemplateHash(rss[2])
+			router := newUnmockedFakeTrafficRoutingReconciler()
+			f.fakeTrafficRouting = router
+			router.On("RemoveManagedRoutes").Return(nil)
+			router.On("SetWeight", int32(0)).Return(nil)
+			router.On("UpdateHash", mock.Anything, mock.Anything).Return(nil)
+			verification := router.On("VerifyWeight", int32(0)).Return(ptr.To(false), nil)
+			ctrl, _, _ := f.newController(noResyncPeriodFunc)
+
+			reconcile := func(ro *v1alpha1.Rollout) (*v1alpha1.Rollout, string) {
+				t.Helper()
+				roCtx, err := ctrl.newRolloutContext(ro)
+				require.NoError(t, err)
+				require.NoError(t, roCtx.rolloutCanary())
+				persisted, err := f.client.ArgoprojV1alpha1().Rollouts(ro.Namespace).Get(context.Background(), ro.Name, metav1.GetOptions{})
+				require.NoError(t, err)
+				svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
+				require.NoError(t, err)
+				return persisted, svc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey]
+			}
+
+			held, selector := reconcile(ro)
+			assert.Equal(t, oldCanaryHash, selector, "selector must stay on the old canary until weight 0 verifies")
+			assert.Equal(t, oldCanaryHash, held.Status.Canary.Weights.Canary.PodTemplateHash)
+			assert.Equal(t, int32(0), held.Status.Canary.Weights.Canary.Weight)
+			assert.Equal(t, ro.Status.CurrentStepIndex, held.Status.CurrentStepIndex, "steps must not advance or be skipped while held")
+			assert.Equal(t, ro.Status.StableRS, held.Status.StableRS)
+			assert.Equal(t, tc.wantAbort, held.Status.Abort)
+
+			verification.Unset()
+			router.On("VerifyWeight", int32(0)).Return(ptr.To(true), nil)
+			released, selector := reconcile(held)
+			assert.Equal(t, newHash, selector, "selector must reach the desired revision once weight 0 verifies")
+			assert.Equal(t, ptr.To(tc.wantStepIndex), released.Status.CurrentStepIndex)
+			assert.Equal(t, ro.Status.StableRS, released.Status.StableRS)
+			assert.Equal(t, tc.wantAbort, released.Status.Abort)
+		})
+	}
+}
+
+// TestPingPongServiceReuseNotTriggeredByRollbackToStable rolls an interrupted canary back to the
+// stable revision. The rollout is then fully promoted, so the canary service is left alone rather
+// than repointed without a drain.
+func TestPingPongServiceReuseNotTriggeredByRollbackToStable(t *testing.T) {
+	f, ro, canaryService, rss := newPingPongReuseFixture(t)
+	ro.Spec.Template.Spec.Containers[0].Image = rss[0].Spec.Template.Spec.Containers[0].Image
+	f.fakeTrafficRouting = newFakeSingleTrafficRoutingReconciler()
+	ctrl, _, _ := f.newController(noResyncPeriodFunc)
+	for i := 0; i < 2; i++ {
+		roCtx, err := ctrl.newRolloutContext(ro)
+		require.NoError(t, err)
+		require.NoError(t, roCtx.rolloutCanary())
+		ro, err = f.client.ArgoprojV1alpha1().Rollouts(ro.Namespace).Get(context.Background(), ro.Name, metav1.GetOptions{})
+		require.NoError(t, err)
+		svc, err := f.kubeclient.CoreV1().Services(ro.Namespace).Get(context.Background(), canaryService.Name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, canaryService.Spec.Selector, svc.Spec.Selector)
+	}
+	assert.Equal(t, ro.Status.StableRS, ro.Status.CurrentPodHash)
+	assert.Equal(t, ptr.To[int32](1), ro.Status.CurrentStepIndex)
+}

@@ -12,6 +12,7 @@ import (
 
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	extensionsv1beta1 "k8s.io/api/extensions/v1beta1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2341,4 +2342,94 @@ func TestSetMirrorRouteMultiIngress(t *testing.T) {
 	assert.Nil(t, err)
 
 	assert.Len(t, client.Actions(), 0)
+}
+
+// TestVerifyWeightBeforePingPongServiceReuse checks that the reconciler reads the canary target
+// group weight from AWS for desired weight 0 while a ping-pong service still carries the previous
+// revision, even when the first step is a pause and status.ALB is already populated.
+func TestVerifyWeightBeforePingPongServiceReuse(t *testing.T) {
+	for _, ingresses := range [][]string{{"ingress"}, {"ingress", "multi-ingress"}} {
+		newFakeReconciler := func(t *testing.T, verifyWeight bool, canaryWeight int32) *Reconciler {
+			t.Helper()
+			pingPong := &v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"}
+			ro := fakeRollout("", "", pingPong, ingresses[0], 443)
+			if len(ingresses) > 1 {
+				ro = fakeRolloutWithMultiIngress("", "", pingPong, ingresses, 443)
+			}
+			ro.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{Pause: &v1alpha1.RolloutPause{}}}
+			ro.Status.StableRS = "stable"
+			ro.Status.CurrentPodHash = "new"
+			ro.Status.Canary.StablePingPong = "ping"
+			ro.Status.Canary.Weights = &v1alpha1.TrafficWeights{Canary: v1alpha1.WeightDestination{PodTemplateHash: "old", Weight: canaryWeight}}
+			ro.Status.ALB = &v1alpha1.ALBStatus{}
+
+			client := fake.NewSimpleClientset()
+			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+			fakeAWS := &fakeAWSClient{}
+			for _, name := range ingresses {
+				hostname := name + ".us-west-2.elb.amazonaws.com"
+				i := ingress(name, "ping", "pong", "root", 443, canaryWeight, ro.Name, false)
+				i.Status.LoadBalancer.Ingress = []networkingv1.IngressLoadBalancerIngress{{Hostname: hostname}}
+				require.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(i))
+				fakeAWS.loadBalancers = append(fakeAWS.loadBalancers, &elbv2types.LoadBalancer{
+					LoadBalancerName: ptr.To(name),
+					LoadBalancerArn:  ptr.To("arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/" + name + "/1234567890123456"),
+					DNSName:          ptr.To(hostname),
+				})
+				for svc, weight := range map[string]int32{"pong": canaryWeight, "ping": 100 - canaryWeight} {
+					fakeAWS.targetGroups = append(fakeAWS.targetGroups, aws.TargetGroupMeta{
+						TargetGroup: elbv2types.TargetGroup{
+							TargetGroupName: ptr.To(name + "-" + svc),
+							TargetGroupArn:  ptr.To("arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/" + name + "-" + svc + "/1234567890123456"),
+						},
+						Weight: ptr.To(weight),
+						Tags:   map[string]string{ALB_TAG_KEY_RESOURCE_ID: "default/" + name + "-" + svc + ":443"},
+					})
+				}
+			}
+			ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+			require.NoError(t, err)
+			r, err := NewReconciler(ReconcilerConfig{
+				Rollout:        ro,
+				Client:         client,
+				Recorder:       record.NewFakeEventRecorder(),
+				ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+				IngressWrapper: ingressWrapper,
+				VerifyWeight:   ptr.To(verifyWeight),
+				Status:         &v1alpha1.RolloutStatus{},
+			})
+			require.NoError(t, err)
+			r.aws = fakeAWS
+			return r
+		}
+
+		t.Run(fmt.Sprintf("ingresses=%d", len(ingresses)), func(t *testing.T) {
+			t.Run("previous weight still applied", func(t *testing.T) {
+				verified, err := newFakeReconciler(t, true, 25).VerifyWeight(0)
+				require.NoError(t, err)
+				require.NotNil(t, verified, "weight 0 must be read back before the service is reused")
+				assert.False(t, *verified)
+			})
+			t.Run("weight is zero", func(t *testing.T) {
+				r := newFakeReconciler(t, true, 0)
+				verified, err := r.VerifyWeight(0)
+				require.NoError(t, err)
+				require.NotNil(t, verified, "weight 0 must be read back before the service is reused")
+				assert.True(t, *verified)
+				assert.Len(t, r.cfg.Status.ALBs, len(ingresses))
+			})
+			t.Run("service already reused", func(t *testing.T) {
+				r := newFakeReconciler(t, true, 25)
+				r.cfg.Rollout.Status.Canary.Weights.Canary.PodTemplateHash = r.cfg.Rollout.Status.CurrentPodHash
+				verified, err := r.VerifyWeight(0)
+				require.NoError(t, err)
+				assert.Nil(t, verified, "a pause step at weight 0 needs no AWS readback once the service selects the new revision")
+			})
+			t.Run("verification disabled", func(t *testing.T) {
+				verified, err := newFakeReconciler(t, false, 25).VerifyWeight(0)
+				require.NoError(t, err)
+				assert.Nil(t, verified)
+			})
+		})
+	}
 }
