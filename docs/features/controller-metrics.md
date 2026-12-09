@@ -53,6 +53,7 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | `rollout_phase`                         | [**DEPRECATED - use rollout_info**] Information on the state of the rollout.                                |
 | `rollout_reconcile`                     | Rollout reconciliation performance.                                                                         |
 | `rollout_reconcile_error`               | Error occurring during the rollout.                                                                         |
+| `notification_send`                     | Performance of notification delivery triggered during rollout/analysis/experiment reconciliation.           |
 | `rollout_duration_seconds`              | Total wall-clock time for a rollout from start to completion/abort/supersede (histogram with status label). |
 | `rollout_progression_duration_seconds`  | Active progression time for a rollout, excluding manual pause time (histogram with status label).           |
 | `rollout_manual_pause_duration_seconds` | Time spent in manual pause waiting for human intervention (histogram with status label).                    |
@@ -66,6 +67,51 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | `analysis_run_phase`                    | Information on the state of the Analysis Run.                                                               |
 | `analysis_run_reconcile`                | Analysis Run reconciliation performance.                                                                    |
 | `analysis_run_reconcile_error`          | Error occurring during the analysis run.                                                                    |
+
+## Native Histograms for Reconcile Metrics
+
+Starting from this release, the `rollout_reconcile`, `experiment_reconcile`, `analysis_run_reconcile`, and `notification_send` histograms record both classic ("conventional") buckets and [native histogram](https://prometheus.io/docs/specs/native_histograms/) data on every observation. There is no controller flag to turn this on or off — both representations are always emitted; which one your Prometheus server actually stores and queries depends entirely on your Prometheus configuration.
+
+The native histogram settings used are:
+
+- **Bucket factor**: `1.1`
+- **Max buckets**: `100`
+- **Min reset duration**: `1h`
+
+### Enabling native histogram ingestion
+
+Native histograms are an opt-in feature on the Prometheus side. To start ingesting and querying the native histogram data exposed by the controller:
+
+1. Enable native histogram support in your Prometheus server. Check the [Prometheus feature flags documentation](https://prometheus.io/docs/prometheus/latest/feature_flags/) for the current flag name and minimum supported Prometheus version — both have changed across Prometheus releases, so don't rely on older blog posts or third-party guides for this.
+2. Make sure your scrape config uses a protocol that can carry native histograms (the Prometheus protobuf exposition format). The standard Kubernetes service discovery scrape config described above does not need to change beyond this.
+3. If you forward metrics via remote write, confirm your remote-write receiver and configuration also support native histograms — this is a separate capability from scraping.
+
+If you don't make any of these changes, nothing breaks: your Prometheus instance keeps scraping and storing only the classic histogram series, exactly as before this change, other than the bucket layout update described next.
+
+### Backward compatibility: classic bucket boundaries changed
+
+Independent of native histograms, the classic bucket boundaries for these four metrics changed as part of this release:
+
+| | Before | After |
+| --- | --- | --- |
+| Buckets (seconds) | `0.01, 0.15, 0.25, 0.5, 1, +Inf` | `0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, +Inf` |
+
+This is **not optional** — there is no flag to keep the old bucket layout. If you have dashboards, alerts, or recording rules that hardcode a bucket boundary (for example `le="0.15"`), they will silently stop matching after you upgrade. Search your alerting rules and dashboard queries for these metric names before upgrading, and update any hardcoded `le` values to the new boundaries.
+
+The wider bucket set also means each of these histograms now exposes 14 time series per label set (11 `_bucket` series including `+Inf`, plus `_sum` and `_count`) instead of 8. This applies whether or not you ingest native histograms, and is a modest increase in series cardinality to budget for.
+
+!!! note
+    No formal memory or storage benchmarks have been published for this change. If you need concrete numbers for capacity planning, compare your Prometheus `prometheus_tsdb_*` memory and storage metrics before and after upgrading rather than relying on an estimate here.
+
+### Compatibility with existing dashboards
+
+The [example Grafana dashboard](https://github.com/argoproj/argo-rollouts/blob/master/examples/dashboard.json) aggregates these histograms by `le` without hardcoding specific bucket boundaries, so its panels should continue to render after upgrading. The shape of any heatmap or percentile panel will change, though, since the underlying bucket edges moved — don't be surprised if a panel that used to be smooth looks coarser or shifts, especially right after upgrading while old and new bucket layouts are both present in your retention window.
+
+If you maintain custom dashboards or alerts, review any panel built on `rollout_reconcile`, `experiment_reconcile`, `analysis_run_reconcile`, or `notification_send` the same way you would for the hardcoded-boundary case above.
+
+### Running both histogram types during a rolling upgrade
+
+Because the new bucket layout and native histogram emission are compiled into the controller binary, a rolling upgrade of the controller will briefly run a mix of old-bucket and new-bucket replicas. During that window, queries that aggregate across replicas (for example by summing `_bucket` series across pods) can produce misleading results, since the replicas don't agree on bucket boundaries. This resolves itself once the rollout completes and should only be visible for the duration of the controller upgrade itself.
 
 ## Available metrics for the controller itself
 
