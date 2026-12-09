@@ -1320,7 +1320,7 @@ func TestSyncReplicaSetRevisionPatchesTheRevision(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"patch"}, f.replicaSetVerbs())
 	patch := f.replicaSetPatch(t)
-	assert.Equal(t, patchtypes.MergePatchType, patch.GetPatchType())
+	assert.Equal(t, patchtypes.StrategicMergePatchType, patch.GetPatchType())
 	assert.Empty(t, patch.GetSubresource())
 	// Compared as exact bytes: the patch must contain nothing else, in particular no resourceVersion and no affinity,
 	// which did not change.
@@ -1389,7 +1389,7 @@ func TestSyncReplicaSetRevisionPatchesTheInjectedAntiAffinityRule(t *testing.T) 
 		require.NoError(t, err)
 		assert.Equal(t, []string{"patch"}, f.replicaSetVerbs())
 		assert.Equal(t, fmt.Sprintf(
-			`{"metadata":{"uid":"%s"},"spec":{"template":{"spec":{"affinity":{"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"labelSelector":{"matchExpressions":[{"key":"rollouts-pod-template-hash","operator":"In","values":["new-stable"]}]},"namespaces":["default"],"topologyKey":"kubernetes.io/hostname"}]}}}}}}`,
+			`{"metadata":{"uid":"%s"},"spec":{"template":{"spec":{"affinity":{"$patch":"replace","nodeAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"preference":{"matchExpressions":[{"key":"zone","operator":"In","values":["a"]}]},"weight":1}]},"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"labelSelector":{"matchExpressions":[{"key":"rollouts-pod-template-hash","operator":"In","values":["new-stable"]}]},"namespaces":["default"],"topologyKey":"kubernetes.io/hostname"}]}}}}}}`,
 			f.cached.UID), string(f.replicaSetPatch(t).GetPatch()))
 		live := f.liveReplicaSet(t)
 		assert.Equal(t, replicasetutil.GenerateReplicaSetAffinity(*f.rollout), live.Spec.Template.Spec.Affinity)
@@ -1424,12 +1424,10 @@ func TestSyncReplicaSetRevisionPatchesTheInjectedAntiAffinityRule(t *testing.T) 
 // A ReplicaSet that is already as the sync wants it is not written to.
 func TestPatchReplicaSetRevisionSendsNothingWhenNothingChanges(t *testing.T) {
 	f := newReplicaSetPatchFixture(t, nil, nil)
-	synced := f.cached.DeepCopy()
-
-	rs, err := f.roCtx.patchReplicaSetRevision(context.Background(), f.cached, synced)
+	rs, err := f.roCtx.patchReplicaSetRevision(context.Background(), f.cached, f.cached.Annotations, f.cached.Spec.MinReadySeconds, f.cached.Spec.Template.Spec.Affinity)
 
 	require.NoError(t, err)
-	assert.Same(t, synced, rs)
+	assert.Same(t, f.cached, rs)
 	assert.Empty(t, f.replicaSetVerbs())
 	assert.Nil(t, f.roCtx.staleReplicaSet([]*appsv1.ReplicaSet{f.cached}))
 }
@@ -1451,43 +1449,6 @@ func TestSyncReplicaSetRevisionReturnsPatchError(t *testing.T) {
 	assert.Equal(t, []string{"patch"}, f.replicaSetVerbs())
 	assert.Equal(t, int32(0), f.liveReplicaSet(t).Spec.MinReadySeconds)
 	assert.Nil(t, f.roCtx.staleReplicaSet([]*appsv1.ReplicaSet{f.cached}))
-}
-
-// A change that the patch cannot express is sent as an Update, as it was before. There is none today, so this calls
-// patchReplicaSetRevision with one directly.
-func TestPatchReplicaSetRevisionFallsBackToUpdate(t *testing.T) {
-	newUnsupportedChange := func(rs *appsv1.ReplicaSet) *appsv1.ReplicaSet {
-		synced := rs.DeepCopy()
-		synced.Annotations[annotations.RevisionAnnotation] = "2"
-		synced.Spec.Template.Labels["role"] = "canary"
-		return synced
-	}
-
-	t.Run("updated", func(t *testing.T) {
-		// The ReplicaSet in the API is the one that was read, so the Update is accepted.
-		f := newReplicaSetPatchFixture(t, nil, func(rs *appsv1.ReplicaSet) {
-			rs.ResourceVersion = "100"
-		})
-
-		synced, err := f.roCtx.patchReplicaSetRevision(context.Background(), f.cached, newUnsupportedChange(f.cached))
-
-		require.NoError(t, err)
-		assert.Equal(t, []string{"update"}, f.replicaSetVerbs())
-		live := f.liveReplicaSet(t)
-		assert.Equal(t, "2", live.Annotations[annotations.RevisionAnnotation])
-		assert.Equal(t, "canary", live.Spec.Template.Labels["role"])
-		assert.Equal(t, live.ResourceVersion, synced.ResourceVersion)
-	})
-	t.Run("rejected if the ReplicaSet was written to since it was read", func(t *testing.T) {
-		f := newReplicaSetPatchFixture(t, nil, nil)
-
-		_, err := f.roCtx.patchReplicaSetRevision(context.Background(), f.cached, newUnsupportedChange(f.cached))
-
-		require.Error(t, err)
-		assert.True(t, k8serrors.IsConflict(err), "got: %v", err)
-		assert.Equal(t, []string{"update"}, f.replicaSetVerbs())
-		assert.Equal(t, "1", f.liveReplicaSet(t).Annotations[annotations.RevisionAnnotation])
-	})
 }
 
 func TestReplicaSetRevisionPatch(t *testing.T) {
@@ -1530,7 +1491,7 @@ func TestReplicaSetRevisionPatch(t *testing.T) {
 			name:   "affinity added",
 			from:   newRS("abc", nil, 0, nil),
 			synced: newRS("abc", nil, 0, injectedAntiAffinity("stable")),
-			want:   `{"metadata":{"uid":"abc"},"spec":{"template":{"spec":{"affinity":{"podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"labelSelector":{"matchExpressions":[{"key":"rollouts-pod-template-hash","operator":"In","values":["stable"]}]},"namespaces":["default"],"topologyKey":"kubernetes.io/hostname"}]}}}}}}`,
+			want:   `{"metadata":{"uid":"abc"},"spec":{"template":{"spec":{"affinity":{"$patch":"replace","podAntiAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":[{"labelSelector":{"matchExpressions":[{"key":"rollouts-pod-template-hash","operator":"In","values":["stable"]}]},"namespaces":["default"],"topologyKey":"kubernetes.io/hostname"}]}}}}}}`,
 		},
 		{
 			name:   "affinity removed",
@@ -1546,13 +1507,13 @@ func TestReplicaSetRevisionPatch(t *testing.T) {
 				return newRS("abc", nil, 0, affinity)
 			}(),
 			synced: newRS("abc", nil, 0, &corev1.Affinity{PodAffinity: &corev1.PodAffinity{}}),
-			want:   `{"metadata":{"uid":"abc"},"spec":{"template":{"spec":{"affinity":{"podAntiAffinity":null}}}}}`,
+			want:   `{"metadata":{"uid":"abc"},"spec":{"template":{"spec":{"affinity":{"$patch":"replace","podAffinity":{}}}}}}`,
 		},
 		{
 			name:   "everything",
 			from:   newRS("abc", revision("1", ""), 0, nil),
 			synced: newRS("abc", revision("2", "1"), 5, &corev1.Affinity{}),
-			want:   `{"metadata":{"annotations":{"rollout.argoproj.io/revision":"2","rollout.argoproj.io/revision-history":"1"},"uid":"abc"},"spec":{"minReadySeconds":5,"template":{"spec":{"affinity":{}}}}}`,
+			want:   `{"metadata":{"annotations":{"rollout.argoproj.io/revision":"2","rollout.argoproj.io/revision-history":"1"},"uid":"abc"},"spec":{"minReadySeconds":5,"template":{"spec":{"affinity":{"$patch":"replace"}}}}}`,
 		},
 		{
 			name:   "no uid precondition when the uid is unknown",
@@ -1569,23 +1530,12 @@ func TestReplicaSetRevisionPatch(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			patch, err := replicaSetRevisionPatch(test.from, test.synced)
+			patch, err := replicaSetRevisionPatch(test.from, test.synced.Annotations, test.synced.Spec.MinReadySeconds, test.synced.Spec.Template.Spec.Affinity)
 			require.NoError(t, err)
 			// Compared as exact bytes: the patch must contain nothing else, in particular no resourceVersion.
 			assert.Equal(t, test.want, string(patch))
 		})
 	}
-
-	t.Run("a change it cannot express", func(t *testing.T) {
-		from := newRS("abc", revision("1", ""), 0, nil)
-		synced := newRS("abc", revision("2", "1"), 0, nil)
-		synced.Spec.Replicas = ptr.To[int32](5)
-
-		patch, err := replicaSetRevisionPatch(from, synced)
-
-		require.ErrorIs(t, err, errNotRevisionChange)
-		assert.Nil(t, patch)
-	})
 }
 
 func TestSetNewRS(t *testing.T) {
@@ -1680,4 +1630,30 @@ func TestRollbackPatchesRevisionOfReplicaSetWrittenToSinceItWasRead(t *testing.T
 	for _, action := range f.kubeclient.Actions() {
 		assert.False(t, action.Matches("update", "replicasets"), "no ReplicaSet is written with an Update")
 	}
+}
+
+// The affinity is set to the one computed from the Rollout, whatever the ReplicaSet in the API has. Here something
+// else added a pod affinity to the live ReplicaSet after the informer copy was read: the patch must not keep it,
+// just as the Update it replaces would not have.
+func TestSyncReplicaSetRevisionReplacesAffinityChangedSinceItWasRead(t *testing.T) {
+	f := newReplicaSetPatchFixture(t, func(rs *appsv1.ReplicaSet) {
+		rs.Spec.Template.Spec.Affinity = injectedAntiAffinity("old-stable")
+	}, func(rs *appsv1.ReplicaSet) {
+		rs.Spec.Template.Spec.Affinity.PodAffinity = &corev1.PodAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{TopologyKey: "added-by-someone-else"}},
+		}
+	})
+	f.rollout.Spec.Strategy.Canary.AntiAffinity = &v1alpha1.AntiAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &v1alpha1.RequiredDuringSchedulingIgnoredDuringExecution{},
+	}
+	f.rollout.Status.StableRS = "new-stable"
+	f.roCtx.newRS = f.cached
+
+	_, err := f.roCtx.syncReplicaSetRevision()
+
+	require.NoError(t, err)
+	live := f.liveReplicaSet(t)
+	assert.Equal(t, replicasetutil.GenerateReplicaSetAffinity(*f.rollout), live.Spec.Template.Spec.Affinity)
+	assert.Nil(t, live.Spec.Template.Spec.Affinity.PodAffinity)
+	assert.Equal(t, int32(7), live.Status.ReadyReplicas)
 }

@@ -3,13 +3,11 @@ package rollout
 import (
 	"context"
 	"encoding/json"
-	stderrors "errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"time"
 
-	jsonpatch "github.com/evanphx/json-patch/v5"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -106,11 +104,7 @@ func (c *rolloutContext) syncReplicaSetRevision() (*appsv1.ReplicaSet, error) {
 	affinityNeedsUpdate := replicasetutil.IfInjectedAntiAffinityRuleNeedsUpdate(rsCopy.Spec.Template.Spec.Affinity, *c.rollout)
 
 	if annotationsUpdated || minReadySecondsNeedsUpdate || affinityNeedsUpdate {
-
-		rsCopy.Spec.MinReadySeconds = c.rollout.Spec.MinReadySeconds
-		rsCopy.Spec.Template.Spec.Affinity = replicasetutil.GenerateReplicaSetAffinity(*c.rollout)
-
-		rs, err := c.patchReplicaSetRevision(ctx, c.newRS, rsCopy)
+		rs, err := c.patchReplicaSetRevision(ctx, c.newRS, rsCopy.Annotations, c.rollout.Spec.MinReadySeconds, replicasetutil.GenerateReplicaSetAffinity(*c.rollout))
 		if err != nil {
 			return nil, fmt.Errorf("failed to update replicaset revision on %s: %w", rsCopy.Name, err)
 		}
@@ -142,39 +136,29 @@ func (c *rolloutContext) syncReplicaSetRevision() (*appsv1.ReplicaSet, error) {
 	return rsCopy, nil
 }
 
-// errNotRevisionChange is returned by replicaSetRevisionPatch for a change that it cannot express.
-var errNotRevisionChange = stderrors.New("the change is not limited to the annotations, spec.minReadySeconds and pod template affinity of the ReplicaSet")
-
-// patchReplicaSetRevision applies the change that syncReplicaSetRevision computed: it changes the ReplicaSet from,
-// the copy the change was computed for, into synced, and returns the ReplicaSet as the API server stored it.
+// patchReplicaSetRevision sets the annotations, spec.minReadySeconds and pod template affinity that
+// syncReplicaSetRevision computed on the ReplicaSet from, the copy they were computed for, and returns the ReplicaSet
+// as the API server stored it.
 //
-// Like the scale (see patchReplicaSetScale), the change is sent as a JSON merge patch without a resourceVersion, so
-// that it is not rejected when something else has written to the ReplicaSet since it was read. The sync runs before
-// anything is scaled, so a full Update that is rejected on every reconcile stops the Rollout, and the ReplicaSet
-// controller writes the status of the new ReplicaSet each time one of its pods changes readiness. That is most
-// likely on a rollback, where the ReplicaSet that gets the new revision already has its pods (see #5258 and #5227).
+// Like the scale (see patchReplicaSetScale), the change is sent as a patch without a resourceVersion, so that it is
+// not rejected when something else has written to the ReplicaSet since it was read. The sync runs before anything is
+// scaled, so a full Update that is rejected on every reconcile stops the Rollout, and the ReplicaSet controller
+// writes the status of the new ReplicaSet each time one of its pods changes readiness. That is most likely on a
+// rollback, where the ReplicaSet that gets the new revision already has its pods (see #5258 and #5227).
 //
-// The patch names only what changes: the annotations that are added, changed or removed (the revision, the revision
-// history and the annotations copied from the Rollout), spec.minReadySeconds and the pod template affinity. Those
-// are computed from the Rollout and the older ReplicaSets, not from the copy that is written, and newRolloutContext
-// does not start a reconcile before the informer has delivered our previous write to any of them (see
-// staleReplicaSet). Everything else, including the status, is left as it is on the server.
-//
-// A change that the patch cannot express is sent as an Update, as it was before. There is none today: this is for a
-// later change to what syncReplicaSetRevision modifies.
-func (c *rolloutContext) patchReplicaSetRevision(ctx context.Context, from, synced *appsv1.ReplicaSet) (*appsv1.ReplicaSet, error) {
-	patch, err := replicaSetRevisionPatch(from, synced)
-	if stderrors.Is(err, errNotRevisionChange) {
-		c.log.Warnf("Updating ReplicaSet '%s' instead of patching its revision: %v", from.Name, err)
-		return c.updateReplicaSet(ctx, synced)
-	}
+// The patch is built from the values passed in, not from a modified copy of the ReplicaSet, so it can only write
+// what it names. Those values are computed from the Rollout and the older ReplicaSets, and newRolloutContext does not
+// start a reconcile before the informer has delivered our previous write to any of them (see staleReplicaSet).
+// Everything else, including the status, is left as it is on the server.
+func (c *rolloutContext) patchReplicaSetRevision(ctx context.Context, from *appsv1.ReplicaSet, rsAnnotations map[string]string, minReadySeconds int32, affinity *corev1.Affinity) (*appsv1.ReplicaSet, error) {
+	patch, err := replicaSetRevisionPatch(from, rsAnnotations, minReadySeconds, affinity)
 	if err != nil {
 		return nil, fmt.Errorf("error creating the revision patch for replicaset %s: %w", from.Name, err)
 	}
 	if patch == nil {
-		return synced, nil
+		return from, nil
 	}
-	patchedRS, err := c.kubeclientset.AppsV1().ReplicaSets(from.Namespace).Patch(ctx, from.Name, patchtypes.MergePatchType, patch, metav1.PatchOptions{})
+	patchedRS, err := c.kubeclientset.AppsV1().ReplicaSets(from.Namespace).Patch(ctx, from.Name, patchtypes.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("error patching the revision of replicaset %s: %w", from.Name, err)
 	}
@@ -182,35 +166,23 @@ func (c *rolloutContext) patchReplicaSetRevision(ctx context.Context, from, sync
 	return patchedRS, nil
 }
 
-// replicaSetRevisionPatch returns the JSON merge patch that changes the annotations, spec.minReadySeconds and pod
-// template affinity of the ReplicaSet from into those of synced, or nil if they are the same. If synced differs from
-// from in anything else it returns errNotRevisionChange, so that a change is never applied in part.
+// replicaSetRevisionPatch returns the strategic merge patch that gives the ReplicaSet from the annotations,
+// spec.minReadySeconds and pod template affinity passed in, or nil if it already has them.
 //
-// Annotations are patched key by key (see stringMapPatch). The affinity is patched with the JSON merge patch between
-// the two affinities: a field that only from has is set to null, and a list that changed, such as the terms that
-// hold the injected anti-affinity rule, is replaced as a whole. The UID is a precondition: the API server rejects the
-// patch if the ReplicaSet was deleted and recreated under the same name.
-func replicaSetRevisionPatch(from, synced *appsv1.ReplicaSet) ([]byte, error) {
-	// expected is from with the fields this patch carries taken from synced, so it equals synced unless something
-	// else was changed.
-	expected := from.DeepCopy()
-	expected.Annotations = synced.Annotations
-	expected.Spec.MinReadySeconds = synced.Spec.MinReadySeconds
-	expected.Spec.Template.Spec.Affinity = synced.Spec.Template.Spec.Affinity
-	if !apiequality.Semantic.DeepEqual(expected, synced) {
-		return nil, errNotRevisionChange
-	}
-
+// Annotations are patched key by key (see stringMapPatch). The affinity is sent as a whole (see
+// affinityReplacePatch), so it becomes the one computed from the Rollout whatever the server has. The UID is a
+// precondition: the API server rejects the patch if the ReplicaSet was deleted and recreated under the same name.
+func replicaSetRevisionPatch(from *appsv1.ReplicaSet, rsAnnotations map[string]string, minReadySeconds int32, affinity *corev1.Affinity) ([]byte, error) {
 	metadata := map[string]any{}
-	if annotationsPatch := stringMapPatch(from.Annotations, synced.Annotations); annotationsPatch != nil {
+	if annotationsPatch := stringMapPatch(from.Annotations, rsAnnotations); annotationsPatch != nil {
 		metadata["annotations"] = annotationsPatch
 	}
 	spec := map[string]any{}
-	if from.Spec.MinReadySeconds != synced.Spec.MinReadySeconds {
-		spec["minReadySeconds"] = synced.Spec.MinReadySeconds
+	if from.Spec.MinReadySeconds != minReadySeconds {
+		spec["minReadySeconds"] = minReadySeconds
 	}
-	if !apiequality.Semantic.DeepEqual(from.Spec.Template.Spec.Affinity, synced.Spec.Template.Spec.Affinity) {
-		affinityPatch, err := affinityMergePatch(from.Spec.Template.Spec.Affinity, synced.Spec.Template.Spec.Affinity)
+	if !apiequality.Semantic.DeepEqual(from.Spec.Template.Spec.Affinity, affinity) {
+		affinityPatch, err := affinityReplacePatch(affinity)
 		if err != nil {
 			return nil, err
 		}
@@ -233,23 +205,23 @@ func replicaSetRevisionPatch(from, synced *appsv1.ReplicaSet) ([]byte, error) {
 	return json.Marshal(patch)
 }
 
-// affinityMergePatch returns the value of spec.template.spec.affinity in a JSON merge patch that changes the
-// affinity from into to.
-func affinityMergePatch(from, to *corev1.Affinity) (json.RawMessage, error) {
+// affinityReplacePatch returns the value of spec.template.spec.affinity in a strategic merge patch that sets the
+// affinity to to as a whole: with $patch: replace, the API server uses the value as it is instead of merging it
+// with the affinity it has. A nil affinity is sent as null, which removes it.
+func affinityReplacePatch(to *corev1.Affinity) (any, error) {
+	if to == nil {
+		return nil, nil
+	}
 	toJSON, err := json.Marshal(to)
 	if err != nil {
 		return nil, err
 	}
-	if from == nil || to == nil {
-		// A merge patch sets a field that the target does not have to the value in the patch, and removes a field
-		// that is null in the patch.
-		return toJSON, nil
-	}
-	fromJSON, err := json.Marshal(from)
-	if err != nil {
+	affinity := map[string]any{}
+	if err := json.Unmarshal(toJSON, &affinity); err != nil {
 		return nil, err
 	}
-	return jsonpatch.CreateMergePatch(fromJSON, toJSON)
+	affinity["$patch"] = "replace"
+	return affinity, nil
 }
 
 func (c *rolloutContext) setRolloutRevision(revision string) error {
