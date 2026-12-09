@@ -13,4 +13,13 @@
 /.golangci.yml            @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-ci
 /sonar-project.properties @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-ci
 
+# RolloutPlugin
+/rolloutplugin/**                                          @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+/docs/features/rolloutplugin/**                            @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin @argoproj/argo-rollouts-approvers-docs
+/pkg/apis/rollouts/v1alpha1/rolloutplugin_types.go         @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+/pkg/apis/rollouts/validation/validation_rolloutplugin*.go @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+/controller/metrics/rolloutplugins.go                      @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+/manifests/crds/rollout-plugin-crd.yaml                    @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+/test/e2e/rolloutplugin*                                   @argoproj/argo-rollouts-approvers @argoproj/argo-rollouts-approvers-rolloutplugin
+
 

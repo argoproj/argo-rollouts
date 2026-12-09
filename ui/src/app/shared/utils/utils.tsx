@@ -20,7 +20,7 @@ export function formatTimestamp(ts: string): string {
     if (!ts || !m.isValid()) {
         return 'Never';
     }
-    return m.format('MMM D YYYY [at] hh:mm:ss');
+    return m.format('MMM D YYYY [at] HH:mm:ss');
 }
 
 export enum ImageTag {
