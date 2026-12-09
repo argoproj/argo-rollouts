@@ -90,20 +90,24 @@ func BlueGreenPingPongServiceNames(ro *v1alpha1.Rollout) (ping, pong string, man
 	return ManagedPingPongServiceName(ro.Name, "ping"), ManagedPingPongServiceName(ro.Name, "pong"), true
 }
 
-// ManagedPingPongServiceName returns "<rollout>-<suffix>" as a valid Service name (DNS-1035 label):
-// dots are replaced, a leading digit gets an "ro-" prefix, and names longer than 63 characters are
-// shortened to "<truncated rollout>-<hash>-<suffix>" so they stay unique.
+// ManagedPingPongServiceName returns "<rollout>-<suffix>" as a valid Service name (DNS-1035 label).
+// If the rollout name is not a valid Service name prefix as is (it has dots, starts with a digit) or the
+// result is longer than 63 characters, it returns "<normalized rollout>-<hash>-<suffix>": dots become
+// "-", a leading digit gets an "ro-" prefix, the name is truncated, and the hash of the rollout name
+// keeps e.g. "my.app" and "my-app" apart.
 func ManagedPingPongServiceName(rolloutName, suffix string) string {
 	base := strings.ReplaceAll(rolloutName, ".", "-")
 	if base == "" || base[0] < 'a' || base[0] > 'z' {
 		base = "ro-" + base
 	}
 	name := base + "-" + suffix
-	if len(name) <= dns1035LabelMaxLength {
+	if len(name) <= dns1035LabelMaxLength && base == rolloutName {
 		return name
 	}
 	sum := sha256.Sum256([]byte(rolloutName))
 	hash := hex.EncodeToString(sum[:])[:8]
-	keep := dns1035LabelMaxLength - len(suffix) - len(hash) - 2
-	return strings.TrimRight(base[:keep], "-") + "-" + hash + "-" + suffix
+	if keep := dns1035LabelMaxLength - len(suffix) - len(hash) - 2; len(base) > keep {
+		base = strings.TrimRight(base[:keep], "-")
+	}
+	return base + "-" + hash + "-" + suffix
 }

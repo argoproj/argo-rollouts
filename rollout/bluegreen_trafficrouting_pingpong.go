@@ -219,6 +219,16 @@ func blueGreenPingPongStageBeforeActive(c *rolloutContext) stageResult {
 				c.enqueueRolloutAfter(c.rollout, blueGreenTrafficRequeueInterval)
 				return stageResult{outcome: stageContinue}
 			}
+			if c.blueGreenSettleExtra > 0 {
+				// pods without readiness gate: their target health is unknown, so apply the timed wait
+				settled, err := c.waitTargetsSettled(idle)
+				if err != nil {
+					return stageResult{outcome: stageStopNoStatus, err: err}
+				}
+				if !settled {
+					return stageResult{outcome: stageContinue}
+				}
+			}
 		} else {
 			settled, err := c.waitTargetsSettled(idle)
 			if err != nil {
@@ -307,11 +317,22 @@ func blueGreenStagePingPongServices(c *rolloutContext) stageResult {
 	if err != nil {
 		return stageResult{outcome: stageStopNoStatus, err: err}
 	}
-	if prepared && c.newRS.Spec.Replicas != nil && *c.newRS.Spec.Replicas == 0 {
-		c.log.Infof("blue-green traffic routing: waiting %s before scaling up '%s' so its pods get the readiness gate of service '%s'",
-			pingPongGateInjectionDelay, c.newRS.Name, idle.Name)
-		c.enqueueRolloutAfter(c.rollout, pingPongGateInjectionDelay)
-		return stageResult{outcome: stageStop}
+	if c.newRS.Spec.Replicas != nil && *c.newRS.Spec.Replicas == 0 {
+		// Wait on the pass that pointed the idle service at the new ReplicaSet, and also while the
+		// ReplicaSet is younger than the delay, in case another event triggers a reconcile right after
+		// that pass. Pods created without the gate fall back to the timed health check.
+		wait := time.Duration(0)
+		if prepared {
+			wait = pingPongGateInjectionDelay
+		} else if serviceutil.GetRolloutSelectorLabel(idle) == c.newRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey] {
+			wait = pingPongGateInjectionDelay - time.Since(c.newRS.CreationTimestamp.Time)
+		}
+		if wait > 0 {
+			c.log.Infof("blue-green traffic routing: waiting %s before scaling up '%s' so its pods get the readiness gate of service '%s'",
+				wait.Round(time.Millisecond), c.newRS.Name, idle.Name)
+			c.enqueueRolloutAfter(c.rollout, wait)
+			return stageResult{outcome: stageStop}
+		}
 	}
 	return stageResult{outcome: stageContinue}
 }

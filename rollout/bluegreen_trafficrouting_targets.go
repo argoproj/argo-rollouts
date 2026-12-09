@@ -94,6 +94,14 @@ func (c *rolloutContext) serviceTargetsHealthy(svc *corev1.Service) (bool, strin
 			return false, "", err
 		}
 		if res == nil {
+			if tgb.Spec.TargetType != nil && *tgb.Spec.TargetType == aws.TargetTypeIP {
+				// an IP target group whose target port could not be resolved: fall back to its
+				// readiness gates instead of treating it as healthy
+				ok, why, err := c.serviceTargetsReadyViaGates(svc, []aws.TargetGroupBinding{tgb})
+				if err != nil || !ok {
+					return false, why, err
+				}
+			}
 			// not an IP target group: nothing is (de)registered on a selector change
 			continue
 		}
@@ -238,22 +246,27 @@ func podConditionTrue(pod *corev1.Pod, t corev1.PodConditionType) bool {
 
 // loadBalancerHealthCheckDuration is the minimum time an ALB needs to mark a new target healthy, from
 // the Ingress health check annotations (interval x healthy threshold; ALB defaults 15 s x 5).
+// With several Ingresses it is the longest of them. An Ingress that cannot be read, or has no such
+// annotations, counts with the ALB defaults.
 func (c *rolloutContext) loadBalancerHealthCheckDuration() time.Duration {
-	interval, threshold := defaultALBHealthCheckInterval, defaultALBHealthyThresholdCount
+	longest := time.Duration(0)
 	for _, name := range c.blueGreenIngresses() {
-		ing, err := c.ingressWrapper.GetCached(c.rollout.Namespace, name)
-		if err != nil {
-			continue
+		interval, threshold := defaultALBHealthCheckInterval, defaultALBHealthyThresholdCount
+		if ing, err := c.ingressWrapper.GetCached(c.rollout.Namespace, name); err == nil {
+			ann := ing.GetAnnotations()
+			if v, err := strconv.Atoi(ann["alb.ingress.kubernetes.io/healthcheck-interval-seconds"]); err == nil && v > 0 {
+				interval = v
+			}
+			if v, err := strconv.Atoi(ann["alb.ingress.kubernetes.io/healthy-threshold-count"]); err == nil && v > 0 {
+				threshold = v
+			}
 		}
-		ann := ing.GetAnnotations()
-		if v, err := strconv.Atoi(ann["alb.ingress.kubernetes.io/healthcheck-interval-seconds"]); err == nil && v > 0 {
-			interval = v
-		}
-		if v, err := strconv.Atoi(ann["alb.ingress.kubernetes.io/healthy-threshold-count"]); err == nil && v > 0 {
-			threshold = v
-		}
+		longest = max(longest, time.Duration(interval*threshold)*time.Second)
 	}
-	return time.Duration(interval*threshold) * time.Second
+	if longest == 0 {
+		longest = time.Duration(defaultALBHealthCheckInterval*defaultALBHealthyThresholdCount) * time.Second
+	}
+	return longest
 }
 
 // blueGreenIngresses returns the ALB Ingresses of blueGreen.trafficRouting.

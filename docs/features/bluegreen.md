@@ -219,7 +219,7 @@ to it, and ping and pong swap roles. The previous version stays registered in it
 scaled down, so moving traffic back never registers targets:
 
 - an abort during `postPromotionAnalysis` moves traffic back to the previous version immediately
-- an `undo` within `scaleDownDelaySeconds` does the same (the previous pods are still running and registered)
+- an `undo` within `scaleDownDelaySeconds`, before the next revision is deployed, does the same (the previous pods are still running and registered)
 
 ```yaml
 spec:
@@ -236,7 +236,9 @@ spec:
 ```
 
 - `pingPong: {}`: the controller creates and owns `<rollout>-ping` and `<rollout>-pong` (ClusterIP,
-  with `activeService`'s ports and selector, each pinned to a ReplicaSet from creation). They are
+  with `activeService`'s ports and selector, each pinned to a ReplicaSet from creation). If the
+  Rollout name has dots or starts with a digit, or the name would exceed 63 characters, the names are
+  `<normalized name>-<hash>-ping` and `-pong`; reference those in Istio or Gateway API routes. They are
   deleted with the Rollout. Set `pingService` and `pongService` to use existing Services instead.
 - The traffic router must send to the ping and pong Services (ALB: the controller writes the forward
   action; Gateway API, Istio: reference both Services in the route). `activeService` and

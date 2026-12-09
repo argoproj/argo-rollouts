@@ -262,11 +262,14 @@ spec:
                           PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own
                           service, as canary.pingPong does: a new version is only registered in the idle one of the
                           ping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the
-                          previous version stays registered in its service until it is scaled down, so an abort or undo
-                          moves traffic back without registering targets. activeService and previewService keep
-                          selecting the active and preview ReplicaSets for in-cluster clients and must not be used by
-                          the traffic router. With `pingPong: {}` the controller creates and owns the ping and pong
-                          services (<rollout>-ping and <rollout>-pong, with activeService's ports and selector).
+                          previous version stays registered in its service until it is scaled down or the next revision
+                          is deployed, so an abort, or an undo before the next revision, moves traffic back without
+                          registering targets. activeService and previewService keep selecting the active and preview
+                          ReplicaSets for in-cluster clients and must not be used by the traffic router.
+                          With `pingPong: {}` the controller creates and owns the ping and pong services, with
+                          activeService's ports and selector: <rollout>-ping and <rollout>-pong, or, if the rollout name
+                          is not a valid service name prefix (it has dots or starts with a digit) or the name would be
+                          longer than 63 characters, <normalized rollout>-<hash>-ping and -pong.
                         properties:
                           pingService:
                             description: |-
@@ -555,9 +558,12 @@ spec:
                         description: |-
                           TrafficRouting makes promotion and rollback move traffic between the preview and active
                           services with a traffic router (the same routers and plugins as canary.trafficRouting) instead
-                          of relying only on the activeService selector switch. A load balancer that registers pod IPs
-                          in a target group per service (AWS ALB/NLB in IP mode, GKE NEG) then never sends traffic to a
-                          target group whose targets were just (re)registered. AppMesh is not supported.
+                          of relying only on the activeService selector switch. Traffic moves to a service once its
+                          targets are healthy: verified in the load balancer target group with --aws-verify-target-group,
+                          otherwise through the AWS Load Balancer Controller readiness gates, or after a timed wait for
+                          pods that have no readiness gate; for services without a target group (in-cluster proxies),
+                          once their endpoints are ready. The activeService selector is only switched while the active
+                          service carries no traffic. AppMesh is not supported.
                         properties:
                           alb:
                             description: Nginx holds ALB Ingress specific configuration
@@ -1170,6 +1176,10 @@ spec:
                               pongService empty to let the controller create and own the services.
                             type: string
                         type: object
+                        x-kubernetes-validations:
+                        - message: pingService and pongService are required
+                          rule: has(self.pingService) && self.pingService != '' &&
+                            has(self.pongService) && self.pongService != ''
                       replicaProgressThreshold:
                         description: |-
                           ReplicaProgressThreshold is the threshold number or percentage of pods that need to be available before a rollout promotion.

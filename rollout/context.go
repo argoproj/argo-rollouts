@@ -77,7 +77,7 @@ type rolloutContext struct {
 	holdActiveServiceSwitch bool
 
 	// blueGreenRouteStable and blueGreenRouteCanary are the services behind the ALB forward action
-	// when blueGreen.trafficRouting.pingPong is used (the live and the idle ping-pong service). Nil means
+	// when blueGreen.pingPong is used (the live and the idle ping-pong service). Nil means
 	// activeService/previewService.
 	blueGreenRouteStable *corev1.Service
 	blueGreenRouteCanary *corev1.Service

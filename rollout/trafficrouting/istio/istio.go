@@ -406,14 +406,14 @@ func (r *Reconciler) shouldDelayDestinationRuleUpdate(canaryHash, stableHash str
 }
 
 func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestinations ...v1alpha1.WeightDestination) error {
+	dRuleSpec := rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule
+	if dRuleSpec == nil {
+		// no subsets to update (host-level routing), so nothing to delay either
+		return nil
+	}
 	if shouldDelay, rsName := r.shouldDelayDestinationRuleUpdate(canaryHash, stableHash); shouldDelay {
 		r.log.Infof("delaying destination rule switch: ReplicaSet %s not fully available", rsName)
 		return fmt.Errorf("delaying destination rule switch: ReplicaSet %s not fully available", rsName)
-	}
-
-	dRuleSpec := rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule
-	if dRuleSpec == nil {
-		return nil
 	}
 	ctx := context.TODO()
 	client := r.client.Resource(istioutil.GetIstioDestinationRuleGVR()).Namespace(r.rollout.Namespace)

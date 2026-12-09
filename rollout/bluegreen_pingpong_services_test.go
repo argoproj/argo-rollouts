@@ -17,7 +17,7 @@ import (
 	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 )
 
-// managedFixture: rollout "foo" with blueGreen.trafficRouting.pingPong: {} (controller-managed ping and
+// managedFixture: rollout "foo" with blueGreen.pingPong: {} (controller-managed ping and
 // pong services "foo-ping"/"foo-pong"); rs1 stable and active, rs2 new.
 type managedFixture struct {
 	f                *fixture
@@ -135,9 +135,9 @@ func TestBlueGreenManagedPingPongServicesSynced(t *testing.T) {
 	c, _ = b2.context(t)
 	defer b2.f.Close()
 
-	created, err := c.reconcileBlueGreenPingPongServices(c.blueGreenActiveSvc)
+	changed, err := c.reconcileBlueGreenPingPongServices(c.blueGreenActiveSvc)
 	assert.NoError(t, err)
-	assert.False(t, created)
+	assert.True(t, changed, "a synced service is reported, so the next reconcile reads it from the lister")
 	got := getSvc(t, b2.f, "foo-pong")
 	assert.Equal(t, b.withHash(b.rs2Hash), got.Spec.Selector, "selector follows activeService, pin kept")
 	assert.Equal(t, int32(80), got.Spec.Ports[0].Port)
@@ -174,35 +174,21 @@ func TestBlueGreenManagedPingPongServiceConflict(t *testing.T) {
 	assert.Empty(t, got.OwnerReferences)
 }
 
-// When the rollout stops using them (here: explicit services configured), owned ping/pong services are
-// deleted - unless the Ingress action still forwards to them.
-func TestBlueGreenManagedPingPongServicesDeleted(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		action  string
-		deleted bool
-	}{
-		{"unreferenced", `{"Type":"forward","ForwardConfig":{"TargetGroups":[{"ServiceName":"ping","ServicePort":"80","Weight":100}]}}`, true},
-		{"still in the Ingress action", `{"Type":"forward","ForwardConfig":{"TargetGroups":[{"ServiceName":"foo-ping","ServicePort":"80","Weight":100}]}}`, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			probe := &managedFixture{pingPong: &v1alpha1.PingPongSpec{}}
-			c, _ := probe.context(t)
-			probe.f.Close()
-			owned := newService("foo-ping", 80, map[string]string{"app": "demo"}, c.rollout)
-			owned.Labels = map[string]string{serviceutil.BlueGreenPingPongServiceLabel: "ping"}
-			owned.OwnerReferences = ownedByFoo()
-			b := &managedFixture{pingPong: &v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"},
-				existing: []*corev1.Service{owned}, ingressAction: tc.action}
-			c, _ = b.context(t)
-			defer b.f.Close()
-
-			_, err := c.reconcileBlueGreenPingPongServices(c.blueGreenActiveSvc)
-			assert.NoError(t, err)
-			_, err = b.f.kubeclient.CoreV1().Services(metav1.NamespaceDefault).Get(context.TODO(), "foo-ping", metav1.GetOptions{})
-			assert.Equal(t, tc.deleted, err != nil)
-		})
-	}
+// Services the controller created are not deleted when the rollout stops using them: a routing object
+// may still reference them. They are deleted with the rollout (ownerReference).
+func TestBlueGreenManagedPingPongServicesKeptWhenUnused(t *testing.T) {
+	probe := &managedFixture{pingPong: &v1alpha1.PingPongSpec{}}
+	c, _ := probe.context(t)
+	probe.f.Close()
+	owned := newService("foo-ping", 80, map[string]string{"app": "demo"}, c.rollout)
+	owned.Labels = map[string]string{serviceutil.BlueGreenPingPongServiceLabel: "ping"}
+	owned.OwnerReferences = ownedByFoo()
+	b := &managedFixture{pingPong: &v1alpha1.PingPongSpec{PingService: "ping", PongService: "pong"}, existing: []*corev1.Service{owned}}
+	c, _ = b.context(t)
+	defer b.f.Close()
+	_, err := c.reconcileBlueGreenPingPongServices(c.blueGreenActiveSvc)
+	assert.NoError(t, err)
+	getSvc(t, b.f, "foo-ping")
 }
 
 // The new version is registered in the idle ping-pong service before its ReplicaSet scales up (so its

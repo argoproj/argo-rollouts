@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	patchtypes "k8s.io/apimachinery/pkg/types"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -18,7 +16,7 @@ import (
 	serviceutil "github.com/argoproj/argo-rollouts/utils/service"
 )
 
-// Controller-managed ping and pong services (spec.strategy.blueGreen.trafficRouting.pingPong: {})
+// Controller-managed ping and pong services (spec.strategy.blueGreen.pingPong: {})
 //
 // The controller creates <rollout>-ping and <rollout>-pong in the rollout's namespace, owned by the
 // rollout (garbage collected with it). They copy activeService's ports and selector and are pinned to
@@ -90,12 +88,15 @@ func (c *rolloutContext) newManagedPingPongService(name string, role v1alpha1.Pi
 }
 
 // reconcileBlueGreenPingPongServices creates, adopts and syncs the controller-managed ping and pong
-// services, or deletes them when they are no longer used. It returns true if a service was created
-// in this reconcile (the services lister does not have it yet).
+// services. It returns true if a service was created or changed in this reconcile (the services
+// lister does not reflect it yet).
 func (c *rolloutContext) reconcileBlueGreenPingPongServices(activeSvc *corev1.Service) (bool, error) {
 	ping, pong, managed := serviceutil.BlueGreenPingPongServiceNames(c.rollout)
 	if !managed {
-		return false, c.deleteUnusedPingPongServices(nil)
+		// Services this rollout created earlier are not deleted automatically: a routing object
+		// (Ingress action, HTTPRoute, VirtualService) may still send traffic to them. They are owned by
+		// the rollout and deleted with it.
+		return false, nil
 	}
 	if activeSvc == nil {
 		return false, nil
@@ -105,13 +106,14 @@ func (c *rolloutContext) reconcileBlueGreenPingPongServices(activeSvc *corev1.Se
 		name string
 		role v1alpha1.PingPongType
 	}{{ping, v1alpha1.PPPing}, {pong, v1alpha1.PPPong}} {
+		// made: the service was created or changed; the services lister does not reflect it yet
 		made, err := c.ensureManagedPingPongService(s.name, s.role, activeSvc)
 		if err != nil {
 			return false, err
 		}
 		created = created || made
 	}
-	return created, c.deleteUnusedPingPongServices(map[string]bool{ping: true, pong: true})
+	return created, nil
 }
 
 func (c *rolloutContext) ensureManagedPingPongService(name string, role v1alpha1.PingPongType, activeSvc *corev1.Service) (bool, error) {
@@ -138,7 +140,7 @@ func (c *rolloutContext) ensureManagedPingPongService(name string, role v1alpha1
 	if !metav1.IsControlledBy(existing, c.rollout) {
 		if metav1.GetControllerOf(existing) != nil || existing.Annotations[v1alpha1.ManagedByRolloutsKey] != c.rollout.Name {
 			msg := fmt.Sprintf("Service '%s' already exists and is not managed by this rollout: delete it, or set "+
-				"blueGreen.trafficRouting.pingPong.pingService/pongService to use existing services", name)
+				"blueGreen.pingPong.pingService/pongService to use existing services", name)
 			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: pingPongServiceConflictReason}, msg)
 			return false, fmt.Errorf("%s", msg)
 		}
@@ -174,13 +176,12 @@ func (c *rolloutContext) ensureManagedPingPongService(name string, role v1alpha1
 	if err != nil {
 		return false, err
 	}
-	updated, err := c.kubeclientset.CoreV1().Services(c.rollout.Namespace).Patch(ctx, name, patchtypes.JSONPatchType, patch, metav1.PatchOptions{})
-	if err != nil {
+	if _, err := c.kubeclientset.CoreV1().Services(c.rollout.Namespace).Patch(ctx, name, patchtypes.JSONPatchType, patch, metav1.PatchOptions{}); err != nil {
 		return false, err
 	}
 	c.log.Infof("blue-green traffic routing: synced %s service '%s' with active service '%s'", role, name, activeSvc.Name)
-	*existing = *updated // keep the cached object current for this reconcile
-	return false, nil
+	// the lister's object is shared and read-only: let the next reconcile see the patched service
+	return true, nil
 }
 
 // portsEqual compares the fields of the ping/pong service ports that come from activeService.
@@ -195,72 +196,4 @@ func portsEqual(a, b []corev1.ServicePort) bool {
 		}
 	}
 	return true
-}
-
-// deleteUnusedPingPongServices deletes the ping/pong services this rollout created that are not in
-// keep. A service still referenced by the controller-written Ingress action is kept until the action
-// no longer forwards to it. With other traffic routers the routing objects (HTTPRoute, VirtualService,
-// ...) reference the services by name and are written by the user, so unused services are kept; they
-// are deleted with the rollout (ownerReference).
-func (c *rolloutContext) deleteUnusedPingPongServices(keep map[string]bool) error {
-	svcs, err := c.servicesLister.Services(c.rollout.Namespace).List(labels.Everything())
-	if err != nil {
-		return err
-	}
-	for _, svc := range svcs {
-		if keep[svc.Name] || svc.Labels[serviceutil.BlueGreenPingPongServiceLabel] == "" || !metav1.IsControlledBy(svc, c.rollout) {
-			continue
-		}
-		if !c.onlyALBRoutesToPingPong() {
-			c.log.Infof("blue-green traffic routing: keeping unused service '%s': delete it once no route references it", svc.Name)
-			continue
-		}
-		if c.ingressActionReferences(svc.Name) {
-			c.log.Infof("blue-green traffic routing: keeping unused service '%s' until the Ingress action no longer forwards to it", svc.Name)
-			continue
-		}
-		err := c.kubeclientset.CoreV1().Services(svc.Namespace).Delete(context.TODO(), svc.Name, metav1.DeleteOptions{})
-		if err != nil && !k8serrors.IsNotFound(err) {
-			return err
-		}
-		c.recorder.Eventf(c.rollout, record.EventOptions{EventReason: pingPongServiceDeletedReason}, "Deleted unused service '%s'", svc.Name)
-	}
-	return nil
-}
-
-// onlyALBRoutesToPingPong reports whether blueGreen.trafficRouting uses the ALB router only, whose
-// routing (the Ingress action) is written by the controller.
-func (c *rolloutContext) onlyALBRoutesToPingPong() bool {
-	tr := blueGreenTrafficRouting(c.rollout)
-	return tr != nil && tr.ALB != nil && tr.Istio == nil && tr.Nginx == nil && tr.SMI == nil && tr.Ambassador == nil &&
-		tr.Traefik == nil && tr.Apisix == nil && tr.AppMesh == nil && len(tr.Plugins) == 0
-}
-
-// ingressActionReferences reports whether the controller-written ALB action of any of the rollout's
-// Ingresses forwards to the service.
-func (c *rolloutContext) ingressActionReferences(svcName string) bool {
-	tr := blueGreenTrafficRouting(c.rollout)
-	if tr == nil || tr.ALB == nil || c.ingressWrapper == nil {
-		return false
-	}
-	albCfg := tr.ALB
-	ingresses := albCfg.Ingresses
-	if len(ingresses) == 0 {
-		ingresses = []string{albCfg.Ingress}
-	}
-	root := albCfg.RootService
-	if root == "" {
-		root = c.rollout.Spec.Strategy.BlueGreen.ActiveService
-	}
-	for _, name := range ingresses {
-		ing, err := c.ingressWrapper.GetCached(c.rollout.Namespace, name)
-		if err != nil {
-			continue
-		}
-		action := ing.GetAnnotations()["alb.ingress.kubernetes.io/actions."+root]
-		if strings.Contains(action, `"ServiceName":"`+svcName+`"`) || strings.Contains(action, `"serviceName":"`+svcName+`"`) {
-			return true
-		}
-	}
-	return false
 }

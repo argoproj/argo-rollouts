@@ -148,6 +148,15 @@ func (c *rolloutContext) waitTargetsSettled(svc *corev1.Service) (bool, error) {
 	}
 	settle := blueGreenTargetsSettle(c.rollout) + c.blueGreenSettleExtra
 	since := c.newStatus.BlueGreen.TargetsHealthySince
+	if since != nil {
+		// observed for an older ReplicaSet behind this service (e.g. a new revision replaced the preview)
+		hash := serviceutil.GetRolloutSelectorLabel(svc)
+		for _, rs := range c.allRSs {
+			if rs != nil && rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey] == hash && since.Time.Before(rs.CreationTimestamp.Time) {
+				since = nil
+			}
+		}
+	}
 	if since == nil {
 		now := metav1.Now()
 		c.newStatus.BlueGreen.TargetsHealthySince = &now
@@ -188,23 +197,28 @@ func (c *rolloutContext) shiftBlueGreenTraffic(previewWeight int32) (bool, error
 		if err := c.beforeBlueGreenWeightChange(); err != nil {
 			return false, err
 		}
-		if err := c.setBlueGreenRouterWeight(reconcilers, previewWeight); err != nil {
-			return false, err
-		}
-		c.log.Infof("blue-green traffic routing: set weights canary=%d stable=%d", previewWeight, c.blueGreenFullWeight()-previewWeight)
+		// Record the attempted weight first: a router can apply it even if the call or the
+		// verification fails, and the idle ping-pong service must then count as carrying traffic.
 		c.setBlueGreenTrafficWeights(previewWeight, ptr.To(false))
 		c.newStatus.BlueGreen.TargetsHealthySince = nil
 		c.newStatus.BlueGreen.WeightsVerifiedAt = nil
+		if err := c.setBlueGreenRouterWeight(reconcilers, previewWeight); err != nil {
+			return false, c.persistAttemptedWeight(err)
+		}
+		c.log.Infof("blue-green traffic routing: set weights canary=%d stable=%d", previewWeight, c.blueGreenFullWeight()-previewWeight)
 	} else if err := c.setBlueGreenRouterWeight(reconcilers, previewWeight); err != nil {
 		// re-apply (routers only change their resources if they differ), e.g. after the routing object
 		// was reset by hand or by a GitOps sync while the shift was in progress
-		return false, err
+		return false, c.persistAttemptedWeight(err)
 	}
 	applied, verified, err := c.verifyBlueGreenWeight(reconcilers, previewWeight)
 	if err != nil {
-		return false, err
+		c.newStatus.BlueGreen.WeightsVerifiedAt = nil
+		return false, c.persistAttemptedWeight(err)
 	}
 	if !applied {
+		// not (or no longer) applied: the propagation delay starts again once it is
+		c.newStatus.BlueGreen.WeightsVerifiedAt = nil
 		c.log.Infof("blue-green traffic routing: waiting for the traffic router to apply weight %d", previewWeight)
 		c.enqueueRolloutAfter(c.rollout, blueGreenTrafficRequeueInterval)
 		return false, nil
@@ -224,6 +238,14 @@ func (c *rolloutContext) shiftBlueGreenTraffic(previewWeight int32) (bool, error
 		return false, nil
 	}
 	return true, nil
+}
+
+// persistAttemptedWeight logs a traffic router error and requeues the rollout, so that the stage
+// continues and the recorded weights (the attempted weight, not verified) are persisted.
+func (c *rolloutContext) persistAttemptedWeight(err error) error {
+	c.log.Warnf("blue-green traffic routing: %v", err)
+	c.enqueueRolloutAfter(c.rollout, blueGreenTrafficRequeueInterval)
+	return nil
 }
 
 // blueGreenWeightsChange reports whether setting previewWeight changes the recorded traffic split: a
@@ -277,6 +299,8 @@ func (c *rolloutContext) blueGreenTrafficOnPreview() bool {
 	if blueGreenTrafficRouting(c.rollout) == nil {
 		return false
 	}
+	// also called outside the blue-green stages (e.g. the scaling-only reconcile)
+	c.carryBlueGreenTrafficStatus()
 	if blueGreenPingPong(c.rollout) != nil {
 		return c.blueGreenPingPongTrafficOnNewRS()
 	}

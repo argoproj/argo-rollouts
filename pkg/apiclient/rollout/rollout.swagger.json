@@ -996,11 +996,11 @@
         },
         "trafficRouting": {
           "$ref": "#/definitions/github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.RolloutTrafficRouting",
-          "title": "TrafficRouting makes promotion and rollback move traffic between the preview and active\nservices with a traffic router (the same routers and plugins as canary.trafficRouting) instead\nof relying only on the activeService selector switch. A load balancer that registers pod IPs\nin a target group per service (AWS ALB/NLB in IP mode, GKE NEG) then never sends traffic to a\ntarget group whose targets were just (re)registered. AppMesh is not supported.\n+optional"
+          "title": "TrafficRouting makes promotion and rollback move traffic between the preview and active\nservices with a traffic router (the same routers and plugins as canary.trafficRouting) instead\nof relying only on the activeService selector switch. Traffic moves to a service once its\ntargets are healthy: verified in the load balancer target group with --aws-verify-target-group,\notherwise through the AWS Load Balancer Controller readiness gates, or after a timed wait for\npods that have no readiness gate; for services without a target group (in-cluster proxies),\nonce their endpoints are ready. The activeService selector is only switched while the active\nservice carries no traffic. AppMesh is not supported.\n+optional"
         },
         "pingPong": {
           "$ref": "#/definitions/github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.PingPongSpec",
-          "title": "PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own\nservice, as canary.pingPong does: a new version is only registered in the idle one of the\nping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the\nprevious version stays registered in its service until it is scaled down, so an abort or undo\nmoves traffic back without registering targets. activeService and previewService keep\nselecting the active and preview ReplicaSets for in-cluster clients and must not be used by\nthe traffic router. With `pingPong: {}` the controller creates and owns the ping and pong\nservices (\u003crollout\u003e-ping and \u003crollout\u003e-pong, with activeService's ports and selector).\n+optional"
+          "title": "PingPong (requires trafficRouting with alb, istio or plugins) keeps each version in its own\nservice, as canary.pingPong does: a new version is only registered in the idle one of the\nping and pong services, a promotion moves the weight to it and ping and pong swap roles, and the\nprevious version stays registered in its service until it is scaled down or the next revision\nis deployed, so an abort, or an undo before the next revision, moves traffic back without\nregistering targets. activeService and previewService keep selecting the active and preview\nReplicaSets for in-cluster clients and must not be used by the traffic router.\nWith `pingPong: {}` the controller creates and owns the ping and pong services, with\nactiveService's ports and selector: \u003crollout\u003e-ping and \u003crollout\u003e-pong, or, if the rollout name\nis not a valid service name prefix (it has dots or starts with a digit) or the name would be\nlonger than 63 characters, \u003cnormalized rollout\u003e-\u003chash\u003e-ping and -pong.\n+optional"
         }
       },
       "title": "BlueGreenStrategy defines parameters for Blue Green deployment"
@@ -1144,7 +1144,7 @@
         },
         "pingPong": {
           "$ref": "#/definitions/github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.PingPongSpec",
-          "title": "PingPongSpec holds the ping and pong services"
+          "title": "PingPongSpec holds the ping and pong services\n+kubebuilder:validation:XValidation:rule=\"has(self.pingService) \u0026\u0026 self.pingService != '' \u0026\u0026 has(self.pongService) \u0026\u0026 self.pongService != ''\",message=\"pingService and pongService are required\""
         },
         "minPodsPerReplicaSet": {
           "type": "integer",

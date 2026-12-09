@@ -69,6 +69,8 @@ const (
 	BlueGreenTrafficRoutingRequiresPreviewMessage = "blueGreen.trafficRouting without pingPong requires a previewService: traffic is moved to it during promotion"
 	// BlueGreenPingPongRequiresTrafficRoutingMessage indicates blueGreen.pingPong is set without trafficRouting
 	BlueGreenPingPongRequiresTrafficRoutingMessage = "blueGreen.pingPong requires blueGreen.trafficRouting"
+	// BlueGreenPingPongDestinationRuleMessage indicates blueGreen.pingPong is combined with Istio subset-level routing
+	BlueGreenPingPongDestinationRuleMessage = "blueGreen.pingPong is not supported with an Istio destinationRule: subset-level routing already keeps each version in its own subset"
 	// BlueGreenPingPongDistinctMessage indicates the ping/pong services overlap with each other or the active/preview service
 	BlueGreenPingPongDistinctMessage = "blueGreen.pingPong services must be different from each other and from activeService/previewService"
 	// DuplicatedServicesCanaryMessage indicates that the rollout uses the same service for the stable and canary services
@@ -280,7 +282,7 @@ func ValidateRolloutStrategyBlueGreen(rollout *v1alpha1.Rollout, fldPath *field.
 		allErrs = append(allErrs, field.Invalid(fldPath.Child("scaleDownDelayRevisionLimit"), *blueGreen.ScaleDownDelayRevisionLimit, ScaleDownLimitLargerThanRevisionLimit))
 	}
 	allErrs = append(allErrs, ValidateRolloutStrategyAntiAffinity(blueGreen.AntiAffinity, fldPath.Child("antiAffinity"))...)
-	allErrs = append(allErrs, validateBlueGreenTrafficRouting(rollout.Name, blueGreen, fldPath)...)
+	allErrs = append(allErrs, validateBlueGreenTrafficRouting(rollout.Name, blueGreen, fldPath.Child("blueGreen"))...)
 	return allErrs
 }
 
@@ -312,10 +314,19 @@ func validateBlueGreenTrafficRouting(rolloutName string, blueGreen *v1alpha1.Blu
 			allErrs = append(allErrs, field.Invalid(fldPath.Child("maxTrafficWeight"), *tr.MaxTrafficWeight, InvalidMaxTrafficWeightMessage))
 		}
 	}
+	if tr.Apisix != nil && (tr.Apisix.Route == nil || tr.Apisix.Route.Name == "") {
+		allErrs = append(allErrs, field.Required(fldPath.Child("apisix", "route", "name"), "an apisix route is required"))
+	}
 	if pp := blueGreen.PingPong; pp != nil {
 		ppPath := bgPath.Child("pingPong")
-		if tr.ALB == nil && tr.Istio == nil && len(tr.Plugins) == 0 {
+		// every configured router must support ping-pong (they all route to the ping and pong services)
+		if (tr.ALB == nil && tr.Istio == nil && len(tr.Plugins) == 0) ||
+			tr.Nginx != nil || tr.SMI != nil || tr.Ambassador != nil || tr.Traefik != nil || tr.Apisix != nil || tr.AppMesh != nil {
 			allErrs = append(allErrs, field.Invalid(ppPath, pp, PingPongWithRouterOnlyMessage))
+		}
+		if tr.Istio != nil && tr.Istio.DestinationRule != nil {
+			// subset-level routing already keeps each version apart by pod template hash
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("istio", "destinationRule"), tr.Istio.DestinationRule.Name, BlueGreenPingPongDestinationRuleMessage))
 		}
 		if tr.ALB != nil && tr.ALB.RootService == "" {
 			allErrs = append(allErrs, field.Invalid(fldPath.Child("alb").Child("rootService"), tr.ALB.RootService, MissedAlbRootServiceMessage))

@@ -166,8 +166,11 @@ func TestGetRolloutServiceKeysBlueGreenPingPong(t *testing.T) {
 
 func TestManagedPingPongServiceName(t *testing.T) {
 	assert.Equal(t, "demo-ping", ManagedPingPongServiceName("demo", "ping"))
-	assert.Equal(t, "my-app-pong", ManagedPingPongServiceName("my.app", "pong"))
-	assert.Equal(t, "ro-1app-ping", ManagedPingPongServiceName("1app", "ping"), "Service names must start with a letter")
+	// normalized names carry a hash of the rollout name, so "my.app" and "my-app" do not collide
+	assert.Regexp(t, `^my-app-[0-9a-f]{8}-pong$`, ManagedPingPongServiceName("my.app", "pong"))
+	assert.NotEqual(t, ManagedPingPongServiceName("my-app", "pong"), ManagedPingPongServiceName("my.app", "pong"))
+	assert.Equal(t, "my-app-pong", ManagedPingPongServiceName("my-app", "pong"))
+	assert.Regexp(t, `^ro-1app-[0-9a-f]{8}-ping$`, ManagedPingPongServiceName("1app", "ping"), "Service names must start with a letter")
 	long1 := strings.Repeat("a", 60) + "-one"
 	long2 := strings.Repeat("a", 60) + "-two"
 	n1, n2 := ManagedPingPongServiceName(long1, "ping"), ManagedPingPongServiceName(long2, "ping")

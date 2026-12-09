@@ -1366,7 +1366,7 @@ func TestValidateRolloutStrategyBlueGreenTrafficRouting(t *testing.T) {
 			BlueGreen: &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: preview, TrafficRouting: tr},
 		}}}
 	}
-	path := field.NewPath("spec", "strategy", "blueGreen")
+	path := field.NewPath("spec", "strategy") // as passed by ValidateRolloutStrategy
 	alb := &v1alpha1.ALBTrafficRouting{Ingress: "ingress", ServicePort: 80}
 
 	// every traffic router of canary.trafficRouting except AppMesh
@@ -1400,6 +1400,10 @@ func TestValidateRolloutStrategyBlueGreenTrafficRouting(t *testing.T) {
 		"spec.strategy.blueGreen.trafficRouting.alb.servicePort",
 	}, bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{ALB: &v1alpha1.ALBTrafficRouting{}}, "preview"), path)))
 
+	// APISIX needs a route
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.apisix.route.name"},
+		bgFields(ValidateRolloutStrategyBlueGreen(newRollout(&v1alpha1.RolloutTrafficRouting{Apisix: &v1alpha1.ApisixTrafficRouting{}}, "preview"), path)))
+
 	// pingPong without trafficRouting
 	ro := newRollout(nil, "preview")
 	ro.Spec.Strategy.BlueGreen.PingPong = &v1alpha1.PingPongSpec{}
@@ -1409,7 +1413,7 @@ func TestValidateRolloutStrategyBlueGreenTrafficRouting(t *testing.T) {
 }
 
 func TestValidateRolloutStrategyBlueGreenPingPong(t *testing.T) {
-	path := field.NewPath("spec", "strategy", "blueGreen")
+	path := field.NewPath("spec", "strategy") // as passed by ValidateRolloutStrategy
 	alb := &v1alpha1.ALBTrafficRouting{Ingress: "ingress", ServicePort: 80, RootService: "root"}
 	newRollout := func(pp *v1alpha1.PingPongSpec, preview string) *v1alpha1.Rollout {
 		return &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{
@@ -1452,6 +1456,13 @@ func TestValidateRolloutStrategyBlueGreenPingPong(t *testing.T) {
 	assert.Empty(t, ValidateRolloutStrategyBlueGreen(ro, path))
 	ro.Spec.Strategy.BlueGreen.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{VirtualService: &v1alpha1.IstioVirtualService{Name: "vs"}}}
 	assert.Empty(t, ValidateRolloutStrategyBlueGreen(ro, path))
+	// every configured router must support ping-pong
+	ro.Spec.Strategy.BlueGreen.TrafficRouting.Nginx = &v1alpha1.NginxTrafficRouting{StableIngress: "i"}
+	assert.Equal(t, []string{"spec.strategy.blueGreen.pingPong"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
+	// Istio subset-level routing does not need ping-pong
+	ro.Spec.Strategy.BlueGreen.TrafficRouting = &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{
+		VirtualService: &v1alpha1.IstioVirtualService{Name: "vs"}, DestinationRule: &v1alpha1.IstioDestinationRule{Name: "dr"}}}
+	assert.Equal(t, []string{"spec.strategy.blueGreen.trafficRouting.istio.destinationRule"}, bgFields(ValidateRolloutStrategyBlueGreen(ro, path)))
 }
 
 func TestValidateRolloutStrategyCanaryPingPongStillNeedsNames(t *testing.T) {

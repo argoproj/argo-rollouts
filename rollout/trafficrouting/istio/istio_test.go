@@ -4143,3 +4143,23 @@ spec:
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to update kubernetes virtual service")
 }
+
+// Blue-green host-level routing (no DestinationRule) has no subsets to update, so an unavailable
+// ReplicaSet does not delay UpdateHash.
+func TestUpdateHashBlueGreenWithoutDestinationRule(t *testing.T) {
+	ro := &v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{Name: "rollout", Namespace: metav1.NamespaceDefault},
+		Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: &v1alpha1.BlueGreenStrategy{
+			ActiveService: "active", PreviewService: "preview",
+			TrafficRouting: &v1alpha1.RolloutTrafficRouting{Istio: &v1alpha1.IstioTrafficRouting{
+				VirtualService: &v1alpha1.IstioVirtualService{Name: "vs"}}},
+		}}},
+	}
+	unavailable := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "rs-active", Labels: map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "stable"}},
+		Spec:       appsv1.ReplicaSetSpec{Replicas: ptr.To[int32](3)},
+		Status:     appsv1.ReplicaSetStatus{AvailableReplicas: 2},
+	}
+	r := NewReconciler(ro, nil, record.NewFakeEventRecorder(), nil, nil, []*appsv1.ReplicaSet{unavailable})
+	assert.NoError(t, r.UpdateHash("canary", "stable"))
+}
