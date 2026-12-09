@@ -40,17 +40,17 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 	// by the ones declared in the rolloutContext
 	trafficReconcilers := []trafficrouting.TrafficRoutingReconciler{}
 
-	if rollout.Spec.Strategy.Canary.TrafficRouting == nil {
+	if rolloututil.GetTrafficRouting(rollout) == nil {
 		return nil, nil
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Istio != nil {
+	if rolloututil.GetTrafficRouting(rollout).Istio != nil {
 		if c.IstioController.VirtualServiceInformer.HasSynced() {
 			trafficReconcilers = append(trafficReconcilers, istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, c.IstioController.VirtualServiceLister, c.IstioController.DestinationRuleLister, roCtx.allRSs))
 		} else {
 			trafficReconcilers = append(trafficReconcilers, istio.NewReconciler(rollout, c.IstioController.DynamicClientSet, c.recorder, nil, nil, roCtx.allRSs))
 		}
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Nginx != nil {
+	if rolloututil.GetTrafficRouting(rollout).Nginx != nil {
 		trafficReconcilers = append(trafficReconcilers, nginx.NewReconciler(nginx.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.kubeclientset,
@@ -59,7 +59,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 			IngressWrapper: c.ingressWrapper,
 		}))
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.ALB != nil {
+	if rolloututil.GetTrafficRouting(rollout).ALB != nil {
 		alb_reconcilier, err := alb.NewReconciler(alb.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.kubeclientset,
@@ -73,7 +73,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 		}
 		trafficReconcilers = append(trafficReconcilers, alb_reconcilier)
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.SMI != nil {
+	if rolloututil.GetTrafficRouting(rollout).SMI != nil {
 		smi_reconcilier, err := smi.NewReconciler(smi.ReconcilerConfig{
 			Rollout:        rollout,
 			Client:         c.smiclientset,
@@ -85,18 +85,18 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 		}
 		trafficReconcilers = append(trafficReconcilers, smi_reconcilier)
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Ambassador != nil {
+	if rolloututil.GetTrafficRouting(rollout).Ambassador != nil {
 		ac := ambassador.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
 		trafficReconcilers = append(trafficReconcilers, ambassador.NewReconciler(rollout, ac, c.recorder))
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh != nil {
+	if rolloututil.GetTrafficRouting(rollout).AppMesh != nil {
 		trafficReconcilers = append(trafficReconcilers, appmesh.NewReconciler(appmesh.ReconcilerConfig{
 			Rollout:  rollout,
 			Client:   c.dynamicclientset,
 			Recorder: c.recorder,
 		}))
 	}
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Traefik != nil {
+	if rolloututil.GetTrafficRouting(rollout).Traefik != nil {
 		dynamicClient := traefik.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
 		trafficReconcilers = append(trafficReconcilers, traefik.NewReconciler(&traefik.ReconcilerConfig{
 			Rollout:  rollout,
@@ -105,7 +105,7 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 		}))
 	}
 
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Apisix != nil {
+	if rolloututil.GetTrafficRouting(rollout).Apisix != nil {
 		dynamicClient := a6util.NewDynamicClient(c.dynamicclientset, rollout.GetNamespace())
 		trafficReconcilers = append(trafficReconcilers, a6.NewReconciler(&a6.ReconcilerConfig{
 			Rollout:  rollout,
@@ -114,8 +114,8 @@ func (c *Controller) NewTrafficRoutingReconciler(roCtx *rolloutContext) ([]traff
 		}))
 	}
 
-	if rollout.Spec.Strategy.Canary.TrafficRouting.Plugins != nil {
-		for pluginName := range rollout.Spec.Strategy.Canary.TrafficRouting.Plugins {
+	if rolloututil.GetTrafficRouting(rollout).Plugins != nil {
+		for pluginName := range rolloututil.GetTrafficRouting(rollout).Plugins {
 			pluginReconciler, err := plugin.NewReconciler(&plugin.ReconcilerConfig{
 				Rollout:    rollout,
 				Client:     c.kubeclientset,
@@ -147,8 +147,12 @@ func (c *rolloutContext) checkReplicasAvailable(rs *appsv1.ReplicaSet, desiredWe
 	totalReplicas := *c.rollout.Spec.Replicas
 
 	desiredReplicas := int32(int64(desiredWeight) * int64(totalReplicas) / int64(weightutil.MaxTrafficWeight(c.rollout)))
+	var replicaProgressThreshold *v1alpha1.ReplicaProgressThreshold
+	if canary := c.rollout.Spec.Strategy.Canary; canary != nil {
+		replicaProgressThreshold = canary.ReplicaProgressThreshold
+	}
 	if availableReplicas < desiredReplicas &&
-		!replicasetutil.ReplicaProgressThresholdMet(c.rollout.Spec.Strategy.Canary.ReplicaProgressThreshold, rs, desiredReplicas) {
+		!replicasetutil.ReplicaProgressThresholdMet(replicaProgressThreshold, rs, desiredReplicas) {
 		c.log.Infof("ReplicaSet '%s' has %d available replicas, waiting for %d", rs.Name, availableReplicas, desiredReplicas)
 		return false
 	}
@@ -203,13 +207,13 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 			}
 		} else if c.pauseContext.IsAborted() {
 			desiredWeight = c.calculateDesiredWeightOnAbortOrStableRollback()
-			if (c.rollout.Spec.Strategy.Canary.DynamicStableScale && desiredWeight == 0) || !c.rollout.Spec.Strategy.Canary.DynamicStableScale {
+			if canary := c.rollout.Spec.Strategy.Canary; canary != nil && ((canary.DynamicStableScale && desiredWeight == 0) || !canary.DynamicStableScale) {
 				// If we are using dynamic stable scale we need to also make sure that desiredWeight=0 aka we are completely
 				// done with aborting before resetting the canary service selectors back to stable. For non-dynamic scale we do not check for availability because we are
 				// fully aborted and stable pods will be there, if we check for availability it causes issues with ALB readiness gates if all stable pods
 				// have the desired readiness gate on them during an abort we get stuck in a loop because all the stable go unready and rollouts won't be able
 				// to switch the desired services because there is no ready pods which causes pods to get stuck progressing forever waiting for readiness.
-				err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, false)
+				err = c.ensureSVCTargets(canary.CanaryService, c.stableRS, false)
 				if err != nil {
 					return err
 				}
@@ -235,7 +239,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 			// on a promote full, desired stable weight should be 0 (100% to canary),
 			// But we can only increase canary weight according to available replica counts of the canary.
 			// we will need to set the desiredWeight to 0 when the newRS is not available.
-			if c.rollout.Spec.Strategy.Canary.DynamicStableScale {
+			if canary := c.rollout.Spec.Strategy.Canary; canary != nil && canary.DynamicStableScale {
 				desiredWeight = int32(int64(weightutil.MaxTrafficWeight(c.rollout)) * int64(c.newRS.Status.AvailableReplicas) / int64(*c.rollout.Spec.Replicas))
 			} else if c.rollout.Status.Canary.Weights != nil {
 				desiredWeight = c.rollout.Status.Canary.Weights.Canary.Weight
@@ -346,7 +350,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 				// At the end of the rollout we need to verify the weight is correct, and return an error if not because we don't want the rest of the
 				// reconcile process to continue. We don't need to do this if we are in the middle of the rollout because the rest of the reconcile
 				// process won't scale down the old replicasets yet due to being in the middle of some steps.
-				if desiredWeight == weightutil.MaxTrafficWeight(c.rollout) && len(c.rollout.Spec.Strategy.Canary.Steps) >= int(*c.rollout.Status.CurrentStepIndex) {
+				if desiredWeight == weightutil.MaxTrafficWeight(c.rollout) && c.rollout.Spec.Strategy.Canary != nil && len(c.rollout.Spec.Strategy.Canary.Steps) >= int(*c.rollout.Status.CurrentStepIndex) {
 					return fmt.Errorf("end of rollout, desired weight %d not yet verified", desiredWeight)
 				}
 			}
@@ -359,7 +363,7 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 // aborting, or rolling back to stable RS.
 func (c *rolloutContext) calculateDesiredWeightOnAbortOrStableRollback() int32 {
 	// Safety checks and early returns for immediate rollback scenarios
-	if !c.rollout.Spec.Strategy.Canary.DynamicStableScale ||
+	if c.rollout.Spec.Strategy.Canary == nil || !c.rollout.Spec.Strategy.Canary.DynamicStableScale ||
 		c.stableRS == nil || c.newRS == nil ||
 		c.rollout.Spec.Replicas == nil || *c.rollout.Spec.Replicas == 0 {
 		return 0
@@ -411,11 +415,16 @@ func trafficWeightUpdatedMessage(prev, new *v1alpha1.TrafficWeights) string {
 // calculateWeightStatus calculates the Rollout's `status.canary.weights` values. Returns true if
 // it has changed from previous values (which indicates we should reset status.canary.weights.verified)
 func calculateWeightStatus(ro *v1alpha1.Rollout, canaryHash, stableHash string, desiredWeight int32, weightDestinations ...v1alpha1.WeightDestination) (bool, *v1alpha1.TrafficWeights) {
+	// The service names are recorded as configured (not resolved to ping-pong services).
+	var canaryService, stableService string
+	if canary := ro.Spec.Strategy.Canary; canary != nil {
+		canaryService, stableService = canary.CanaryService, canary.StableService
+	}
 	weights := v1alpha1.TrafficWeights{
 		Canary: v1alpha1.WeightDestination{
 			Weight:          desiredWeight,
 			PodTemplateHash: canaryHash,
-			ServiceName:     ro.Spec.Strategy.Canary.CanaryService,
+			ServiceName:     canaryService,
 		},
 	}
 	stableWeight := weightutil.MaxTrafficWeight(ro) - desiredWeight
@@ -425,7 +434,7 @@ func calculateWeightStatus(ro *v1alpha1.Rollout, canaryHash, stableHash string, 
 	}
 	weights.Stable.Weight = stableWeight
 	weights.Stable.PodTemplateHash = stableHash
-	weights.Stable.ServiceName = ro.Spec.Strategy.Canary.StableService
+	weights.Stable.ServiceName = stableService
 
 	prevWeights := ro.Status.Canary.Weights
 	modified := prevWeights == nil ||

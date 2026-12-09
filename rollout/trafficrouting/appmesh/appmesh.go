@@ -14,6 +14,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 const (
@@ -73,7 +74,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 	if stableHash == "" {
 		stableHash = defaultStableHash
 	}
-	rStableVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.StableVirtualNodeRef
+	rStableVnodeRef := rolloututil.GetTrafficRouting(r.rollout).AppMesh.VirtualNodeGroup.StableVirtualNodeRef
 	err := r.updateVirtualNodeWithHash(ctx, rStableVnodeRef, stableHash)
 	if err != nil {
 		return err
@@ -87,7 +88,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 	if canaryHash == stableHash || canaryHash == "" {
 		canaryHash = defaultCanaryHash
 	}
-	rCanaryVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
+	rCanaryVnodeRef := rolloututil.GetTrafficRouting(r.rollout).AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
 	err = r.updateVirtualNodeWithHash(ctx, rCanaryVnodeRef, canaryHash)
 	if err != nil {
 		return err
@@ -107,7 +108,7 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 
 	r.log.Debugf("SetWeight: setting desired-weight to %d", desiredWeight)
 
-	rVirtualService := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualService
+	rVirtualService := rolloututil.GetTrafficRouting(r.rollout).AppMesh.VirtualService
 	uVsvc, err := r.client.GetVirtualServiceCR(ctx, r.rollout.Namespace, rVirtualService.Name)
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
@@ -153,8 +154,8 @@ type routeReconcileContext struct {
 func (r *Reconciler) reconcileVirtualRouter(ctx context.Context, rRoutes []string, uVr *unstructured.Unstructured, desiredWeight int32) error {
 	uVrCopy := uVr.DeepCopy()
 
-	rCanaryVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
-	rStableVnodeRef := r.rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh.VirtualNodeGroup.StableVirtualNodeRef
+	rCanaryVnodeRef := rolloututil.GetTrafficRouting(r.rollout).AppMesh.VirtualNodeGroup.CanaryVirtualNodeRef
+	rStableVnodeRef := rolloututil.GetTrafficRouting(r.rollout).AppMesh.VirtualNodeGroup.StableVirtualNodeRef
 	requiresUpdate := false
 
 	routesFilterMap := make(map[string]bool)

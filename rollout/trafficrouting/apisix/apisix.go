@@ -13,7 +13,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/rollout/trafficrouting"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 var controllerKind = v1alpha1.SchemeGroupVersion.WithKind("Rollout")
@@ -69,7 +71,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
 	ctx := context.TODO()
 	rollout := r.Rollout
-	apisixRouteName := rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Name
+	apisixRouteName := rolloututil.GetTrafficRouting(rollout).Apisix.Route.Name
 	apisixRoute, err := r.Client.Get(ctx, apisixRouteName, metav1.GetOptions{})
 	if err != nil {
 		return err
@@ -101,10 +103,11 @@ func (r *Reconciler) processSetWeightRoutes(desiredWeight int32, apisixRoute *un
 	if !isFound {
 		return nil, errors.New("spec.http was not found in Apisix Route manifest")
 	}
-	rules := rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Rules
+	rules := rolloututil.GetTrafficRouting(rollout).Apisix.Route.Rules
 	if rules == nil {
 		rules = append(rules, apisixRouteName)
 	}
+	stableBackendName, canaryBackendName := trafficrouting.GetStableAndCanaryServices(rollout, false)
 	for _, ruleName := range rules {
 		httpRoute, err := GetHttpRoute(httpRoutes, ruleName)
 		if err != nil {
@@ -116,13 +119,11 @@ func (r *Reconciler) processSetWeightRoutes(desiredWeight int32, apisixRoute *un
 			return nil, err
 		}
 
-		canaryBackendName := rollout.Spec.Strategy.Canary.CanaryService
 		err = setBackendWeight(canaryBackendName, backends, int64(desiredWeight))
 		if err != nil {
 			return nil, err
 		}
 
-		stableBackendName := rollout.Spec.Strategy.Canary.StableService
 		err = setBackendWeight(stableBackendName, backends, int64(100-desiredWeight))
 		if err != nil {
 			return nil, err
@@ -199,7 +200,7 @@ func setBackendWeight(backendName string, backends []any, weight int64) error {
 func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) error {
 	ctx := context.TODO()
 	rollout := r.Rollout
-	apisixRouteName := rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Name
+	apisixRouteName := rolloututil.GetTrafficRouting(rollout).Apisix.Route.Name
 	apisixRoute, err := r.Client.Get(ctx, apisixRouteName, metav1.GetOptions{})
 	if err != nil {
 		return err
@@ -258,10 +259,11 @@ func (r *Reconciler) processSetHeaderApisixRoute(headerRouting *v1alpha1.SetHead
 	if !isFound {
 		return errors.New("spec.http was not found in Apisix Route manifest")
 	}
-	rules := r.Rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Rules
+	rules := rolloututil.GetTrafficRouting(r.Rollout).Apisix.Route.Rules
 	if rules == nil {
-		rules = append(rules, r.Rollout.Spec.Strategy.Canary.TrafficRouting.Apisix.Route.Name)
+		rules = append(rules, rolloututil.GetTrafficRouting(r.Rollout).Apisix.Route.Name)
 	}
+	stableBackendName, canaryBackendName := trafficrouting.GetStableAndCanaryServices(r.Rollout, false)
 	for _, ruleName := range rules {
 		httpRoute, err := GetHttpRoute(httpRoutes, ruleName)
 		if err != nil {
@@ -273,13 +275,11 @@ func (r *Reconciler) processSetHeaderApisixRoute(headerRouting *v1alpha1.SetHead
 			return err
 		}
 
-		canaryBackendName := r.Rollout.Spec.Strategy.Canary.CanaryService
 		err = setBackendWeight(canaryBackendName, backends, 100)
 		if err != nil {
 			return err
 		}
 
-		stableBackendName := r.Rollout.Spec.Strategy.Canary.StableService
 		err = removeBackend(httpRoute, stableBackendName, backends)
 		if err != nil {
 			return err
@@ -426,7 +426,7 @@ func (r *Reconciler) RemoveManagedRoutes() error {
 
 	ctx := context.TODO()
 
-	managedRoutes := r.Rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes
+	managedRoutes := rolloututil.GetTrafficRouting(r.Rollout).ManagedRoutes
 	if len(managedRoutes) == 0 {
 		return nil
 	}

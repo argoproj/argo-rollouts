@@ -14,6 +14,9 @@ import (
 // This is to ensure it is compatible with previous release.
 
 func GetStableAndCanaryServices(ro *v1alpha1.Rollout, isPingpongPreferred bool) (string, string) {
+	if ro.Spec.Strategy.Canary == nil {
+		return "", ""
+	}
 	pingPongNotPreferredOtherServiceNotDefined := !isPingpongPreferred && ro.Spec.Strategy.Canary.StableService == "" && ro.Spec.Strategy.Canary.CanaryService == ""
 	if IsPingPongEnabled(ro) &&
 		(isPingpongPreferred || pingPongNotPreferredOtherServiceNotDefined) {

@@ -16,10 +16,12 @@ import (
 	patchtypes "k8s.io/apimachinery/pkg/types"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/rollout/trafficrouting"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 	"github.com/argoproj/argo-rollouts/utils/diff"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 const (
@@ -186,7 +188,7 @@ func (r *Reconciler) Type() string {
 // SetWeight creates and modifies traffic splits based on the desired weight
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
 	// If TrafficSplitName not set, then set to Rollout name
-	trafficSplitName := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.SMI.TrafficSplitName
+	trafficSplitName := rolloututil.GetTrafficRouting(r.cfg.Rollout).SMI.TrafficSplitName
 	if trafficSplitName == "" {
 		trafficSplitName = r.cfg.Rollout.Name
 	}
@@ -224,9 +226,9 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
 
 func (r *Reconciler) generateTrafficSplits(trafficSplitName string, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) VersionedTrafficSplits {
 	// If root service not set, then set root service to be stable service
-	rootSvc := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.SMI.RootService
+	rootSvc := rolloututil.GetTrafficRouting(r.cfg.Rollout).SMI.RootService
 	if rootSvc == "" {
-		rootSvc = r.cfg.Rollout.Spec.Strategy.Canary.StableService
+		rootSvc, _ = trafficrouting.GetStableAndCanaryServices(r.cfg.Rollout, false)
 	}
 
 	trafficSplits := VersionedTrafficSplits{}
@@ -255,8 +257,9 @@ func objectMeta(trafficSplitName string, ro *v1alpha1.Rollout, controllerKind sc
 }
 
 func trafficSplitV1Alpha1(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, rootSvc string, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) *smiv1alpha1.TrafficSplit {
+	stableService, canaryService := trafficrouting.GetStableAndCanaryServices(ro, false)
 	backends := []smiv1alpha1.TrafficSplitBackend{{
-		Service: ro.Spec.Strategy.Canary.CanaryService,
+		Service: canaryService,
 		Weight:  resource.NewQuantity(int64(desiredWeight), resource.DecimalExponent),
 	}}
 	stableWeight := int(100 - desiredWeight)
@@ -272,7 +275,7 @@ func trafficSplitV1Alpha1(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 
 	// Add stable backend with fully updated stableWeight
 	backends = append(backends, smiv1alpha1.TrafficSplitBackend{
-		Service: ro.Spec.Strategy.Canary.StableService,
+		Service: stableService,
 		Weight:  resource.NewQuantity(int64(stableWeight), resource.DecimalExponent),
 	})
 
@@ -286,8 +289,9 @@ func trafficSplitV1Alpha1(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 }
 
 func trafficSplitV1Alpha2(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, rootSvc string, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) *smiv1alpha2.TrafficSplit {
+	stableService, canaryService := trafficrouting.GetStableAndCanaryServices(ro, false)
 	backends := []smiv1alpha2.TrafficSplitBackend{{
-		Service: ro.Spec.Strategy.Canary.CanaryService,
+		Service: canaryService,
 		Weight:  int(desiredWeight),
 	}}
 	stableWeight := int(100 - desiredWeight)
@@ -303,7 +307,7 @@ func trafficSplitV1Alpha2(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 
 	// Add stable backend with fully updated stableWeight
 	backends = append(backends, smiv1alpha2.TrafficSplitBackend{
-		Service: ro.Spec.Strategy.Canary.StableService,
+		Service: stableService,
 		Weight:  stableWeight,
 	})
 
@@ -317,8 +321,9 @@ func trafficSplitV1Alpha2(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 }
 
 func trafficSplitV1Alpha3(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, rootSvc string, desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) *smiv1alpha3.TrafficSplit {
+	stableService, canaryService := trafficrouting.GetStableAndCanaryServices(ro, false)
 	backends := []smiv1alpha3.TrafficSplitBackend{{
-		Service: ro.Spec.Strategy.Canary.CanaryService,
+		Service: canaryService,
 		Weight:  int(desiredWeight),
 	}}
 	stableWeight := int(100 - desiredWeight)
@@ -334,7 +339,7 @@ func trafficSplitV1Alpha3(ro *v1alpha1.Rollout, objectMeta metav1.ObjectMeta, ro
 
 	// Add stable backend with fully updated stableWeight
 	backends = append(backends, smiv1alpha3.TrafficSplitBackend{
-		Service: ro.Spec.Strategy.Canary.StableService,
+		Service: stableService,
 		Weight:  stableWeight,
 	})
 

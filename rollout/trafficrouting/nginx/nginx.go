@@ -16,10 +16,12 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/rollout/trafficrouting"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 // Type holds this controller type
@@ -61,9 +63,8 @@ func (r *Reconciler) Type() string {
 }
 
 func (r *Reconciler) buildCanaryIngress(stableIngress *networkingv1.Ingress, name string, desiredWeight int32) (*ingressutil.Ingress, error) {
-	stableIngressName := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress
-	stableServiceName := r.cfg.Rollout.Spec.Strategy.Canary.StableService
-	canaryServiceName := r.cfg.Rollout.Spec.Strategy.Canary.CanaryService
+	stableIngressName := rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.StableIngress
+	stableServiceName, canaryServiceName := trafficrouting.GetStableAndCanaryServices(r.cfg.Rollout, false)
 	annotationPrefix := defaults.GetCanaryIngressAnnotationPrefixOrDefault(r.cfg.Rollout)
 
 	desiredCanaryIngress := &networkingv1.Ingress{
@@ -123,7 +124,7 @@ func (r *Reconciler) buildCanaryIngress(stableIngress *networkingv1.Ingress, nam
 	}
 
 	// Process additional annotations, would commonly be things like `canary-by-header` or `load-balance`
-	for k, v := range r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations {
+	for k, v := range rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.AdditionalIngressAnnotations {
 		if !strings.HasPrefix(k, annotationPrefix) {
 			k = fmt.Sprintf("%s/%s", annotationPrefix, k)
 		}
@@ -131,7 +132,7 @@ func (r *Reconciler) buildCanaryIngress(stableIngress *networkingv1.Ingress, nam
 	}
 
 	// Process additional full annotations, overwriting any colliding values from the above
-	for k, v := range r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.CanaryIngressAnnotations {
+	for k, v := range rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.CanaryIngressAnnotations {
 		desiredCanaryIngress.Annotations[k] = v
 	}
 
@@ -139,17 +140,16 @@ func (r *Reconciler) buildCanaryIngress(stableIngress *networkingv1.Ingress, nam
 	desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary", annotationPrefix)] = "true"
 	desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary-weight", annotationPrefix)] = fmt.Sprintf("%d", desiredWeight)
 
-	if r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.MaxTrafficWeight != nil {
-		weightTotal := *r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.MaxTrafficWeight
+	if rolloututil.GetTrafficRouting(r.cfg.Rollout).MaxTrafficWeight != nil {
+		weightTotal := *rolloututil.GetTrafficRouting(r.cfg.Rollout).MaxTrafficWeight
 		desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary-weight-total", annotationPrefix)] = fmt.Sprintf("%d", weightTotal)
 	}
 	return ingressutil.NewIngress(desiredCanaryIngress), nil
 }
 
 func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.Ingress, name string, desiredWeight int32) (*ingressutil.Ingress, error) {
-	stableIngressName := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress
-	stableServiceName := r.cfg.Rollout.Spec.Strategy.Canary.StableService
-	canaryServiceName := r.cfg.Rollout.Spec.Strategy.Canary.CanaryService
+	stableIngressName := rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.StableIngress
+	stableServiceName, canaryServiceName := trafficrouting.GetStableAndCanaryServices(r.cfg.Rollout, false)
 	annotationPrefix := defaults.GetCanaryIngressAnnotationPrefixOrDefault(r.cfg.Rollout)
 
 	desiredCanaryIngress := &extensionsv1beta1.Ingress{
@@ -209,7 +209,7 @@ func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.I
 	}
 
 	// Process additional annotations, would commonly be things like `canary-by-header` or `load-balance`
-	for k, v := range r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations {
+	for k, v := range rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.AdditionalIngressAnnotations {
 		if !strings.HasPrefix(k, annotationPrefix) {
 			k = fmt.Sprintf("%s/%s", annotationPrefix, k)
 		}
@@ -217,7 +217,7 @@ func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.I
 	}
 
 	// Process additional full annotations, overwriting any colliding values from the above
-	for k, v := range r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.CanaryIngressAnnotations {
+	for k, v := range rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.CanaryIngressAnnotations {
 		desiredCanaryIngress.Annotations[k] = v
 	}
 
@@ -225,8 +225,8 @@ func (r *Reconciler) buildLegacyCanaryIngress(stableIngress *extensionsv1beta1.I
 	desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary", annotationPrefix)] = "true"
 	desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary-weight", annotationPrefix)] = fmt.Sprintf("%d", desiredWeight)
 
-	if r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.MaxTrafficWeight != nil {
-		weightTotal := *r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.MaxTrafficWeight
+	if rolloututil.GetTrafficRouting(r.cfg.Rollout).MaxTrafficWeight != nil {
+		weightTotal := *rolloututil.GetTrafficRouting(r.cfg.Rollout).MaxTrafficWeight
 		desiredCanaryIngress.Annotations[fmt.Sprintf("%s/canary-weight-total", annotationPrefix)] = fmt.Sprintf("%d", weightTotal)
 	}
 	return ingressutil.NewLegacyIngress(desiredCanaryIngress), nil
@@ -254,10 +254,10 @@ func (r *Reconciler) canaryIngress(stableIngress *ingressutil.Ingress, name stri
 
 // SetWeight modifies Nginx Ingress resources to reach desired state
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
-	if ingresses := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngresses; ingresses != nil {
+	if ingresses := rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.StableIngresses; ingresses != nil {
 		return r.SetWeightPerIngress(desiredWeight, ingresses)
 	} else {
-		return r.SetWeightPerIngress(desiredWeight, []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.StableIngress})
+		return r.SetWeightPerIngress(desiredWeight, []string{rolloututil.GetTrafficRouting(r.cfg.Rollout).Nginx.StableIngress})
 	}
 }
 

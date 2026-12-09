@@ -17,9 +17,11 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/rollout/trafficrouting"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
 	"github.com/argoproj/argo-rollouts/utils/record"
+	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 )
 
 // Type defines the ambassador traffic routing type.
@@ -81,7 +83,7 @@ func NewReconciler(r *v1alpha1.Rollout, c ClientInterface, rec record.EventRecor
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
 	r.sendNormalEvent(CanaryMappingWeightUpdate, fmt.Sprintf("Set canary mapping weight to %d", desiredWeight))
 	ctx := context.TODO()
-	baseMappingNameList := r.Rollout.Spec.Strategy.Canary.TrafficRouting.Ambassador.Mappings
+	baseMappingNameList := rolloututil.GetTrafficRouting(r.Rollout).Ambassador.Mappings
 	doneChan := make(chan struct{})
 	errChan := make(chan error)
 	defer close(errChan)
@@ -216,8 +218,7 @@ func (r *Reconciler) createCanaryMapping(ctx context.Context,
 		return errors.New(msg)
 	}
 
-	canarySvc := r.Rollout.Spec.Strategy.Canary.CanaryService
-	stableService := r.Rollout.Spec.Strategy.Canary.StableService
+	stableService, canarySvc := trafficrouting.GetStableAndCanaryServices(r.Rollout, false)
 	canaryMapping := buildCanaryMapping(baseMapping, canarySvc, stableService, desiredWeight)
 	_, err = client.Create(ctx, canaryMapping, metav1.CreateOptions{})
 	if err != nil {

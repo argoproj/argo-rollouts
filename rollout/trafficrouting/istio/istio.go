@@ -158,18 +158,18 @@ func (r *Reconciler) generateVirtualServicePatches(rolloutVsvcRouteNames []strin
 	canarySubset := ""
 	stableSubset := ""
 	var additionalSubsetNames []string
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule != nil {
-		canarySubset = r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule.CanarySubsetName
-		stableSubset = r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule.StableSubsetName
-		additionalSubsetNames = r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule.AdditionalSubsetNames
+	if rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule != nil {
+		canarySubset = rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule.CanarySubsetName
+		stableSubset = rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule.StableSubsetName
+		additionalSubsetNames = rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule.AdditionalSubsetNames
 	}
 
 	// Go through all the routes on the Istio Virtual Service looking for routes that are Istio mirror routes as well as on the
 	// managedRoutes field on the rollout object so that we can update the Istio mirror upon set weight calls
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting != nil && r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes != nil {
+	if rolloututil.GetTrafficRouting(r.rollout) != nil && rolloututil.GetTrafficRouting(r.rollout).ManagedRoutes != nil {
 		for _, httpRoute := range httpRoutes {
 			if httpRoute.Mirror != nil {
-				for _, managedRoute := range r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
+				for _, managedRoute := range rolloututil.GetTrafficRouting(r.rollout).ManagedRoutes {
 					//Make sure we only add mirror routes from the managedRoutes field to the list of routes to update for setWeight
 					if managedRoute.Name == httpRoute.Name {
 						rolloutVsvcRouteNames = append(rolloutVsvcRouteNames, httpRoute.Name)
@@ -383,7 +383,7 @@ func (r *Reconciler) reconcileVirtualService(obj *unstructured.Unstructured, vsv
 // delayed because a traffic-receiving ReplicaSet is not yet fully available.
 // See: https://github.com/argoproj/argo-rollouts/issues/2507
 func (r *Reconciler) shouldDelayDestinationRuleUpdate(canaryHash, stableHash string) (bool, string) {
-	if r.rollout.Spec.Strategy.Canary.CanaryService != "" || r.rollout.Spec.Strategy.Canary.StableService != "" {
+	if canary := r.rollout.Spec.Strategy.Canary; canary != nil && (canary.CanaryService != "" || canary.StableService != "") {
 		return false, ""
 	}
 	abortOrDynamicRollbackToStable := rolloututil.AbortOrDynamicRollbackToStable(r.rollout, r.replicaSets, stableHash)
@@ -411,7 +411,7 @@ func (r *Reconciler) UpdateHash(canaryHash, stableHash string, additionalDestina
 		return fmt.Errorf("delaying destination rule switch: ReplicaSet %s not fully available", rsName)
 	}
 
-	dRuleSpec := r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule
+	dRuleSpec := rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule
 	if dRuleSpec == nil {
 		return nil
 	}
@@ -785,9 +785,9 @@ func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1
 
 func (r *Reconciler) getVirtualServices() []v1alpha1.IstioVirtualService {
 	if istioutil.MultipleVirtualServiceConfigured(r.rollout) {
-		return r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualServices
+		return rolloututil.GetTrafficRouting(r.rollout).Istio.VirtualServices
 	} else {
-		return []v1alpha1.IstioVirtualService{*r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.VirtualService}
+		return []v1alpha1.IstioVirtualService{*rolloututil.GetTrafficRouting(r.rollout).Istio.VirtualService}
 	}
 }
 
@@ -819,8 +819,8 @@ func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1
 		canarySvc = destRuleHost
 	}
 	var canarySubset string
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule != nil {
-		canarySubset = r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule.CanarySubsetName
+	if rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule != nil {
+		canarySubset = rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule.CanarySubsetName
 	}
 
 	if headerRouting.Match == nil {
@@ -889,10 +889,10 @@ func (r *Reconciler) SetHeaderRoute(headerRouting *v1alpha1.SetHeaderRoute) erro
 }
 
 func (r *Reconciler) getDestinationRuleHost() (string, error) {
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule != nil {
+	if rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule != nil {
 		ctx := context.TODO()
 		client := r.client.Resource(istioutil.GetIstioDestinationRuleGVR()).Namespace(r.rollout.Namespace)
-		_, dRule, _, err := r.getDestinationRule(r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule, client, ctx)
+		_, dRule, _, err := r.getDestinationRule(rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule, client, ctx)
 		if err != nil {
 			return "", err
 		}
@@ -1132,7 +1132,7 @@ func ValidateHTTPRoutes(r *v1alpha1.Rollout, routeNames []string, httpRoutes []V
 	}
 	for _, routeIndex := range routeIndexesToPatch {
 		route := httpRoutes[routeIndex]
-		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, r.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule)
+		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, rolloututil.GetTrafficRouting(r).Istio.DestinationRule)
 		if err != nil {
 			return err
 		}
@@ -1148,7 +1148,7 @@ func ValidateHTTPRoutes(r *v1alpha1.Rollout, routeNames []string, httpRoutes []V
 		return fmt.Errorf("[ValidateHTTPRoutes] failed to marshal http routes to []any: %w", err)
 	}
 
-	_, httpRoutesNotWithinManagedRoutes, err := splitManagedRoutesAndNonManagedRoutes(r.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, httpRoutesI)
+	_, httpRoutesNotWithinManagedRoutes, err := splitManagedRoutesAndNonManagedRoutes(rolloututil.GetTrafficRouting(r).ManagedRoutes, httpRoutesI)
 	if err != nil {
 		return fmt.Errorf("[ValidateHTTPRoutes] failed to split managed and non-managed routes: %w", err)
 	}
@@ -1169,7 +1169,7 @@ func ValidateTlsRoutes(r *v1alpha1.Rollout, vsvcTLSRoutes []v1alpha1.TLSRoute, t
 	}
 	for _, routeIndex := range routeIndexesToPatch {
 		route := tlsRoutes[routeIndex]
-		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, r.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule)
+		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, rolloututil.GetTrafficRouting(r).Istio.DestinationRule)
 		if err != nil {
 			return err
 		}
@@ -1190,7 +1190,7 @@ func ValidateTcpRoutes(r *v1alpha1.Rollout, vsvcTCPRoutes []v1alpha1.TCPRoute, t
 	}
 	for _, routeIndex := range routeIndexesToPatch {
 		route := tcpRoutes[routeIndex]
-		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, r.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule)
+		err := validateVirtualServiceRouteDestinations(route.Route, stableSvc, canarySvc, rolloututil.GetTrafficRouting(r).Istio.DestinationRule)
 		if err != nil {
 			return err
 		}
@@ -1295,8 +1295,8 @@ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1
 		canarySvc = destRuleHost
 	}
 	var canarySubset string
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule != nil {
-		canarySubset = r.rollout.Spec.Strategy.Canary.TrafficRouting.Istio.DestinationRule.CanarySubsetName
+	if rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule != nil {
+		canarySubset = rolloututil.GetTrafficRouting(r.rollout).Istio.DestinationRule.CanarySubsetName
 	}
 
 	//Remove mirror route when there is no match rules we require a match on routes for safety so a none listed match
@@ -1466,11 +1466,11 @@ func (r *Reconciler) orderRoutes(istioVirtualService *unstructured.Unstructured)
 		return fmt.Errorf(SpecHttpNotFound)
 	}
 
-	if r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes == nil {
+	if rolloututil.GetTrafficRouting(r.rollout).ManagedRoutes == nil {
 		return nil //Not really and error there is just nothing to sort on
 	}
 
-	managedRoutes := r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes
+	managedRoutes := rolloututil.GetTrafficRouting(r.rollout).ManagedRoutes
 	httpRoutesWithinManagedRoutes, httpRoutesNotWithinManagedRoutes, err := splitManagedRoutesAndNonManagedRoutes(managedRoutes, httpRouteI)
 	if err != nil {
 		return fmt.Errorf("[orderRoutes] could not split routes between managed and non managed: %w", err)
@@ -1642,7 +1642,7 @@ func (r *Reconciler) RemoveManagedRoutes() error {
 		}
 
 		// Then remove managed routes
-		managedRoutes := r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes
+		managedRoutes := rolloututil.GetTrafficRouting(r.rollout).ManagedRoutes
 		if len(managedRoutes) == 0 && !modified {
 			return nil
 		}

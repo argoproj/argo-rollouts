@@ -64,7 +64,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 	}
 	reconciler := Reconciler{
 		cfg: cfg,
-		log: logutil.WithRollout(cfg.Rollout).WithField(logutil.IngressKey, cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress),
+		log: logutil.WithRollout(cfg.Rollout).WithField(logutil.IngressKey, rolloututil.GetTrafficRouting(cfg.Rollout).ALB.Ingress),
 		aws: awsClient,
 	}
 	return &reconciler, nil
@@ -77,10 +77,10 @@ func (r *Reconciler) Type() string {
 
 // SetWeight modifies ALB Ingress resources to reach desired state
 func (r *Reconciler) SetWeight(desiredWeight int32, additionalDestinations ...v1alpha1.WeightDestination) error {
-	if ingresses := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses; ingresses != nil {
+	if ingresses := rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingresses; ingresses != nil {
 		return r.SetWeightPerIngress(desiredWeight, ingresses, additionalDestinations...)
 	} else {
-		return r.SetWeightPerIngress(desiredWeight, []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress}, additionalDestinations...)
+		return r.SetWeightPerIngress(desiredWeight, []string{rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingress}, additionalDestinations...)
 	}
 }
 
@@ -94,11 +94,11 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
 		if err != nil {
 			return err
 		}
-		actionService := rollout.Spec.Strategy.Canary.StableService
-		if rollout.Spec.Strategy.Canary.TrafficRouting.ALB.RootService != "" {
-			actionService = rollout.Spec.Strategy.Canary.TrafficRouting.ALB.RootService
+		actionService, _ := trafficrouting.GetStableAndCanaryServices(rollout, false)
+		if rolloututil.GetTrafficRouting(rollout).ALB.RootService != "" {
+			actionService = rolloututil.GetTrafficRouting(rollout).ALB.RootService
 		}
-		port := rollout.Spec.Strategy.Canary.TrafficRouting.ALB.ServicePort
+		port := rolloututil.GetTrafficRouting(rollout).ALB.ServicePort
 		if !ingressutil.HasRuleWithService(ingress, actionService) {
 			return fmt.Errorf("ingress does not have service `%s` in rules", actionService)
 		}
@@ -134,10 +134,10 @@ func (r *Reconciler) SetHeaderRoute(headerRoute *v1alpha1.SetHeaderRoute) error 
 		return nil
 	}
 
-	if ingresses := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses; ingresses != nil {
+	if ingresses := rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingresses; ingresses != nil {
 		return r.SetHeaderRoutePerIngress(headerRoute, ingresses)
 	} else {
-		return r.SetHeaderRoutePerIngress(headerRoute, []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress})
+		return r.SetHeaderRoutePerIngress(headerRoute, []string{rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingress})
 	}
 
 }
@@ -148,7 +148,7 @@ func (r *Reconciler) SetHeaderRoutePerIngress(headerRoute *v1alpha1.SetHeaderRou
 		rollout := r.cfg.Rollout
 		ingressName := ingress
 		action := headerRoute.Name
-		port := rollout.Spec.Strategy.Canary.TrafficRouting.ALB.ServicePort
+		port := rolloututil.GetTrafficRouting(rollout).ALB.ServicePort
 
 		ingress, err := r.cfg.IngressWrapper.GetCached(rollout.Namespace, ingressName)
 		if err != nil {
@@ -167,7 +167,7 @@ func (r *Reconciler) SetHeaderRoutePerIngress(headerRoute *v1alpha1.SetHeaderRou
 		if !hasRule && headerRoute.Match != nil {
 			desiredIngress.CreateAnnotationBasedPath(action)
 		}
-		desiredIngress.SortHttpPaths(rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes)
+		desiredIngress.SortHttpPaths(rolloututil.GetTrafficRouting(rollout).ManagedRoutes)
 		patch, modified, err := ingressutil.BuildIngressPatch(ingress.Mode(), ingress, desiredIngress, ingressutil.WithAnnotations(), ingressutil.WithSpec())
 		if err != nil {
 			return nil
@@ -217,7 +217,7 @@ func (r *Reconciler) VerifyWeight(desiredWeight int32, additionalDestinations ..
 		r.cfg.Status.ALB = &v1alpha1.ALBStatus{}
 	}
 	albsCount := len(r.cfg.Status.ALBs)
-	if ingresses := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses; len(ingresses) > 0 {
+	if ingresses := rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingresses; len(ingresses) > 0 {
 		if albsCount == 0 || albsCount != len(ingresses) {
 			r.cfg.Status.ALBs = make([]v1alpha1.ALBStatus, len(ingresses))
 		}
@@ -226,7 +226,7 @@ func (r *Reconciler) VerifyWeight(desiredWeight int32, additionalDestinations ..
 		if albsCount == 0 || albsCount != 1 {
 			r.cfg.Status.ALBs = make([]v1alpha1.ALBStatus, 1)
 		}
-		return r.VerifyWeightPerIngress(desiredWeight, []string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress}, additionalDestinations...)
+		return r.VerifyWeightPerIngress(desiredWeight, []string{rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingress}, additionalDestinations...)
 	}
 }
 
@@ -244,11 +244,11 @@ func (r *Reconciler) VerifyWeightPerIngress(desiredWeight int32, ingresses []str
 		resourceIDToDest := map[string]v1alpha1.WeightDestination{}
 
 		stableService, canaryService := trafficrouting.GetStableAndCanaryServices(rollout, true)
-		canaryResourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), canaryService, rollout.Spec.Strategy.Canary.TrafficRouting.ALB.ServicePort)
-		stableResourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), stableService, rollout.Spec.Strategy.Canary.TrafficRouting.ALB.ServicePort)
+		canaryResourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), canaryService, rolloututil.GetTrafficRouting(rollout).ALB.ServicePort)
+		stableResourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), stableService, rolloututil.GetTrafficRouting(rollout).ALB.ServicePort)
 
 		for _, dest := range additionalDestinations {
-			resourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), dest.ServiceName, rollout.Spec.Strategy.Canary.TrafficRouting.ALB.ServicePort)
+			resourceID := aws.BuildTargetGroupResourceID(rollout.Namespace, ingress.GetName(), dest.ServiceName, rolloututil.GetTrafficRouting(rollout).ALB.ServicePort)
 			resourceIDToDest[resourceID] = dest
 		}
 
@@ -385,7 +385,7 @@ func getForwardActionString(r *v1alpha1.Rollout, port int32, desiredWeight int32
 		},
 	}
 
-	var stickinessConfig = r.Spec.Strategy.Canary.TrafficRouting.ALB.StickinessConfig
+	var stickinessConfig = rolloututil.GetTrafficRouting(r).ALB.StickinessConfig
 	if stickinessConfig != nil && stickinessConfig.Enabled {
 		// AWS API valid range
 		// https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_TargetGroupStickinessConfig.html
@@ -501,7 +501,7 @@ func getTrafficForwardActionString(r *v1alpha1.Rollout, port int32) (string, err
 		},
 	}
 
-	var stickinessConfig = r.Spec.Strategy.Canary.TrafficRouting.ALB.StickinessConfig
+	var stickinessConfig = rolloututil.GetTrafficRouting(r).ALB.StickinessConfig
 	if stickinessConfig != nil && stickinessConfig.Enabled {
 		// AWS API valid range
 		// https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_TargetGroupStickinessConfig.html
@@ -556,14 +556,14 @@ func (r *Reconciler) SetMirrorRoute(setMirrorRoute *v1alpha1.SetMirrorRoute) err
 }
 
 func (r *Reconciler) RemoveManagedRoutes() error {
-	if len(r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes) == 0 {
+	if len(rolloututil.GetTrafficRouting(r.cfg.Rollout).ManagedRoutes) == 0 {
 		return nil
 	}
 
-	if ingresses := r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses; ingresses != nil {
+	if ingresses := rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingresses; ingresses != nil {
 		return r.RemoveManagedRoutesPerIngress(ingresses)
 	} else {
-		return r.RemoveManagedRoutesPerIngress([]string{r.cfg.Rollout.Spec.Strategy.Canary.TrafficRouting.ALB.Ingress})
+		return r.RemoveManagedRoutesPerIngress([]string{rolloututil.GetTrafficRouting(r.cfg.Rollout).ALB.Ingress})
 	}
 }
 
@@ -580,7 +580,7 @@ func (r *Reconciler) RemoveManagedRoutesPerIngress(ingresses []string) error {
 
 		desiredAnnotations := ingress.DeepCopy().GetAnnotations()
 		var actionKeys []string
-		for _, managedRoute := range rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
+		for _, managedRoute := range rolloututil.GetTrafficRouting(rollout).ManagedRoutes {
 			actionKey := ingressutil.ALBHeaderBasedActionAnnotationKey(rollout, managedRoute.Name)
 			conditionKey := ingressutil.ALBHeaderBasedConditionAnnotationKey(rollout, managedRoute.Name)
 			delete(desiredAnnotations, actionKey)
@@ -594,7 +594,7 @@ func (r *Reconciler) RemoveManagedRoutesPerIngress(ingresses []string) error {
 
 		desiredIngress := ingressutil.NewIngressWithSpecAndAnnotations(ingress, desiredAnnotations)
 
-		for _, managedRoute := range rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
+		for _, managedRoute := range rolloututil.GetTrafficRouting(rollout).ManagedRoutes {
 			desiredIngress.RemovePathByServiceName(managedRoute.Name)
 		}
 
