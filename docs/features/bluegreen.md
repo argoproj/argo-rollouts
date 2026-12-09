@@ -205,11 +205,22 @@ the active Service's targets are healthy again.
 | Service | Check |
 |---|---|
 | Bound to a `TargetGroupBinding` (AWS Load Balancer Controller), controller run with `--aws-verify-target-group` | every endpoint registered and healthy in the target group (`DescribeTargetHealth`, same IAM policy as [target group verification](traffic-management/alb.md#zero-downtime-updates-with-aws-targetgroup-verification)) |
-| Bound to a `TargetGroupBinding`, without the flag | every pod carries the Load Balancer Controller readiness gate of the target group and it is True (label the namespace `elbv2.k8s.aws/pod-readiness-gate-inject=enabled`). Pods without the gate fall back to Ready plus the Ingress health check time, with a `ReadinessGateMissing` warning event |
+| Bound to a `TargetGroupBinding`, without the flag | every pod carries the Load Balancer Controller readiness gate of the target group and it is True (label the namespace `elbv2.k8s.aws/pod-readiness-gate-inject=enabled`). Pods without the gate fall back to Ready plus the Ingress health check time, with a `ReadinessGateMissing` warning event, unless the namespace enables gate injection: then they block the shift and idle pods are recreated (see below) |
 | No target group (in-cluster proxies) | the Service's endpoints are the Ready pods of the ReplicaSet it selects |
 
-Without `--aws-verify-target-group` no AWS API is called; the ALB router then cannot verify weights
-and the controller relies on `--traffic-routing-propagation-delay` after the Ingress was updated.
+Without `--aws-verify-target-group` no AWS API is called. With the `alb` router the controller then
+uses the AWS Load Balancer Controller's view instead (this needs `list` on `events` and `get` on
+`namespaces`, both in the default ClusterRole):
+
+- a weight change counts as applied once every Ingress has a `SuccessfullyReconciled` event newer
+  than the change (`FailedDeployModel`/`FailedBuildModel` means not applied), followed by
+  `--traffic-routing-propagation-delay` and a `TrafficWeightsNotVerifiedOnAWS` warning event;
+- in a namespace with readiness gate injection enabled, pods without the gate (the Load Balancer
+  Controller's webhook was unavailable when they were created) block the shift, and such pods of the
+  idle ping-pong Service are recreated so that they get the gate.
+
+Other routers that cannot verify weights rely on `--traffic-routing-propagation-delay` after the
+router applied the change.
 
 #### pingPong
 

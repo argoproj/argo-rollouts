@@ -409,6 +409,18 @@ message BlueGreenStatus {
   // traffic. Empty means ping.
   // +optional
   optional string activePingPong = 10;
+
+  // WeightsSetAt is when the controller last changed the weights. Internal; used without
+  // --aws-verify-target-group to tell whether the load balancer controller applied the change.
+  // +optional
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time weightsSetAt = 11;
+
+  // LoadBalancerReconcileBaseline records, per object the load balancer controller reconciles, its
+  // last "SuccessfullyReconciled" event before the last weight change. Internal; without
+  // --aws-verify-target-group a weight change counts as applied once that event changed.
+  // +optional
+  // +listType=atomic
+  repeated LoadBalancerReconcileMark loadBalancerReconcileBaseline = 12;
 }
 
 // BlueGreenStrategy defines parameters for Blue Green deployment
@@ -1036,6 +1048,24 @@ message KayentaThreshold {
   optional int64 pass = 1;
 
   optional int64 marginal = 2;
+}
+
+// LoadBalancerReconcileMark identifies the last "SuccessfullyReconciled" event of the AWS Load Balancer
+// Controller for an object (e.g. an Ingress).
+message LoadBalancerReconcileMark {
+  // Kind of the reconciled object, e.g. Ingress
+  optional string kind = 1;
+
+  // Name of the reconciled object
+  optional string name = 2;
+
+  // EventUID is the UID of the event; empty if there was none
+  // +optional
+  optional string eventUID = 3;
+
+  // Count is the event's count (or series count)
+  // +optional
+  optional int32 count = 4;
 }
 
 message MangedRoutes {

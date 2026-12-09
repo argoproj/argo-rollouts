@@ -644,6 +644,18 @@ export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1BlueGreenSt
      * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1BlueGreenStatus
      */
     activePingPong?: string;
+    /**
+     * 
+     * @type {K8sIoApimachineryPkgApisMetaV1Time}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1BlueGreenStatus
+     */
+    weightsSetAt?: K8sIoApimachineryPkgApisMetaV1Time;
+    /**
+     * 
+     * @type {Array<GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark>}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1BlueGreenStatus
+     */
+    loadBalancerReconcileBaseline?: Array<GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark>;
 }
 /**
  * 
@@ -1453,6 +1465,37 @@ export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaThre
      * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1KayentaThreshold
      */
     marginal?: string;
+}
+/**
+ * LoadBalancerReconcileMark identifies the last \"SuccessfullyReconciled\" event of the AWS Load Balancer Controller for an object (e.g. an Ingress).
+ * @export
+ * @interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark
+ */
+export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark {
+    /**
+     * 
+     * @type {string}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark
+     */
+    kind?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark
+     */
+    name?: string;
+    /**
+     * 
+     * @type {string}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark
+     */
+    eventUID?: string;
+    /**
+     * 
+     * @type {number}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1LoadBalancerReconcileMark
+     */
+    count?: number;
 }
 /**
  * 

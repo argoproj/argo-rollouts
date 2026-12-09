@@ -30632,6 +30632,50 @@
                         }
                     },
                     "type": "object"
+                },
+                "status": {
+                    "description": "RolloutStatus is the status for a Rollout resource",
+                    "properties": {
+                        "blueGreen": {
+                            "description": "BlueGreen describes the state of the bluegreen rollout",
+                            "properties": {
+                                "loadBalancerReconcileBaseline": {
+                                    "description": "LoadBalancerReconcileBaseline records, per object the load balancer controller reconciles, its\nlast \"SuccessfullyReconciled\" event before the last weight change. Internal; without\n--aws-verify-target-group a weight change counts as applied once that event changed.",
+                                    "items": {
+                                        "description": "LoadBalancerReconcileMark identifies the last \"SuccessfullyReconciled\" event of the AWS Load Balancer\nController for an object (e.g. an Ingress).",
+                                        "properties": {
+                                            "count": {
+                                                "description": "Count is the event's count (or series count)",
+                                                "format": "int32",
+                                                "type": "integer"
+                                            },
+                                            "eventUID": {
+                                                "description": "EventUID is the UID of the event; empty if there was none",
+                                                "type": "string"
+                                            },
+                                            "kind": {
+                                                "description": "Kind of the reconciled object, e.g. Ingress",
+                                                "type": "string"
+                                            },
+                                            "name": {
+                                                "description": "Name of the reconciled object",
+                                                "type": "string"
+                                            }
+                                        },
+                                        "required": [
+                                            "kind",
+                                            "name"
+                                        ],
+                                        "type": "object"
+                                    },
+                                    "type": "array",
+                                    "x-kubernetes-list-type": "atomic"
+                                }
+                            },
+                            "type": "object"
+                        }
+                    },
+                    "type": "object"
                 }
             },
             "x-kubernetes-group-version-kind": [

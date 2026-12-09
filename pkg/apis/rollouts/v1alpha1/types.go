@@ -1176,6 +1176,21 @@ func (d *RolloutDurationStatus) GetCompletionLogFields() map[string]interface{} 
 	}
 }
 
+// LoadBalancerReconcileMark identifies the last "SuccessfullyReconciled" event of the AWS Load Balancer
+// Controller for an object (e.g. an Ingress).
+type LoadBalancerReconcileMark struct {
+	// Kind of the reconciled object, e.g. Ingress
+	Kind string `json:"kind" protobuf:"bytes,1,opt,name=kind"`
+	// Name of the reconciled object
+	Name string `json:"name" protobuf:"bytes,2,opt,name=name"`
+	// EventUID is the UID of the event; empty if there was none
+	// +optional
+	EventUID string `json:"eventUID,omitempty" protobuf:"bytes,3,opt,name=eventUID"`
+	// Count is the event's count (or series count)
+	// +optional
+	Count int32 `json:"count,omitempty" protobuf:"varint,4,opt,name=count"`
+}
+
 // BlueGreenStatus status fields that only pertain to the blueGreen rollout
 type BlueGreenStatus struct {
 	// PreviewSelector indicates which replicas set the preview service is serving traffic to
@@ -1216,6 +1231,16 @@ type BlueGreenStatus struct {
 	// traffic. Empty means ping.
 	// +optional
 	ActivePingPong PingPongType `json:"activePingPong,omitempty" protobuf:"bytes,10,opt,name=activePingPong,casttype=PingPongType"`
+	// WeightsSetAt is when the controller last changed the weights. Internal; used without
+	// --aws-verify-target-group to tell whether the load balancer controller applied the change.
+	// +optional
+	WeightsSetAt *metav1.Time `json:"weightsSetAt,omitempty" protobuf:"bytes,11,opt,name=weightsSetAt"`
+	// LoadBalancerReconcileBaseline records, per object the load balancer controller reconciles, its
+	// last "SuccessfullyReconciled" event before the last weight change. Internal; without
+	// --aws-verify-target-group a weight change counts as applied once that event changed.
+	// +optional
+	// +listType=atomic
+	LoadBalancerReconcileBaseline []LoadBalancerReconcileMark `json:"loadBalancerReconcileBaseline,omitempty" protobuf:"bytes,12,rep,name=loadBalancerReconcileBaseline"`
 }
 
 // CanaryStatus status fields that only pertain to the canary rollout

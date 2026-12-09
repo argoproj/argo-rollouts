@@ -926,6 +926,17 @@
         "activePingPong": {
           "type": "string",
           "title": "ActivePingPong is the ping-pong service (spec.strategy.blueGreen.pingPong) that receives the\ntraffic. Empty means ping.\n+optional"
+        },
+        "weightsSetAt": {
+          "$ref": "#/definitions/k8s.io.apimachinery.pkg.apis.meta.v1.Time",
+          "title": "WeightsSetAt is when the controller last changed the weights. Internal; used without\n--aws-verify-target-group to tell whether the load balancer controller applied the change.\n+optional"
+        },
+        "loadBalancerReconcileBaseline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.LoadBalancerReconcileMark"
+          },
+          "title": "LoadBalancerReconcileBaseline records, per object the load balancer controller reconciles, its\nlast \"SuccessfullyReconciled\" event before the last weight change. Internal; without\n--aws-verify-target-group a weight change counts as applied once that event changed.\n+optional\n+listType=atomic"
         }
       },
       "title": "BlueGreenStatus status fields that only pertain to the blueGreen rollout"
@@ -1503,6 +1514,29 @@
           "format": "int64"
         }
       }
+    },
+    "github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.LoadBalancerReconcileMark": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "title": "Kind of the reconciled object, e.g. Ingress"
+        },
+        "name": {
+          "type": "string",
+          "title": "Name of the reconciled object"
+        },
+        "eventUID": {
+          "type": "string",
+          "title": "EventUID is the UID of the event; empty if there was none\n+optional"
+        },
+        "count": {
+          "type": "integer",
+          "format": "int32",
+          "title": "Count is the event's count (or series count)\n+optional"
+        }
+      },
+      "description": "LoadBalancerReconcileMark identifies the last \"SuccessfullyReconciled\" event of the AWS Load Balancer\nController for an object (e.g. an Ingress)."
     },
     "github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.MangedRoutes": {
       "type": "object",

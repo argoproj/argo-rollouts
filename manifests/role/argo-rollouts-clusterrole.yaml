@@ -144,6 +144,16 @@ rules:
   verbs:
   - create
 # event write needed for emitting events
+# namespaces get needed for blueGreen.trafficRouting with ALB without --aws-verify-target-group: the
+# controller checks the readiness gate injection label (elbv2.k8s.aws/pod-readiness-gate-inject)
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+# events list needed for blueGreen.trafficRouting with ALB without --aws-verify-target-group: the
+# controller reads the AWS Load Balancer Controller's Ingress events to confirm weight changes
 - apiGroups:
   - ""
   resources:
@@ -152,6 +162,7 @@ rules:
   - create
   - update
   - patch
+  - list
 # ingress patch needed for managing ingress annotations, create needed for nginx canary
 - apiGroups:
   - networking.k8s.io

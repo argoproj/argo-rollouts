@@ -194,6 +194,10 @@ type gateFixture struct {
 	f        *fixture
 	pods     func(hash string) []runtime.Object
 	ingAnnot map[string]string
+	events   []runtime.Object
+	// extra builds additional objects once the ReplicaSet hashes and pod labels are known
+	extra            func(rs1Hash, rs2Hash string, podLabels map[string]string) []runtime.Object
+	rs1Hash, rs2Hash string
 }
 
 func (b *gateFixture) context(t *testing.T) (*rolloutContext, *corev1.Service) {
@@ -204,6 +208,7 @@ func (b *gateFixture) context(t *testing.T) (*rolloutContext, *corev1.Service) {
 	rs1 := newReplicaSetWithStatus(r1, 3, 3)
 	rs2 := newReplicaSetWithStatus(r2, 3, 3)
 	rs2Hash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	b.rs1Hash, b.rs2Hash = rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey], rs2Hash
 	pong := newService("pong", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2Hash}, r2)
 	active := newService("active", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]}, r2)
 	ing := newIngress("ingress", nil, nil)
@@ -211,11 +216,16 @@ func (b *gateFixture) context(t *testing.T) (*rolloutContext, *corev1.Service) {
 
 	f := newFixture(t)
 	b.f = f
+	f.fakeTrafficRouting = nil // the real ALB reconciler (cannot verify without the flag)
 	f.rolloutLister = append(f.rolloutLister, r2)
 	f.objects = append(f.objects, r2, newTargetGroupBinding("pong"))
 	f.kubeobjects = append(f.kubeobjects, rs1, rs2, active, pong, ing)
 	if b.pods != nil {
 		f.kubeobjects = append(f.kubeobjects, b.pods(rs2Hash)...)
+	}
+	f.kubeobjects = append(f.kubeobjects, b.events...)
+	if b.extra != nil {
+		f.kubeobjects = append(f.kubeobjects, b.extra(b.rs1Hash, b.rs2Hash, r1.Spec.Selector.MatchLabels)...)
 	}
 	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
 	f.serviceLister = append(f.serviceLister, active, pong)

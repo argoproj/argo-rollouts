@@ -220,12 +220,6 @@ func (c *rolloutContext) serviceTargetsReadyViaGates(svc *corev1.Service, tgbs [
 	return true, "", nil
 }
 
-// holdForUngatedPods decides whether pods without the readiness gate block the traffic shift. They
-// don't: the caller falls back to a time-based wait.
-func (c *rolloutContext) holdForUngatedPods(_ *corev1.Service, _ string, _ []corev1.Pod) (bool, string) {
-	return false, ""
-}
-
 func podHasReadinessGate(pod *corev1.Pod, gate corev1.PodConditionType) bool {
 	for _, g := range pod.Spec.ReadinessGates {
 		if g.ConditionType == gate {

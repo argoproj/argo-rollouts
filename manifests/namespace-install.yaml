@@ -147,11 +147,18 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - namespaces
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
   - events
   verbs:
   - create
   - update
   - patch
+  - list
 - apiGroups:
   - networking.k8s.io
   - extensions

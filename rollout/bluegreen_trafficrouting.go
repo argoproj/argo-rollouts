@@ -276,21 +276,7 @@ func (c *rolloutContext) verifyBlueGreenWeight(reconcilers []trafficrouting.Traf
 		}
 		verified = ptr.To(true)
 	}
-	if verified == nil {
-		return c.blueGreenWeightAppliedUnverified(previewWeight)
-	}
-	return true, verified, nil
-}
-
-// blueGreenWeightAppliedUnverified decides whether a weight that no traffic router can verify was
-// applied: SetWeight succeeded.
-func (c *rolloutContext) blueGreenWeightAppliedUnverified(_ int32) (bool, *bool, error) {
-	return true, nil, nil
-}
-
-// beforeBlueGreenWeightChange runs before the weights are changed.
-func (c *rolloutContext) beforeBlueGreenWeightChange() error {
-	return nil
+	return c.blueGreenWeightAppliedUnverified(previewWeight, verified)
 }
 
 // blueGreenTrafficOnPreview reports whether the preview service may still receive traffic: its
@@ -343,9 +329,6 @@ func (c *rolloutContext) carryBlueGreenTrafficStatus() {
 	}
 	c.carryBlueGreenTrafficStatusExtra()
 }
-
-// carryBlueGreenTrafficStatusExtra carries status fields of optional traffic routing signals.
-func (c *rolloutContext) carryBlueGreenTrafficStatusExtra() {}
 
 // blueGreenPromotionInProgress returns true while an accepted promotion of the new ReplicaSet is
 // being carried out by the traffic routing switch (see PromotingPodTemplateHash).
