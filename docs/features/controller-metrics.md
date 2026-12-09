@@ -113,11 +113,13 @@ The native histogram settings used are:
 
 Native histograms are an opt-in feature on the Prometheus side. To start ingesting and querying the native histogram data exposed by the controller:
 
-1. Enable native histogram support in your Prometheus server. Check the [Prometheus feature flags documentation](https://prometheus.io/docs/prometheus/latest/feature_flags/) for the current flag name and minimum supported Prometheus version — both have changed across Prometheus releases, so don't rely on older blog posts or third-party guides for this.
-2. Make sure your scrape config uses a protocol that can carry native histograms (the Prometheus protobuf exposition format). The standard Kubernetes service discovery scrape config described above does not need to change beyond this.
+1. Enable native histogram support in your Prometheus server. Check the [Prometheus feature flags documentation](https://prometheus.io/docs/prometheus/latest/feature_flags/) for the current flag name and minimum supported Prometheus version — both have changed across Prometheus releases, so don't rely on older blog posts or third-party guides for this. Enabling the flag alone is not sufficient (as of Prometheus 3.9, it's a no-op by itself) — see the next step.
+2. Explicitly opt the relevant scrape job in: set `scrape_native_histograms: true` on it in your Prometheus scrape config. Using a protocol that can carry native histograms (the Prometheus protobuf exposition format) is necessary but not sufficient on its own.
 3. If you forward metrics via remote write, confirm your remote-write receiver and configuration also support native histograms — this is a separate capability from scraping.
 
 If you don't make any of these changes, nothing breaks: your Prometheus instance keeps scraping and storing only the classic histogram series, exactly as before this change, other than the bucket layout update described next.
+
+If your Prometheus instance already scrapes the controller (or other targets) with native histograms enabled, check whether `always_scrape_classic_histograms: true` is also set on that job. Without it, Prometheus can stop storing classic `_bucket`/`_sum`/`_count` samples for a target once native histogram data becomes available for it, which would silently break any existing classic-histogram queries or dashboards — including the example dashboard covered below — that depend on those series.
 
 ### Backward compatibility: classic bucket boundaries changed
 
@@ -129,7 +131,7 @@ Independent of native histograms, the classic bucket boundaries for these four m
 
 This is **not optional** — there is no flag to keep the old bucket layout. If you have dashboards, alerts, or recording rules that hardcode a bucket boundary (for example `le="0.15"`), they will silently stop matching after you upgrade. Search your alerting rules and dashboard queries for these metric names before upgrading, and update any hardcoded `le` values to the new boundaries.
 
-The wider bucket set also means each of these histograms now exposes 14 time series per label set (11 `_bucket` series including `+Inf`, plus `_sum` and `_count`) instead of 8. This applies whether or not you ingest native histograms, and is a modest increase in series cardinality to budget for.
+The wider bucket set also means each of these histograms now exposes 14 time series per label set (12 `_bucket` series — 11 finite boundaries plus `+Inf` — plus `_sum` and `_count`) instead of 8. This applies whether or not you ingest native histograms, and is a modest increase in series cardinality to budget for.
 
 !!! note
     No formal memory or storage benchmarks have been published for this change. If you need concrete numbers for capacity planning, compare your Prometheus `prometheus_tsdb_*` memory and storage metrics before and after upgrading rather than relying on an estimate here.
@@ -142,7 +144,7 @@ If you maintain custom dashboards or alerts, review any panel built on `rollout_
 
 ### Running both histogram types during a rolling upgrade
 
-Because the new bucket layout and native histogram emission are compiled into the controller binary, a rolling upgrade of the controller will briefly run a mix of old-bucket and new-bucket replicas. During that window, queries that aggregate across replicas (for example by summing `_bucket` series across pods) can produce misleading results, since the replicas don't agree on bucket boundaries. This resolves itself once the rollout completes and should only be visible for the duration of the controller upgrade itself.
+Because the new bucket layout and native histogram emission are compiled into the controller binary, a rolling upgrade of the controller will briefly run a mix of old-bucket and new-bucket replicas. During that window, queries that aggregate across replicas (for example by summing `_bucket` series across pods) can produce misleading results, since the replicas don't agree on bucket boundaries. This clears up once old samples age out of your query window, which can be longer than the upgrade itself — for example, a panel using `increase(...[10m])` can still show mixed-bucket artifacts for up to 10 minutes after the last old-bucket replica is gone.
 
 ## Available metrics for the controller itself
 
