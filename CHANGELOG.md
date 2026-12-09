@@ -1,4 +1,19 @@
 
+<a name="v1.11.0"></a>
+## [v1.11.0](https://github.com/argoproj/argo-rollouts/compare/v1.11.0-rc1...v1.11.0) (2026-12-08)
+
+### Ci
+
+* run the PR title check on pull_request, not pull_request_target (cherry-pick [#5252](https://github.com/argoproj/argo-rollouts/issues/5252) for 1.11) ([#5254](https://github.com/argoproj/argo-rollouts/issues/5254))
+
+### Fix
+
+* **controller:** patch ReplicaSet scale and ephemeral metadata instead of Update. Refs [#5227](https://github.com/argoproj/argo-rollouts/issues/5227) (cherry-pick [#5230](https://github.com/argoproj/argo-rollouts/issues/5230) for 1.11) ([#5276](https://github.com/argoproj/argo-rollouts/issues/5276))
+* **controller:** clear canary traffic weights after switching to blueGreen. Fixes [#4223](https://github.com/argoproj/argo-rollouts/issues/4223) (cherry-pick [#5189](https://github.com/argoproj/argo-rollouts/issues/5189) for 1.11) ([#5238](https://github.com/argoproj/argo-rollouts/issues/5238))
+* **controller:** honor self-service notification flag in event recorder. Fixes [#4865](https://github.com/argoproj/argo-rollouts/issues/4865) (cherry-pick [#4920](https://github.com/argoproj/argo-rollouts/issues/4920) for 1.11) ([#5220](https://github.com/argoproj/argo-rollouts/issues/5220))
+* **deps:** bump indirect golang.org/x/net and otel/trace for CVE fixes. Fixes [#5249](https://github.com/argoproj/argo-rollouts/issues/5249) (cherry-pick [#5257](https://github.com/argoproj/argo-rollouts/issues/5257) for 1.11) ([#5268](https://github.com/argoproj/argo-rollouts/issues/5268))
+
+
 <a name="v1.11.0-rc1"></a>
 ## [v1.11.0-rc1](https://github.com/argoproj/argo-rollouts/compare/v1.10.2...v1.11.0-rc1) (2026-11-04)
 
