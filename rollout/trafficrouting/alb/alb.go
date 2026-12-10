@@ -114,7 +114,7 @@ func (r *Reconciler) SetWeightPerIngress(desiredWeight int32, ingresses []string
 		}
 		if !modified {
 			r.log.Info("no changes to the ALB Ingress")
-			return nil
+			continue
 		}
 		r.log.WithField("patch", string(patch)).Debug("applying ALB Ingress patch")
 		r.log.WithField("desiredWeight", desiredWeight).Info("updating ALB Ingress")

@@ -348,6 +348,39 @@ func TestNoChangesMultiIngress(t *testing.T) {
 	assert.Len(t, client.Actions(), 0)
 }
 
+// TestSetWeightContinuesPastUnchangedIngressMultiIngress covers a retry after the first ingress was
+// already updated: it needs no change, and the ingresses after it must still be updated.
+func TestSetWeightContinuesPastUnchangedIngressMultiIngress(t *testing.T) {
+	ro := fakeRolloutWithMultiIngress(STABLE_SVC, CANARY_SVC, nil, []string{"ingress", "multi-ingress"}, 443)
+	i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+	mi := ingress("multi-ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 25, ro.Name, false)
+	client := fake.NewSimpleClientset(i, mi)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(i)
+	k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(mi)
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	require.NoError(t, err)
+	r, err := NewReconciler(ReconcilerConfig{
+		Rollout:        ro,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+		IngressWrapper: ingressWrapper,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, r.SetWeight(0))
+
+	require.Len(t, client.Actions(), 1)
+	patch, ok := client.Actions()[0].(k8stesting.PatchAction)
+	require.True(t, ok, "expected a patch, got %s", client.Actions()[0].GetVerb())
+	assert.Equal(t, "multi-ingress", patch.GetName())
+	updated, err := client.NetworkingV1().Ingresses(mi.Namespace).Get(context.Background(), mi.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingress("multi-ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false).Annotations[albActionAnnotation(STABLE_SVC)],
+		updated.Annotations[albActionAnnotation(STABLE_SVC)])
+}
+
 func TestErrorOnInvalidManagedBy(t *testing.T) {
 	ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
 	i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 5, ro.Name, false)
