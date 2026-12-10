@@ -141,11 +141,12 @@ func (p *Provider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1alph
 	}
 
 	response, err := p.client.Post(jobURL, "application/json", bytes.NewBuffer(jobPayLoad))
-	if err != nil || response.Body == nil || response.StatusCode != 200 {
-		if err == nil {
-			err = errors.New("Invalid Response")
-		}
+	if err != nil {
 		return metricutil.MarkMeasurementError(newMeasurement, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return metricutil.MarkMeasurementError(newMeasurement, errors.New("Invalid Response"))
 	}
 
 	data, err := io.ReadAll(response.Body)
@@ -179,11 +180,12 @@ func (p *Provider) Resume(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric, mea
 	scoreURL := fmt.Sprintf(scoreURLFormat, metric.Provider.Kayenta.Address, measurement.Metadata["canaryExecutionId"])
 
 	response, err := p.client.Get(scoreURL)
-	if err != nil || response.Body == nil || response.StatusCode != 200 {
-		if err == nil {
-			err = errors.New("Invalid Response")
-		}
+	if err != nil {
 		return metricutil.MarkMeasurementError(measurement, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return metricutil.MarkMeasurementError(measurement, errors.New("Invalid Response"))
 	}
 
 	data, err := io.ReadAll(response.Body)
