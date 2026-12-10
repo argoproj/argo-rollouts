@@ -252,6 +252,19 @@ spec:
       # scaled down. Defaults to nil
       scaleDownDelayRevisionLimit: 2
 
+      # The percentage or number of replica pods within the applications ReplicaSet
+      # that must be available before a setWeight or setCanaryScale step completes and before the rollout
+      # is fully promoted. Useful if your application configured an HPA to help handle different loads of
+      # traffic, but you still want quick promotions.
+      # Defaults to 100% if replicaProgressThreshold is not specified.
+      # The 'type' field should be either "Percent" | "Pods"
+      # Current percentage that is checked against the input percent value is calculated by the following:
+      # CURRENT PERCENTAGE = available replicas / desired replicas for the current step
+      # +optional
+      replicaProgressThreshold:
+        type: Percent
+        value: 90
+
       # Background analysis to run during a rollout update. Skipped upon
       # initial deploy of a rollout. +optional
       analysis:
@@ -306,19 +319,6 @@ spec:
         - setCanaryScale:
             matchTrafficWeight: true
 
-        # The percentage or number of replica pods within the applications ReplicaSet
-        # that are available and ready when a rollout is ready to be promoted. Useful if your application
-        # configured an HPA to help handle different loads of traffic, but you still want quick promotions.
-        # Defaults to 100% if replicaProgressThreshold is not specified.
-        # The 'type' field should be either "Percent" | "Pod"
-        # Current percentage that is checked against the input percent value is calculated by the following:
-        # CURRENT PERCENTAGE = available replicas / desired replicas for the current step
-        # +optional
-        - replicaProgressThreshold:
-            type: Percent
-            value: 90
-
-
         # executes the configured plugin by name with the provided configuration
         - plugin:
             name: example
@@ -332,7 +332,7 @@ spec:
         - setHeaderRoute:
             # Name of the route that will be created by argo rollouts this must also be configured
             # in spec.strategy.canary.trafficRouting.managedRoutes
-            name: 'header-route-1'
+            name: set-header
             # The matching rules for the header route, if this is missing it acts as a removal of the route.
             match:
               # headerName The name of the header to apply the match rules to.
@@ -354,7 +354,7 @@ spec:
         - setMirrorRoute:
             # Name of the route that will be created by argo rollouts this must also be configured
             # in spec.strategy.canary.trafficRouting.managedRoutes
-            name: 'header-route-1'
+            name: mirror-route
             # The percentage of the matched traffic to mirror to the canary
             percentage: 100
             # The matching rules for the header route, if this is missing it acts as a removal of the route.
@@ -484,11 +484,11 @@ spec:
 status:
   pauseConditions:
     - reason: StepPause
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
     - reason: BlueGreenPause
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
     - reason: AnalysisRunInconclusive
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
 ```
 
 ## Examples
