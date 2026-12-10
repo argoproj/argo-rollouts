@@ -53,6 +53,7 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | `rollout_phase`                         | [**DEPRECATED - use rollout_info**] Information on the state of the rollout.                                |
 | `rollout_reconcile`                     | Rollout reconciliation performance.                                                                         |
 | `rollout_reconcile_error`               | Error occurring during the rollout.                                                                         |
+| `notification_send`                     | Performance of notification delivery triggered during rollout/analysis/experiment reconciliation.           |
 | `rollout_duration_seconds`              | Total wall-clock time for a rollout from start to completion/abort/supersede (histogram with status label). |
 | `rollout_progression_duration_seconds`  | Active progression time for a rollout, excluding manual pause time (histogram with status label).           |
 | `rollout_manual_pause_duration_seconds` | Time spent in manual pause waiting for human intervention (histogram with status label).                    |
@@ -97,6 +98,53 @@ The `phase` label of `rolloutplugin_info` is one of:
 The RolloutPlugin controller is built on [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime),
 so the controller also publishes its `controller_runtime_*` metrics, such as `controller_runtime_reconcile_total` and
 `controller_runtime_reconcile_time_seconds`, with the label `controller="rolloutplugin"`.
+
+## Native Histograms for Reconcile Metrics
+
+Starting from this release, the `rollout_reconcile`, `experiment_reconcile`, `analysis_run_reconcile`, and `notification_send` histograms record both classic ("conventional") buckets and [native histogram](https://prometheus.io/docs/specs/native_histograms/) data on every observation. There is no controller flag to turn this on or off — both representations are always emitted; which one your Prometheus server actually stores and queries depends entirely on your Prometheus configuration.
+
+The native histogram settings used are:
+
+- **Bucket factor**: `1.1`
+- **Max buckets**: `100`
+- **Min reset duration**: `1h`
+
+### Enabling native histogram ingestion
+
+Native histograms are an opt-in feature on the Prometheus side. To start ingesting and querying the native histogram data exposed by the controller:
+
+1. Enable native histogram support in your Prometheus server. Check the [Prometheus feature flags documentation](https://prometheus.io/docs/prometheus/latest/feature_flags/) for the current flag name and minimum supported Prometheus version — both have changed across Prometheus releases, so don't rely on older blog posts or third-party guides for this. Enabling the flag alone is not sufficient (as of Prometheus 3.9, it's a no-op by itself) — see the next step.
+2. Explicitly opt the relevant scrape job in (Prometheus v3.8 and later): set `scrape_native_histograms: true` on it in your Prometheus scrape config. On Prometheus v2.40 through v3.7, enable native histograms with `--enable-feature=native-histograms` instead. Using a protocol that can carry native histograms (the Prometheus protobuf exposition format) is necessary but not sufficient on its own.
+3. If you forward metrics via remote write, confirm your remote-write receiver and configuration also support native histograms — this is a separate capability from scraping.
+
+If you don't make any of these changes, nothing breaks: your Prometheus instance keeps scraping and storing only the classic histogram series, exactly as before this change, other than the bucket layout update described next.
+
+If your Prometheus instance already scrapes the controller (or other targets) with native histograms enabled, check whether `always_scrape_classic_histograms: true` (Prometheus 3.0 and later) or `scrape_classic_histograms: true` (Prometheus 2.45 through 2.x — not available in 2.40–2.44) is also set on that job. Without it, Prometheus can stop storing classic `_bucket`/`_sum`/`_count` samples for a target once native histogram data becomes available for it, which would silently break any existing classic-histogram queries or dashboards — including the example dashboard covered below — that depend on those series.
+
+### Backward compatibility: classic bucket boundaries changed
+
+Independent of native histograms, the classic bucket boundaries for these four metrics changed as part of this release:
+
+| | Before | After |
+| --- | --- | --- |
+| Buckets (seconds) | `0.01, 0.15, 0.25, 0.5, 1, +Inf` | `0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, +Inf` |
+
+This is **not optional** — there is no flag to keep the old bucket layout. If you have dashboards, alerts, or recording rules that hardcode a bucket boundary (for example `le="0.15"`), they will silently stop matching after you upgrade. Search your alerting rules and dashboard queries for these metric names before upgrading, and update any hardcoded `le` values to the new boundaries.
+
+The wider bucket set also means each of these histograms now exposes 14 time series per label set (12 `_bucket` series — 11 finite boundaries plus `+Inf` — plus `_sum` and `_count`) instead of 8. This applies whether or not you ingest native histograms, and is a modest increase in series cardinality to budget for.
+
+!!! note
+    No formal memory or storage benchmarks have been published for this change. If you need concrete numbers for capacity planning, compare your Prometheus `prometheus_tsdb_*` memory and storage metrics before and after upgrading rather than relying on an estimate here.
+
+### Compatibility with existing dashboards
+
+The [example Grafana dashboard](https://github.com/argoproj/argo-rollouts/blob/master/examples/dashboard.json) aggregates these histograms by `le` without hardcoding specific bucket boundaries, so its panels should continue to render after upgrading. The shape of any heatmap or percentile panel will change, though, since the underlying bucket edges moved — don't be surprised if a panel that used to be smooth looks coarser or shifts, especially right after upgrading while old and new bucket layouts are both present in your retention window.
+
+If you maintain custom dashboards or alerts, review any panel built on `rollout_reconcile`, `experiment_reconcile`, `analysis_run_reconcile`, or `notification_send` the same way you would for the hardcoded-boundary case above.
+
+### Running both histogram types during a rolling upgrade
+
+Because the new bucket layout and native histogram emission are compiled into the controller binary, a rolling upgrade of the controller will briefly run a mix of old-bucket and new-bucket replicas. During that window, queries that aggregate across replicas (for example by summing `_bucket` series across pods) can produce misleading results, since the replicas don't agree on bucket boundaries. This clears up once old samples age out of your query window, which can be longer than the upgrade itself — for example, a panel using `increase(...[10m])` can still show mixed-bucket artifacts for up to 10 minutes after the last old-bucket replica is gone.
 
 ## Available metrics for the controller itself
 
