@@ -346,6 +346,38 @@ func TestPingPongServiceReuseReleasesUnusedCapacity(t *testing.T) {
 	}
 }
 
+// TestPingPongServiceReuseCancelsSupersededExperiments checks that the hold does not keep an
+// experiment of an earlier revision running: the hold stops the pipeline before the experiments
+// stage, which is where superseded experiments are otherwise canceled.
+func TestPingPongServiceReuseCancelsSupersededExperiments(t *testing.T) {
+	f, ro, _, _ := newPingPongReuseFixture(t)
+	router := newUnmockedFakeTrafficRoutingReconciler()
+	f.fakeTrafficRouting = router
+	router.On("RemoveManagedRoutes").Return(nil)
+	router.On("SetWeight", int32(0)).Return(nil)
+	router.On("VerifyWeight", int32(0)).Return(ptr.To(false), nil)
+	superseded := &v1alpha1.Experiment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "superseded",
+			Namespace:       ro.Namespace,
+			UID:             "superseded-uid",
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ro, controllerKind)},
+		},
+		Status: v1alpha1.ExperimentStatus{Phase: v1alpha1.AnalysisPhaseRunning},
+	}
+	f.experimentLister = append(f.experimentLister, superseded)
+	f.objects = append(f.objects, superseded)
+	ctrl, _, _ := f.newController(noResyncPeriodFunc)
+	roCtx, err := ctrl.newRolloutContext(ro)
+	require.NoError(t, err)
+	require.NoError(t, roCtx.rolloutCanary())
+	require.True(t, roCtx.pingPongServicePending, "the service switch must still be held")
+
+	got, err := f.client.ArgoprojV1alpha1().Experiments(ro.Namespace).Get(context.Background(), superseded.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, got.Spec.Terminate, "a superseded experiment must be canceled while the service switch is held")
+}
+
 func TestPingPongServiceReuseCannotBeBypassedByScaling(t *testing.T) {
 	f, ro, canaryService, rss := newPingPongReuseFixture(t)
 	ro.Spec.Replicas = ptr.To[int32](20)

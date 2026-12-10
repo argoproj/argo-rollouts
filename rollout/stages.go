@@ -163,6 +163,8 @@ func canaryStagePingPongService(c *rolloutContext) stageResult {
 		}
 		return stageResult{outcome: stageContinue}
 	}
+	// The hold skips the experiments stage, which is where superseded experiments are canceled.
+	cancelErr := c.cancelExperiments(c.otherExs)
 	var cleanupErr error
 	if c.haltProgress() == "" {
 		// Free capacity for stable pods without touching replicas still selected by a service.
@@ -171,7 +173,7 @@ func canaryStagePingPongService(c *rolloutContext) stageResult {
 		})
 		_, cleanupErr = c.scaleDownOldReplicaSetsForCanary(unreferencedRSs)
 	}
-	if err = errors.Join(err, cleanupErr); err != nil {
+	if err = errors.Join(err, cancelErr, cleanupErr); err != nil {
 		// stageStop drops the stage error, so sync status here and return both.
 		return stageResult{outcome: stageStopNoStatus, err: errors.Join(err, c.syncRolloutStatusCanary())}
 	}
