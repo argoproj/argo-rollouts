@@ -484,11 +484,11 @@ spec:
 status:
   pauseConditions:
     - reason: StepPause
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
     - reason: BlueGreenPause
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
     - reason: AnalysisRunInconclusive
-      startTime: 2019-10-00T1234
+      startTime: "2019-10-01T12:34:00Z"
 ```
 
 ## Examples
