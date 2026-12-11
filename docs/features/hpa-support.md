@@ -2,7 +2,7 @@
 Argo Rollouts supports autoscaling using the standard Kubernetes Horizontal Pod Autoscaler (HPA) to manage the number of pods during a progressive rollout based on application load.
 
 ## HPA Support in Argo Rollouts
-Argo Rollout works with the Horizontal Pod Autoscaler (HPA) through `autoscaling/v2beta` or higher and the stable `autoscaling/v2` APIs (available in Kubernetes 1.23+). These APIs provide the functionality for the HPA to target and scale custom resources, including the Argo Rollout object.
+Argo Rollout works with the Horizontal Pod Autoscaler (HPA) through the stable `autoscaling/v2` API (available in Kubernetes 1.23+). The older `autoscaling/v2beta1` and `autoscaling/v2beta2` APIs were removed in Kubernetes 1.25 and 1.26. These APIs provide the functionality for the HPA to target and scale custom resources, including the Argo Rollout object.
 
 ## How HPA Works with Argo Rollouts
 
@@ -172,16 +172,16 @@ strategy:
     - setWeight: 100
     - pause: {}
 ```
-**Note:** If the rollout is aborted and rolled back, the stable pods will need to be scaled back up manually.
+**Note:** If the rollout is aborted, the controller sets the canary weight back to 0 and scales the stable ReplicaSet back up to `spec.replicas` (the value the HPA last set) while it scales the canary down. No manual scaling is needed. The pace is limited by `maxSurge` and `maxUnavailable`, the same as during the update.
 
 ## Canary with Traffic Manager
-When using a traffic manager (e.g., Traefik, Istio, Ingress etc), the responsibility for traffic splitting shifts from Argo Rollouts to the traffic manager. Instead of adjusting pod counts, the Rollouts controller updates the traffic manager’s configuration at each `setWeight` step, specifying what percentage of traffic should go to the new canary version.
+When using a traffic manager (e.g., Traefik, Istio, Ingress etc), the responsibility for traffic splitting shifts from Argo Rollouts to the traffic manager. Instead of relying on pod counts to split traffic, the Rollouts controller updates the traffic manager’s configuration at each `setWeight` step, specifying what percentage of traffic should go to the new canary version.
 
 At each `setWeight` step, the controller edits the traffic manager’s custom configuration resource (e.g., a `TraefikService` for Traefik or a `VirtualService` for Istio) to update the `weight` field. The traffic manager detects this configuration change and immediately begins routing the specified percentage of traffic to the canary service, while the remaining traffic continues flowing to the stable service. 
 
 For example, `setWeight: 20` results in 20% of traffic going to the canary and 80% to the stable version, no matter how many pods are running for each version.
 
-The key difference from the default behavior (without a traffic manager) is that Argo Rollouts would achieve a 20% traffic shift by adjusting pod counts to a 20/80 ratio. With a traffic manager, traffic is split independently of pod counts. To manage both traffic distribution and pod counts, see the next section.
+The key difference from the default behavior (without a traffic manager) is that the stable ReplicaSet is not scaled down. By default it stays at `spec.replicas`, the value the HPA sets, for the whole update, and the canary ReplicaSet is scaled up on top of it to match the traffic weight. With `spec.replicas: 10` and `setWeight: 20`, that is 10 stable pods and 2 canary pods. To scale the stable ReplicaSet down as traffic moves to the canary, set `dynamicStableScale: true` (see [Dynamic Stable Scale](canary/index.md#dynamic-stable-scale-with-traffic-routing)). To pin the canary pod count instead, see the next section.
 
 **Warning: Lack of Scaling Isolation**<br>
 Using a single HPA for both stable and canary pods has a drawback: scaling isn’t decoupled between the stable and canary versions. If the canary has a performance issue (e.g. a memory leak or CPU spike), the HPA will see a high average metric across all pods and scale up the entire application. This means the stable version also gets scaled up due to a problem in the canary. Therefore, it is crucial to develop the applications free of memory leaks and performance issues for smooth canary releases.
@@ -242,9 +242,10 @@ strategy:
     - pause: {}
 ```
 ## Decoupling Canary with Traffic Manager (`setCanaryScale`)
-The `setCanaryScale` field decouples canary scaling from the HPA by pinning the canary ReplicaSet to a fixed number of pods at each rollout step. The HPA continues to manage the total replica count, while the Rollout controller ensures the canary pods number remains fixed, so the HPA scaling is applied only to the stable pods by calculating the number of stable pods as:
+The `setCanaryScale` field decouples canary scaling from the HPA by pinning the canary ReplicaSet to a fixed number of pods at each rollout step. The HPA continues to manage `spec.replicas`, while the Rollout controller keeps the canary pod count fixed. Without `dynamicStableScale`, the stable ReplicaSet stays at `spec.replicas`, so HPA scaling changes only the stable pods and the pinned canary pods run in addition to them:
 ```
-stable_replicas = HPA_total_desired_replicas - pinned_canary_replicas
+stable_replicas = HPA_desired_replicas   (spec.replicas)
+canary_replicas = setCanaryScale.replicas
 ```
 The Rollout controller ensures the stable ReplicaSet scales dynamically with the HPA based on metrics, while the canary ReplicaSet runs with a fixed number of pods and receives traffic according to `setWeight`. It prevents the canary from consuming excessive resources or triggering unnecessary scaling of the stable environment due to faulty canary behavior during tests.
 
@@ -288,6 +289,6 @@ strategy:
 1. Choose the right strategy: use standard Blue/Green for simple deployments, add `previewReplicaCount` for cost optimization, and consider canary with `setCanaryScale` for maximum control and isolation.
 2. Monitor both versions during deployments: make sure your monitoring covers both stable and canary/preview versions to detect any performance anomalies early.
 3. Set appropriate HPA thresholds: configure your HPA min/max replicas and target metrics to align with your application’s specific performance characteristics.
-4. Test rollback scenarios: in some canary scenarios, manual scaling back is required
+4. Test rollback scenarios: without a traffic manager, the stable ReplicaSet scales back up after an abort only as fast as `maxSurge` and `maxUnavailable` allow
 5. Implement proper resource requests and limits: set appropriate resource requests and limits on your pods to help the HPA make accurate scaling decisions.
 6. Use traffic managers for controlled deployments rather than relying on pod ratios alone.
