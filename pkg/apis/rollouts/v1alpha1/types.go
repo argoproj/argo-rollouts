@@ -1347,6 +1347,9 @@ type RolloutCondition struct {
 	Reason string `json:"reason" protobuf:"bytes,5,opt,name=reason"`
 	// A human readable message indicating details about the transition.
 	Message string `json:"message" protobuf:"bytes,6,opt,name=message"`
+	// The rollout metadata.generation that the condition was last evaluated against. It is updated even
+	// when the rest of the condition does not change.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty" protobuf:"varint,7,opt,name=observedGeneration"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

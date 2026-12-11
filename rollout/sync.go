@@ -104,6 +104,7 @@ func (c *rolloutContext) syncReplicaSetRevision() (*appsv1.ReplicaSet, error) {
 	if cond == nil {
 		msg := fmt.Sprintf(conditions.FoundNewRSMessage, rsCopy.Name)
 		condition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionTrue, conditions.FoundNewRSReason, msg)
+		condition.ObservedGeneration = c.rollout.Generation
 		conditions.SetRolloutCondition(&c.rollout.Status, *condition)
 		updatedRollout, err := c.argoprojclientset.ArgoprojV1alpha1().Rollouts(c.rollout.Namespace).UpdateStatus(ctx, c.rollout, metav1.UpdateOptions{})
 		if err != nil {
@@ -256,6 +257,7 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 
 		msg := fmt.Sprintf(conditions.NewReplicaSetMessage, createdRS.Name)
 		condition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionTrue, conditions.NewReplicaSetReason, msg)
+		condition.ObservedGeneration = c.rollout.Generation
 		conditions.SetRolloutCondition(&c.rollout.Status, *condition)
 		updatedRollout, err := c.argoprojclientset.ArgoprojV1alpha1().Rollouts(c.rollout.Namespace).UpdateStatus(ctx, c.rollout, metav1.UpdateOptions{})
 		if err != nil {
@@ -780,16 +782,29 @@ func (c *rolloutContext) checkPausedConditions() error {
 	// For instance, the reconciliation should use c.rollout.Status.Abort or c.spec.paused rather than the
 	// conditions to determine what to do during the reconciliation, then update the conditions.
 
+	updatedConditions := c.pausedConditionUpdates(&c.rollout.Status)
+	if len(updatedConditions) == 0 {
+		return nil
+	}
+
+	newStatus := c.rollout.Status.DeepCopy()
+	err := c.patchCondition(c.rollout, newStatus, updatedConditions...)
+	return err
+}
+
+// pausedConditionUpdates returns the Progressing and Paused conditions that checkPausedConditions has to set
+// because the existing ones do not match the pause and abort state of the given status.
+func (c *rolloutContext) pausedConditionUpdates(status *v1alpha1.RolloutStatus) []*v1alpha1.RolloutCondition {
 	// Progressing condition
-	progCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutProgressing)
+	progCond := conditions.GetRolloutCondition(*status, v1alpha1.RolloutProgressing)
 	progCondPaused := progCond != nil && progCond.Reason == conditions.RolloutPausedReason
 
-	isPaused := len(c.rollout.Status.PauseConditions) > 0 || c.rollout.Spec.Paused
+	isPaused := len(status.PauseConditions) > 0 || c.rollout.Spec.Paused
 	abortCondExists := progCond != nil && progCond.Reason == conditions.RolloutAbortedReason
 
 	var updatedConditions []*v1alpha1.RolloutCondition
 
-	if (isPaused != progCondPaused) && !abortCondExists && !conditions.RolloutCompleted(&c.rollout.Status) {
+	if (isPaused != progCondPaused) && !abortCondExists && !conditions.RolloutCompleted(status) {
 		if isPaused {
 			updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
 		} else {
@@ -797,11 +812,11 @@ func (c *rolloutContext) checkPausedConditions() error {
 		}
 	}
 
-	if !c.rollout.Status.Abort && abortCondExists {
+	if !status.Abort && abortCondExists {
 		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionUnknown, conditions.RolloutRetryReason, conditions.RolloutRetryMessage))
 	}
 
-	pauseCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutPaused)
+	pauseCond := conditions.GetRolloutCondition(*status, v1alpha1.RolloutPaused)
 	pausedCondTrue := pauseCond != nil && pauseCond.Status == corev1.ConditionTrue
 
 	if (isPaused != pausedCondTrue) && !abortCondExists {
@@ -812,18 +827,13 @@ func (c *rolloutContext) checkPausedConditions() error {
 		updatedConditions = append(updatedConditions, conditions.NewRolloutCondition(v1alpha1.RolloutPaused, condStatus, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
 	}
 
-	if len(updatedConditions) == 0 {
-		return nil
-	}
-
-	newStatus := c.rollout.Status.DeepCopy()
-	err := c.patchCondition(c.rollout, newStatus, updatedConditions...)
-	return err
+	return updatedConditions
 }
 
 func (c *rolloutContext) patchCondition(r *v1alpha1.Rollout, newStatus *v1alpha1.RolloutStatus, conditionList ...*v1alpha1.RolloutCondition) error {
 	ctx := context.TODO()
 	for _, condition := range conditionList {
+		condition.ObservedGeneration = c.rollout.Generation
 		conditions.SetRolloutCondition(newStatus, *condition)
 	}
 
@@ -1060,6 +1070,26 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 	}
 }
 
+// setConditionsObservedGeneration records the rollout's generation on every condition evaluated by this
+// reconciliation, whether or not the condition changed. Conditions that checkPausedConditions still has to
+// update in the next reconciliation do not reflect the generation yet, so they keep the one they had.
+func (c *rolloutContext) setConditionsObservedGeneration(newStatus *v1alpha1.RolloutStatus) {
+	pending := map[v1alpha1.RolloutConditionType]bool{}
+	for _, cond := range c.pausedConditionUpdates(newStatus) {
+		pending[cond.Type] = true
+	}
+	for _, cond := range newStatus.Conditions {
+		generation := c.rollout.Generation
+		if pending[cond.Type] {
+			generation = 0
+			if prevCond := conditions.GetRolloutCondition(c.rollout.Status, cond.Type); prevCond != nil {
+				generation = prevCond.ObservedGeneration
+			}
+		}
+		conditions.SetRolloutConditionObservedGeneration(newStatus, cond.Type, generation)
+	}
+}
+
 // persistRolloutStatus persists updates to rollout status. If no changes were made, it is a no-op
 func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus) error {
 	ctx := context.TODO()
@@ -1086,6 +1116,7 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
 
 	// After that, calculate the rollout conditions, which requires the abort/pause fields to be evaluated
 	c.calculateRolloutConditions(newStatus)
+	c.setConditionsObservedGeneration(newStatus)
 
 	// Calculate the phase. This requires the conditions to be calculated first
 	newStatus.Phase, newStatus.Message = rolloututil.CalculateRolloutPhase(c.rollout.Spec, *newStatus)

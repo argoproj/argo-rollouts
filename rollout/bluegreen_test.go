@@ -410,7 +410,7 @@ func TestBlueGreenHandlePause(t *testing.T) {
 			}
 		}`
 		addedConditions := generateConditionsPatchWithPause(true, conditions.RolloutPausedReason, rs2, true, "", true, false)
-		assert.JSONEq(t, cleanPatch(fmt.Sprintf(expectedPatch, addedConditions)), patch)
+		assert.JSONEq(t, setConditionsObservedGeneration(fmt.Sprintf(expectedPatch, addedConditions), r2.Generation), patch)
 	})
 
 	t.Run("NoActionsAfterPausing", func(t *testing.T) {
@@ -877,7 +877,7 @@ func TestBlueGreenHandlePause(t *testing.T) {
 				}
 			}
 		}`
-		assert.JSONEq(t, cleanPatch(fmt.Sprintf(expectedUnpausePatch, unpauseConditions, pausedDuration)), unpausePatch)
+		assert.JSONEq(t, setConditionsObservedGeneration(fmt.Sprintf(expectedUnpausePatch, unpauseConditions, pausedDuration), r2.Generation), unpausePatch)
 
 		// By the second reconciliation the rollout has fully promoted to the new ReplicaSet
 		// and become healthy. observedGeneration was already persisted in the unpause patch.
@@ -905,7 +905,7 @@ func TestBlueGreenHandlePause(t *testing.T) {
 		}`
 		now := timeutil.MetaNow().UTC().Format(time.RFC3339)
 		newSelector := metav1.FormatLabelSelector(rs2.Spec.Selector)
-		expectedPatch := cleanPatch(fmt.Sprintf(expectedPatchWithoutSubs, rs2PodHash, rs2PodHash, generatedConditions, newSelector, now))
+		expectedPatch := setConditionsObservedGeneration(fmt.Sprintf(expectedPatchWithoutSubs, rs2PodHash, rs2PodHash, generatedConditions, newSelector, now), r2.Generation)
 		rolloutPatch := f.getPatchedRollout(patchRolloutIndex)
 		assert.Equal(t, expectedPatch, rolloutPatch)
 	})
@@ -1344,7 +1344,7 @@ func TestBlueGreenRolloutCompleted(t *testing.T) {
 		}
 	}`, newConditions)
 	patch := f.getPatchedRollout(patchIndex)
-	assert.Equal(t, cleanPatch(expectedPatch), patch)
+	assert.Equal(t, setConditionsObservedGeneration(expectedPatch, r2.Generation), patch)
 }
 
 func TestBlueGreenRolloutCompletedFalse(t *testing.T) {

@@ -1279,3 +1279,111 @@ func TestReplicaSetScalePatch(t *testing.T) {
 		})
 	}
 }
+
+// TestPersistRolloutStatusConditionsObservedGeneration verifies that a reconciliation records the current
+// generation on the conditions, including the ones that do not change otherwise
+func TestPersistRolloutStatusConditionsObservedGeneration(t *testing.T) {
+	newCtx := func(r *v1alpha1.Rollout, clientset *fake.Clientset) *rolloutContext {
+		return &rolloutContext{
+			rollout: r,
+			log:     logutil.WithRollout(r),
+			reconcilerBase: reconcilerBase{
+				argoprojclientset: clientset,
+				recorder:          record.NewFakeEventRecorder(),
+				metricsServer:     newFakeMetricsRecorder(t),
+			},
+			pauseContext: &pauseContext{rollout: r},
+		}
+	}
+	// newStaleRollout returns a rollout whose conditions were all evaluated against the previous generation
+	newStaleRollout := func() *v1alpha1.Rollout {
+		r := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(1), intstr.FromInt(0))
+		r.Status.CurrentPodHash = "abc123"
+		r.Status.StableRS = "def456"
+		progressing, _ := newProgressingCondition(conditions.ReplicaSetUpdatedReason, r, "")
+		available, _ := newAvailableCondition(false)
+		completed, _ := newCompletedCondition(false)
+		paused, _ := newPausedCondition(false)
+		r.Status.Conditions = []v1alpha1.RolloutCondition{progressing, available, completed, paused}
+		for i := range r.Status.Conditions {
+			r.Status.Conditions[i].ObservedGeneration = r.Generation - 1
+			r.Status.Conditions[i].LastUpdateTime = metav1.NewTime(timeutil.Now().Add(-time.Minute).Truncate(time.Second))
+		}
+		r.Status.ObservedGeneration = strconv.Itoa(int(r.Generation))
+		return r
+	}
+	observedGenerations := func(status v1alpha1.RolloutStatus) map[v1alpha1.RolloutConditionType]int64 {
+		generations := map[v1alpha1.RolloutConditionType]int64{}
+		for _, cond := range status.Conditions {
+			generations[cond.Type] = cond.ObservedGeneration
+		}
+		return generations
+	}
+
+	t.Run("unchanged conditions", func(t *testing.T) {
+		r := newStaleRollout()
+		roCtx := newCtx(r, fake.NewSimpleClientset(r))
+		// calculateBaseStatus shares the conditions slice between the old and new status
+		newStatus := roCtx.rollout.Status
+		assert.NoError(t, roCtx.persistRolloutStatus(&newStatus))
+
+		// newRollout is only set when the patch was sent
+		require.NotNil(t, roCtx.newRollout)
+		assert.Equal(t, map[v1alpha1.RolloutConditionType]int64{
+			v1alpha1.RolloutProgressing: r.Generation,
+			v1alpha1.RolloutAvailable:   r.Generation,
+			v1alpha1.RolloutCompleted:   r.Generation,
+			v1alpha1.RolloutPaused:      r.Generation,
+		}, observedGenerations(roCtx.newRollout.Status))
+		for i, cond := range roCtx.newRollout.Status.Conditions {
+			assert.True(t, cond.LastUpdateTime.Equal(&r.Status.Conditions[i].LastUpdateTime))
+		}
+	})
+
+	t.Run("conditions that do not reflect the new pause yet", func(t *testing.T) {
+		r := newStaleRollout()
+		r.Spec.Paused = true
+		clientset := fake.NewSimpleClientset(r)
+		roCtx := newCtx(r, clientset)
+		newStatus := roCtx.rollout.Status
+		assert.NoError(t, roCtx.persistRolloutStatus(&newStatus))
+		require.NotNil(t, roCtx.newRollout)
+		assert.Equal(t, map[v1alpha1.RolloutConditionType]int64{
+			v1alpha1.RolloutProgressing: r.Generation - 1,
+			v1alpha1.RolloutAvailable:   r.Generation,
+			v1alpha1.RolloutCompleted:   r.Generation,
+			v1alpha1.RolloutPaused:      r.Generation - 1,
+		}, observedGenerations(roCtx.newRollout.Status))
+
+		// The next reconciliation sets them
+		roCtx = newCtx(roCtx.newRollout, clientset)
+		assert.NoError(t, roCtx.checkPausedConditions())
+		require.NotNil(t, roCtx.newRollout)
+		pausedCond := conditions.GetRolloutCondition(roCtx.newRollout.Status, v1alpha1.RolloutPaused)
+		assert.Equal(t, corev1.ConditionTrue, pausedCond.Status)
+		assert.Equal(t, map[v1alpha1.RolloutConditionType]int64{
+			v1alpha1.RolloutProgressing: r.Generation,
+			v1alpha1.RolloutAvailable:   r.Generation,
+			v1alpha1.RolloutCompleted:   r.Generation,
+			v1alpha1.RolloutPaused:      r.Generation,
+		}, observedGenerations(roCtx.newRollout.Status))
+	})
+
+	t.Run("only InvalidSpec is evaluated when the spec is invalid", func(t *testing.T) {
+		r := newStaleRollout()
+		specErr := errors.New("bad spec")
+		msg := fmt.Sprintf("The Rollout \"%s\" is invalid: %s", r.Name, specErr)
+		invalid := conditions.NewRolloutCondition(v1alpha1.InvalidSpec, corev1.ConditionTrue, conditions.InvalidSpecReason, msg)
+		invalid.ObservedGeneration = r.Generation - 1
+		conditions.SetRolloutCondition(&r.Status, *invalid)
+		r.Status.ObservedGeneration = strconv.Itoa(int(r.Generation - 1))
+
+		roCtx := newCtx(r, fake.NewSimpleClientset(r))
+		assert.NoError(t, roCtx.createInvalidRolloutCondition(specErr, r))
+		require.NotNil(t, roCtx.newRollout)
+		generations := observedGenerations(roCtx.newRollout.Status)
+		assert.Equal(t, r.Generation, generations[v1alpha1.InvalidSpec])
+		assert.Equal(t, r.Generation-1, generations[v1alpha1.RolloutProgressing])
+		assert.Equal(t, r.Generation-1, generations[v1alpha1.RolloutAvailable])
+	})
+}

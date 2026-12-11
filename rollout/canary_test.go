@@ -315,7 +315,7 @@ func TestCanaryRolloutResetProgressDeadlineOnRetry(t *testing.T) {
 			"message": "more replicas need to be updated"
 		}
 	}`, retryCondition)
-	assert.JSONEq(t, expectedPatch, patch)
+	assert.JSONEq(t, setConditionsObservedGeneration(expectedPatch, r2.Generation), patch)
 }
 
 func TestCanaryRolloutIncrementStepAfterUnPaused(t *testing.T) {
