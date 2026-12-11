@@ -8579,6 +8579,12 @@ spec:
                       description: A human readable message indicating details about
                         the transition.
                       type: string
+                    observedGeneration:
+                      description: |-
+                        The rollout metadata.generation that the condition was last evaluated against. It is updated even
+                        when the rest of the condition does not change.
+                      format: int64
+                      type: integer
                     reason:
                       description: The reason for the condition's last transition.
                       type: string

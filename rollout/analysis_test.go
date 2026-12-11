@@ -2093,7 +2093,7 @@ func TestDoNotCreatePrePromotionAnalysisAfterPromotionRollout(t *testing.T) {
 		}
 	}`, newConditions)
 	patch := f.getPatchedRollout(patchIndex)
-	assert.Equal(t, cleanPatch(expectedPatch), patch)
+	assert.Equal(t, setConditionsObservedGeneration(expectedPatch, r2.Generation), patch)
 }
 
 // TestDoNotCreatePrePromotionAnalysisRunOnNewRollout ensures that a pre-promotion analysis is not created

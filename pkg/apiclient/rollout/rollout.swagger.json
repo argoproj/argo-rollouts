@@ -2080,6 +2080,11 @@
         "message": {
           "type": "string",
           "description": "A human readable message indicating details about the transition."
+        },
+        "observedGeneration": {
+          "type": "string",
+          "format": "int64",
+          "description": "The rollout metadata.generation that the condition was last evaluated against. It is updated even\nwhen the rest of the condition does not change."
         }
       },
       "description": "RolloutCondition describes the state of a rollout at a certain point."
