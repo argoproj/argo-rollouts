@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/stretchr/testify/assert"
 
@@ -424,6 +426,52 @@ func (t *Then) ExpectServiceSelector(service string, selector map[string]string,
 		t.t.Fatalf("Expected %s selector: %v. Actual: %v", service, selector, svc.Spec.Selector)
 	}
 	t.log.Infof("Expectation %s selector: %v met", service, selector)
+	return t
+}
+
+// ExpectServiceSelectorHoldsStable watches the service for the given duration and fails if
+// its pod-template-hash selector ever points away from the rollout's stable ReplicaSet,
+// or if it changes more than maxChanges times while watched.
+func (t *Then) ExpectServiceSelectorHoldsStable(service string, duration time.Duration, maxChanges int) *Then {
+	t.t.Helper()
+	ro, err := t.rolloutClient.ArgoprojV1alpha1().Rollouts(t.namespace).Get(t.Context, t.rollout.GetName(), metav1.GetOptions{})
+	t.CheckError(err)
+	stableHash := ro.Status.StableRS
+	ctx, cancel := context.WithTimeout(t.Context, duration)
+	defer cancel()
+	watcher, err := t.kubeClient.CoreV1().Services(t.namespace).Watch(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + service})
+	t.CheckError(err)
+	defer watcher.Stop()
+
+	lastHash := ""
+	changes := 0
+	for event := range watcher.ResultChan() {
+		if event.Type == watch.Error {
+			t.t.Fatalf("Watch on %s failed: %v", service, event.Object)
+		}
+		svc, ok := event.Object.(*corev1.Service)
+		if !ok {
+			continue
+		}
+		hash := svc.Spec.Selector[rov1.DefaultRolloutUniqueLabelKey]
+		if lastHash != "" && hash != lastHash {
+			changes++
+		}
+		lastHash = hash
+		if hash != stableHash {
+			t.t.Fatalf("Expected %s selector to stay on stable hash %s, saw %s", service, stableHash, hash)
+		}
+	}
+	if ctx.Err() == nil {
+		t.t.Fatalf("Watch on %s closed before %s passed", service, duration)
+	}
+	if lastHash == "" {
+		t.t.Fatalf("Watch on %s saw no Service", service)
+	}
+	if changes > maxChanges {
+		t.t.Fatalf("Expected at most %d selector changes on %s in %s, saw %d", maxChanges, service, duration, changes)
+	}
+	t.log.Infof("Expectation %s selector held on stable hash %s for %s (%d changes)", service, stableHash, duration, changes)
 	return t
 }
 

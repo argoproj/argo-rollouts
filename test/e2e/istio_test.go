@@ -321,6 +321,25 @@ func (s *IstioSuite) TestIstioAbortUpdate() {
 		ExpectRevisionPodCount("2", 1)
 }
 
+// TestIstioAbortKeepsCanaryServiceOnStable aborts a canary while its pods are kept up by
+// abortScaleDownDelaySeconds, and checks the canary Service stays on the stable pods
+// instead of flipping between stable and canary. See https://github.com/argoproj/argo-rollouts/issues/5259.
+func (s *IstioSuite) TestIstioAbortKeepsCanaryServiceOnStable() {
+	s.Given().
+		RolloutObjects("@istio/istio-host-split-abort-delay.yaml").
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		AbortRollout().
+		WaitForRolloutStatus("Degraded").
+		Then().
+		ExpectRevisionPodCount("2", 1). // canary pods are still up inside the abort delay
+		ExpectServiceSelectorHoldsStable("istio-abort-delay-canary", 30*time.Second, 0).
+		ExpectRevisionScaleDown("2", true)
+}
+
 func (s *IstioSuite) TestIstioUpdateInMiddleZeroCanaryReplicas() {
 	s.Given().
 		RolloutObjects("@istio/istio-host-split-update-in-middle.yaml").

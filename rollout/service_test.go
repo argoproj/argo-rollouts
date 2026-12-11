@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -886,4 +887,123 @@ func TestDelayCanaryStableServiceDelayOnAdoptedService(t *testing.T) {
 		fmt.Println(stableHash2)
 	})
 
+}
+
+// countServicePatches returns how many times the controller patched the named Service.
+func countServicePatches(f *fixture, name string) int {
+	count := 0
+	for _, action := range f.kubeclient.Actions() {
+		patch, ok := action.(k8stesting.PatchAction)
+		if ok && action.GetResource().Resource == "services" && patch.GetName() == name {
+			count++
+		}
+	}
+	return count
+}
+
+// TestCanaryServiceOnAbortWithTrafficRouting runs the service and traffic routing stages
+// the way one reconcile does, twice, for an aborted canary whose pods are still up during
+// abortScaleDownDelaySeconds. The canary Service must move to stable once and then stay.
+// See https://github.com/argoproj/argo-rollouts/issues/5259.
+func TestCanaryServiceOnAbortWithTrafficRouting(t *testing.T) {
+	tests := []struct {
+		name               string
+		dynamicStableScale bool
+		stableAvailable    int
+		wantSelectorOn     string // "stable" or "canary"
+		wantPatches        int
+	}{
+		{name: "moves to stable once", stableAvailable: 4, wantSelectorOn: "stable", wantPatches: 1},
+		{name: "dynamic stable scale moves to stable once stable is back", dynamicStableScale: true, stableAvailable: 4, wantSelectorOn: "stable", wantPatches: 1},
+		{name: "dynamic stable scale keeps canary while stable scales up", dynamicStableScale: true, stableAvailable: 2, wantSelectorOn: "canary", wantPatches: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			defer f.Close()
+
+			steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](50)}, {Pause: &v1alpha1.RolloutPause{}}}
+			r1 := newCanaryRollout("foo", 4, nil, steps, ptr.To[int32](1), intstr.FromInt(1), intstr.FromInt(0))
+			r1.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{SMI: &v1alpha1.SMITrafficRouting{}}
+			r1.Spec.Strategy.Canary.CanaryService = "canary"
+			r1.Spec.Strategy.Canary.StableService = "stable"
+			r1.Spec.Strategy.Canary.AbortScaleDownDelaySeconds = ptr.To[int32](60)
+			r1.Spec.Strategy.Canary.DynamicStableScale = tc.dynamicStableScale
+			r2 := bumpVersion(r1)
+			r2.Status.Abort = true
+			r2.Status.AbortedAt = &metav1.Time{Time: time.Now().Add(-10 * time.Second)}
+
+			stableRS := newReplicaSetWithStatus(r1, 4, tc.stableAvailable)
+			canaryRS := newReplicaSetWithStatus(r2, 2, 2)
+			stableHash := stableRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+			canaryHash := canaryRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+			r2.Status.StableRS = stableHash
+			r2.Status.CurrentPodHash = canaryHash
+
+			// Right after the abort, the canary Service still points at the canary pods.
+			canarySvc := newService("canary", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: canaryHash}, r2)
+			stableSvc := newService("stable", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: stableHash}, r2)
+			f.kubeobjects = append(f.kubeobjects, canarySvc, stableSvc, stableRS, canaryRS)
+			f.serviceLister = append(f.serviceLister, canarySvc, stableSvc)
+			f.replicaSetLister = append(f.replicaSetLister, stableRS, canaryRS)
+			f.objects = append(f.objects, r2)
+			f.rolloutLister = append(f.rolloutLister, r2)
+
+			ctrl, _, _ := f.newController(noResyncPeriodFunc)
+			for i := 0; i < 2; i++ {
+				roCtx, err := ctrl.newRolloutContext(r2)
+				assert.NoError(t, err)
+				roCtx.stableRS = stableRS
+				roCtx.newRS = canaryRS
+				roCtx.otherRSs = nil
+				assert.NoError(t, roCtx.reconcileStableAndCanaryService())
+				assert.NoError(t, roCtx.reconcileTrafficRouting())
+			}
+
+			want := map[string]string{"stable": stableHash, "canary": canaryHash}[tc.wantSelectorOn]
+			assert.Equal(t, want, canarySvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
+			assert.Equal(t, tc.wantPatches, countServicePatches(f, "canary"))
+			assert.Equal(t, 0, countServicePatches(f, "stable"))
+		})
+	}
+}
+
+// TestCanaryServiceOnAbortWithoutTrafficRouting checks that a basic canary (no traffic
+// routing) still points the canary Service at stable on abort, once.
+func TestCanaryServiceOnAbortWithoutTrafficRouting(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newCanaryRollout("foo", 4, nil, []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](50)}, {Pause: &v1alpha1.RolloutPause{}}}, ptr.To[int32](1), intstr.FromInt(1), intstr.FromInt(0))
+	r1.Spec.Strategy.Canary.CanaryService = "canary"
+	r1.Spec.Strategy.Canary.StableService = "stable"
+	r2 := bumpVersion(r1)
+	r2.Status.Abort = true
+
+	stableRS := newReplicaSetWithStatus(r1, 4, 4)
+	canaryRS := newReplicaSetWithStatus(r2, 2, 2)
+	stableHash := stableRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	canaryHash := canaryRS.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	r2.Status.StableRS = stableHash
+	r2.Status.CurrentPodHash = canaryHash
+
+	canarySvc := newService("canary", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: canaryHash}, r2)
+	stableSvc := newService("stable", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: stableHash}, r2)
+	f.kubeobjects = append(f.kubeobjects, canarySvc, stableSvc, stableRS, canaryRS)
+	f.serviceLister = append(f.serviceLister, canarySvc, stableSvc)
+	f.replicaSetLister = append(f.replicaSetLister, stableRS, canaryRS)
+	f.objects = append(f.objects, r2)
+	f.rolloutLister = append(f.rolloutLister, r2)
+
+	ctrl, _, _ := f.newController(noResyncPeriodFunc)
+	for i := 0; i < 2; i++ {
+		roCtx, err := ctrl.newRolloutContext(r2)
+		assert.NoError(t, err)
+		roCtx.stableRS = stableRS
+		roCtx.newRS = canaryRS
+		assert.NoError(t, roCtx.reconcileStableAndCanaryService())
+	}
+
+	assert.Equal(t, stableHash, canarySvc.Spec.Selector[v1alpha1.DefaultRolloutUniqueLabelKey])
+	assert.Equal(t, 1, countServicePatches(f, "canary"))
 }
