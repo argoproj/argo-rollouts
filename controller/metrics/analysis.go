@@ -83,7 +83,7 @@ func collectAnalysisRuns(ch chan<- prometheus.Metric, ar *v1alpha1.AnalysisRun) 
 	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseInconclusive), string(v1alpha1.AnalysisPhaseInconclusive))
 
 	dryRunMetricsMap, _ := analysisutil.GetDryRunMetrics(ar.Spec.DryRun, ar.Spec.Metrics)
-	for _, metric := range ar.Spec.Metrics {
+	for _, metric := range uniqueMetrics(ar.Spec.Metrics) {
 		metricType := metricproviders.Type(metric)
 		metricResult := analysisutil.GetResult(ar, metric.Name)
 		addGauge(MetricAnalysisRunMetricType, 1, metric.Name, metricType)
@@ -107,8 +107,23 @@ func collectAnalysisTemplate(ch chan<- prometheus.Metric, namespace, name string
 	}
 	addGauge(MetricAnalysisTemplateInfo, 1)
 
-	for _, metric := range at.Metrics {
+	for _, metric := range uniqueMetrics(at.Metrics) {
 		metricType := metricproviders.Type(metric)
 		addGauge(MetricAnalysisTemplateMetricInfo, 1, metricType, metric.Name)
 	}
+}
+
+// uniqueMetrics drops metrics that repeat the name and type of an earlier one. They would emit the
+// same series twice, which fails the entire scrape.
+func uniqueMetrics(metrics []v1alpha1.Metric) []v1alpha1.Metric {
+	seen := make(map[[2]string]bool, len(metrics))
+	unique := make([]v1alpha1.Metric, 0, len(metrics))
+	for _, metric := range metrics {
+		key := [2]string{metric.Name, metricproviders.Type(metric)}
+		if !seen[key] {
+			seen[key] = true
+			unique = append(unique, metric)
+		}
+	}
+	return unique
 }
