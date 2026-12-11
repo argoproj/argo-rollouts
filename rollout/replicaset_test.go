@@ -533,9 +533,9 @@ func TestFullyPromotedAbortedRolloutScalesOnScalingEvent(t *testing.T) {
 	patchIndex := f.expectPatchRolloutAction(r1)
 	f.run(getKey(r1, t))
 
-	patchedRS := f.getReplicaSetAfterPatch(patchedRSIndex, rs1)
-	assert.Equal(t, int32(10), *patchedRS.Spec.Replicas, "fully promoted RS must follow spec.replicas even if the abort flag was set")
-	_, hasDeadline := patchedRS.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey]
+	updatedRS := f.getPatchedReplicaSet(patchedRSIndex)
+	assert.Equal(t, int32(10), *updatedRS.Spec.Replicas, "fully promoted RS must follow spec.replicas even if the abort flag was set")
+	_, hasDeadline := updatedRS.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey]
 	assert.False(t, hasDeadline, "fully promoted RS must not get an abort scale-down deadline")
 
 	patch := f.getPatchedRolloutAsObject(patchIndex)
