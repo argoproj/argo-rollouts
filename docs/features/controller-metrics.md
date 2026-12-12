@@ -53,19 +53,27 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | `rollout_phase`                         | [**DEPRECATED - use rollout_info**] Information on the state of the rollout.                                |
 | `rollout_reconcile`                     | Rollout reconciliation performance.                                                                         |
 | `rollout_reconcile_error`               | Error occurring during the rollout.                                                                         |
+| `rollout_events_total`                  | Count of Kubernetes events the controller records for a rollout, with `type` and `reason` labels.           |
 | `rollout_duration_seconds`              | Total wall-clock time for a rollout from start to completion/abort/supersede (histogram with status label). |
 | `rollout_progression_duration_seconds`  | Active progression time for a rollout, excluding manual pause time (histogram with status label).           |
 | `rollout_manual_pause_duration_seconds` | Time spent in manual pause waiting for human intervention (histogram with status label).                    |
 | `experiment_info`                       | Information about Experiment.                                                                               |
-| `experiment_phase`                      | Information on the state of the experiment.                                                                 |
+| `experiment_phase`                      | [**DEPRECATED - use experiment_info**] Information on the state of the experiment.                          |
 | `experiment_reconcile`                  | Experiments reconciliation performance.                                                                     |
 | `experiment_reconcile_error`            | Error occurring during the experiment.                                                                      |
 | `analysis_run_info`                     | Information about analysis run.                                                                             |
 | `analysis_run_metric_phase`             | Information on the duration of a specific metric in the Analysis Run.                                       |
 | `analysis_run_metric_type`              | Information on the type of a specific metric in the Analysis Runs.                                          |
-| `analysis_run_phase`                    | Information on the state of the Analysis Run.                                                               |
+| `analysis_run_phase`                    | [**DEPRECATED - use analysis_run_info**] Information on the state of the Analysis Run.                      |
 | `analysis_run_reconcile`                | Analysis Run reconciliation performance.                                                                    |
 | `analysis_run_reconcile_error`          | Error occurring during the analysis run.                                                                    |
+| `analysis_template_info`                | Information about AnalysisTemplates and ClusterAnalysisTemplates.                                           |
+| `analysis_template_metric_info`         | Information on the metrics in a template, with `type` and `metric` labels.                                  |
+
+The `analysis_template_*` metrics have an empty `namespace` label for ClusterAnalysisTemplates.
+
+The `notification_send_success`, `notification_send_error` and `notification_send` metrics are described in
+[Notification Metrics](notifications.md#notification-metrics).
 
 ## Available metrics for RolloutPlugin Objects
 
@@ -105,6 +113,8 @@ The controller also publishes the following Prometheus metrics to describe the c
 | Name                                          | Description                                                                                                                                                                                                                     |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `controller_clientset_k8s_request_total`      | Number of kubernetes requests executed during application reconciliation.                                                                                                                                                       |
+| `argo_rollouts_controller_info`               | Running Argo Rollouts version, in the `version` label.                                                                                                                                                                          |
+| `build_info`                                  | A constant `1`, with `version`, `goversion`, `goarch` and `commit` labels for the controller build.                                                                                                                             |
 | `workqueue_adds_total`                        | Total number of adds handled by workqueue                                                                                                                                                                                       |
 | `workqueue_depth`                             | Current depth of workqueue                                                                                                                                                                                                      |
 | `workqueue_queue_duration_seconds`            | How long in seconds an item stays in workqueue before being requested.                                                                                                                                                          |
