@@ -97,7 +97,7 @@ func init() {
 
 func setRolloutVerifyRetryIntervalFromEnv() {
 	if rolloutVerifyInterval, ok := os.LookupEnv(EnvVarRolloutVerifyRetryInterval); ok {
-		if interval, err := strconv.ParseInt(rolloutVerifyInterval, 10, 32); err == nil {
+		if interval, err := strconv.ParseInt(rolloutVerifyInterval, 10, 32); err == nil && interval > 0 {
 			rolloutVerifyRetryInterval = time.Duration(interval) * time.Second
 		}
 	}

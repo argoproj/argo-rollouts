@@ -462,4 +462,11 @@ func TestSetRolloutVerifyRetryIntervalFromEnv(t *testing.T) {
 	t.Setenv(EnvVarRolloutVerifyRetryInterval, "abc")
 	setRolloutVerifyRetryIntervalFromEnv()
 	assert.Equal(t, 10*time.Second, GetRolloutVerifyRetryInterval())
+
+	for _, v := range []string{"0", "-5"} {
+		rolloutVerifyRetryInterval = 10 * time.Second
+		t.Setenv(EnvVarRolloutVerifyRetryInterval, v)
+		setRolloutVerifyRetryIntervalFromEnv()
+		assert.Equal(t, 10*time.Second, GetRolloutVerifyRetryInterval(), "value %q", v)
+	}
 }
