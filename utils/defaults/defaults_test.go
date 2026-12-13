@@ -449,3 +449,17 @@ func TestGetRolloutPluginTimeoutAbort(t *testing.T) {
 	assert.True(t, GetRolloutPluginTimeoutAbort(&v1alpha1.RolloutPlugin{Spec: v1alpha1.RolloutPluginSpec{TimeoutAbort: true}}))
 	assert.False(t, GetRolloutPluginTimeoutAbort(&v1alpha1.RolloutPlugin{}))
 }
+
+func TestSetRolloutVerifyRetryIntervalFromEnv(t *testing.T) {
+	defer func(d time.Duration) { rolloutVerifyRetryInterval = d }(rolloutVerifyRetryInterval)
+
+	rolloutVerifyRetryInterval = 10 * time.Second
+	t.Setenv(EnvVarRolloutVerifyRetryInterval, "30")
+	setRolloutVerifyRetryIntervalFromEnv()
+	assert.Equal(t, 30*time.Second, GetRolloutVerifyRetryInterval())
+
+	rolloutVerifyRetryInterval = 10 * time.Second
+	t.Setenv(EnvVarRolloutVerifyRetryInterval, "abc")
+	setRolloutVerifyRetryIntervalFromEnv()
+	assert.Equal(t, 10*time.Second, GetRolloutVerifyRetryInterval())
+}
