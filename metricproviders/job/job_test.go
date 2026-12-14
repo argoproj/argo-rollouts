@@ -208,6 +208,26 @@ func TestRunCreateCollision(t *testing.T) {
 	assert.Nil(t, measurement.FinishedAt)
 }
 
+func TestRunCreateCollisionVerifyFail(t *testing.T) {
+	p := newTestJobProvider()
+	run := newRunWithJobMetric()
+	errMsg := "random get failure"
+
+	// Create reports that the job exists, and the follow-up Get that verifies its owner fails
+	fakeClient := p.kubeclientset.(*k8sfake.Clientset)
+	fakeClient.PrependReactor("create", "*", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		return true, nil, k8serrors.NewAlreadyExists(batchv1.Resource("jobs"), "job")
+	})
+	fakeClient.PrependReactor("get", "jobs", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		return true, nil, errors.New(errMsg)
+	})
+
+	measurement := p.Run(run, run.Spec.Metrics[0])
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, measurement.Phase)
+	assert.Equal(t, errMsg, measurement.Message)
+	assert.NotNil(t, measurement.FinishedAt)
+}
+
 // testing happy path for resume function
 func TestResumeRunningJob(t *testing.T) {
 	run := newRunWithJobMetric()
