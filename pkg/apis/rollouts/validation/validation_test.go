@@ -1351,3 +1351,182 @@ func TestGetRolloutWarnings(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRolloutStrategyCanarySetHeaderRouteNginx(t *testing.T) {
+	ro := &v1alpha1.Rollout{}
+	ro.Spec.Strategy.Canary = &v1alpha1.CanaryStrategy{
+		CanaryService: "canary",
+		StableService: "stable",
+		TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route"}},
+			Nginx: &v1alpha1.NginxTrafficRouting{
+				StableIngress: "stable-ingress",
+			},
+		},
+	}
+
+	for _, matchValue := range []v1alpha1.StringMatch{
+		{Exact: "chrome"},
+		{Regex: ".*(00|01)$"},
+		{Prefix: "alpha-"},
+	} {
+		validRo := ro.DeepCopy()
+		validRo.Name = "ro"
+		validRo.Namespace = "default"
+		validRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetHeaderRoute: &v1alpha1.SetHeaderRoute{
+				Name: "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{{
+					HeaderName:  "User-Agent",
+					HeaderValue: &matchValue,
+				}},
+			},
+		}}
+		allErrs := ValidateRolloutStrategyCanary(validRo, field.NewPath(""))
+		assert.Empty(t, allErrs)
+	}
+
+	t.Run("rejects multiple header matches", func(t *testing.T) {
+		invalidRo := ro.DeepCopy()
+		invalidRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetHeaderRoute: &v1alpha1.SetHeaderRoute{
+				Name: "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{
+					{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{Exact: "1"}},
+					{HeaderName: "X-B", HeaderValue: &v1alpha1.StringMatch{Exact: "2"}},
+				},
+			},
+		}}
+		allErrs := ValidateRolloutStrategyCanary(invalidRo, field.NewPath(""))
+		assert.NotEmpty(t, allErrs)
+		assert.Equal(t, InvalidSetHeaderRouteNginxMultipleMatchPolicy, allErrs[0].Detail)
+	})
+
+	t.Run("rejects multiple match value types", func(t *testing.T) {
+		invalidRo := ro.DeepCopy()
+		invalidRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetHeaderRoute: &v1alpha1.SetHeaderRoute{
+				Name: "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{{
+					HeaderName:  "User-Agent",
+					HeaderValue: &v1alpha1.StringMatch{Exact: "chrome", Regex: "chrome(.*)"},
+				}},
+			},
+		}}
+		allErrs := ValidateRolloutStrategyCanary(invalidRo, field.NewPath(""))
+		assert.NotEmpty(t, allErrs)
+		assert.Equal(t, InvalidStringMatchMultipleValuePolicy, allErrs[0].Detail)
+	})
+}
+
+func TestValidateRolloutStrategyCanarySetHeaderRouteNginxStaticAnnotations(t *testing.T) {
+	base := &v1alpha1.Rollout{}
+	base.Spec.Strategy.Canary = &v1alpha1.CanaryStrategy{
+		CanaryService: "canary",
+		StableService: "stable",
+		TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route"}},
+			Nginx:         &v1alpha1.NginxTrafficRouting{StableIngress: "stable-ingress"},
+		},
+		Steps: []v1alpha1.CanaryStep{{
+			SetHeaderRoute: &v1alpha1.SetHeaderRoute{
+				Name:  "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Regex: ".*00$"}}},
+			},
+		}},
+	}
+
+	for _, tc := range []struct {
+		name string
+		edit func(*v1alpha1.NginxTrafficRouting)
+	}{
+		{"short canary-by-header in additionalIngressAnnotations", func(n *v1alpha1.NginxTrafficRouting) {
+			n.AdditionalIngressAnnotations = map[string]string{"canary-by-header": "X-Canary"}
+		}},
+		{"full canary-by-header-value in additionalIngressAnnotations", func(n *v1alpha1.NginxTrafficRouting) {
+			n.AdditionalIngressAnnotations = map[string]string{"nginx.ingress.kubernetes.io/canary-by-header-value": "true"}
+		}},
+		{"canary-by-header-pattern in canaryIngressAnnotations", func(n *v1alpha1.NginxTrafficRouting) {
+			n.CanaryIngressAnnotations = map[string]string{"nginx.ingress.kubernetes.io/canary-by-header-pattern": ".*"}
+		}},
+		{"canary-by-header under another prefix in canaryIngressAnnotations", func(n *v1alpha1.NginxTrafficRouting) {
+			n.CanaryIngressAnnotations = map[string]string{"example.com/canary-by-header": "X-Other"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ro := base.DeepCopy()
+			tc.edit(ro.Spec.Strategy.Canary.TrafficRouting.Nginx)
+			allErrs := ValidateRolloutStrategyCanary(ro, field.NewPath(""))
+			assert.NotEmpty(t, allErrs)
+			assert.Equal(t, InvalidSetHeaderRouteNginxStaticHeaderAnnotationsPolicy, allErrs[0].Detail)
+		})
+	}
+
+	t.Run("empty headerName", func(t *testing.T) {
+		ro := base.DeepCopy()
+		ro.Spec.Strategy.Canary.Steps[0].SetHeaderRoute.Match[0].HeaderName = ""
+		allErrs := ValidateRolloutStrategyCanary(ro, field.NewPath(""))
+		assert.NotEmpty(t, allErrs)
+		assert.Contains(t, allErrs[0].Detail, "headerName")
+	})
+
+	t.Run("mixed Istio and NGINX keeps Istio header route semantics", func(t *testing.T) {
+		ro := base.DeepCopy()
+		ro.Spec.Strategy.Canary.TrafficRouting.Istio = &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{Name: "vsvc", Routes: []string{"primary"}},
+		}
+		ro.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations = map[string]string{"canary-by-header": "X-Static"}
+		ro.Spec.Strategy.Canary.Steps[0].SetHeaderRoute.Match = []v1alpha1.HeaderRoutingMatch{
+			{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{Exact: "a@b"}},
+			{HeaderName: "X-B", HeaderValue: &v1alpha1.StringMatch{Exact: "2"}},
+		}
+		allErrs := ValidateRolloutStrategyCanary(ro, field.NewPath(""))
+		assert.Empty(t, allErrs)
+	})
+
+	t.Run("non-header annotations are allowed", func(t *testing.T) {
+		ro := base.DeepCopy()
+		ro.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations = map[string]string{"load-balance": "round_robin"}
+		allErrs := ValidateRolloutStrategyCanary(ro, field.NewPath(""))
+		assert.Empty(t, allErrs)
+	})
+}
+
+func TestValidateRolloutStrategyCanarySetHeaderRouteNginxHeaderValues(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		match v1alpha1.HeaderRoutingMatch
+		valid bool
+	}{
+		{"valid exact", v1alpha1.HeaderRoutingMatch{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "alice-01"}}, true},
+		{"valid regex", v1alpha1.HeaderRoutingMatch{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Regex: "^(internal|.*(00|01)$)"}}, true},
+		{"exact with @ disallowed by ingress-nginx", v1alpha1.HeaderRoutingMatch{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "alice@example.com"}}, false},
+		{"prefix with trailing space trimmed by ingress-nginx", v1alpha1.HeaderRoutingMatch{HeaderName: "Authorization", HeaderValue: &v1alpha1.StringMatch{Prefix: "Bearer "}}, false},
+		{"malformed regex", v1alpha1.HeaderRoutingMatch{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Regex: "["}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ro := &v1alpha1.Rollout{}
+			ro.Spec.Strategy.Canary = &v1alpha1.CanaryStrategy{
+				CanaryService: "canary",
+				StableService: "stable",
+				TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+					ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route"}},
+					Nginx:         &v1alpha1.NginxTrafficRouting{StableIngress: "stable-ingress"},
+				},
+				Steps: []v1alpha1.CanaryStep{{
+					SetHeaderRoute: &v1alpha1.SetHeaderRoute{
+						Name:  "header-route",
+						Match: []v1alpha1.HeaderRoutingMatch{tc.match},
+					},
+				}},
+			}
+			allErrs := ValidateRolloutStrategyCanary(ro, field.NewPath(""))
+			if tc.valid {
+				assert.Empty(t, allErrs)
+			} else {
+				assert.NotEmpty(t, allErrs)
+				assert.Len(t, allErrs, 1)
+			}
+		})
+	}
+}

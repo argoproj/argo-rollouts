@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: REPLACEME-canary
+spec:
+  type: NodePort
+  ports:
+  - port: 80
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app: REPLACEME
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: REPLACEME-stable
+spec:
+  type: NodePort
+  ports:
+  - port: 80
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    app: REPLACEME
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: REPLACEME-ingress
+  annotations:
+    kubernetes.io/ingress.class: nginx
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: REPLACEME-stable
+                port:
+                  number: 80
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: REPLACEME
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: REPLACEME
+  template:
+    metadata:
+      labels:
+        app: REPLACEME
+    spec:
+      containers:
+      - name: REPLACEME
+        image: nginx:1.19-alpine
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        resources:
+          requests:
+            memory: 16Mi
+            cpu: 5m
+  strategy:
+    canary:
+      canaryService: REPLACEME-canary
+      stableService: REPLACEME-stable
+      trafficRouting:
+        managedRoutes:
+          - name: user-bucket
+        nginx:
+          stableIngress: REPLACEME-ingress
+      steps:
+        - setCanaryScale:
+            replicas: 1
+        - setHeaderRoute:
+            name: user-bucket
+            match:
+              - headerName: X-User-Hash
+                headerValue:
+                  regex: ".*(00|01)$"
+        - pause: {}
+        - setHeaderRoute:
+            name: user-bucket
+            match:
+              - headerName: X-User-Hash
+                headerValue:
+                  exact: internal-user
+        - pause: {}
+        - setHeaderRoute:
+            name: user-bucket
+        - setWeight: 50
+        - pause: {}
+        - setWeight: 100

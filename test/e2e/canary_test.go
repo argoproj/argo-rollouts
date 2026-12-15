@@ -847,3 +847,71 @@ spec:
 		}, "ProgressingPausedUnknown", 5*time.Second).
 		WaitForRolloutStatus("Paused")
 }
+
+func (s *CanarySuite) TestNginxHeaderRouting() {
+	s.Given().
+		RolloutTemplate("@header-routing/nginx-header-route.yaml", map[string]string{"REPLACEME": "nginx-header-routing"}).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		Then().
+		Assert(func(t *fixtures.Then) {
+			canaryIng := t.GetNginxIngressCanary()
+			assert.Equal(s.T(), "0", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+			assert.Equal(s.T(), "X-User-Hash", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header"])
+			assert.Equal(s.T(), ".*(00|01)$", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+		}).
+		When().
+		PromoteRollout().
+		WaitForRolloutStatus("Paused").
+		Then().
+		Assert(func(t *fixtures.Then) {
+			canaryIng := t.GetNginxIngressCanary()
+			assert.Equal(s.T(), "internal-user", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"])
+			_, hasPattern := canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"]
+			assert.False(s.T(), hasPattern)
+		}).
+		When().
+		PromoteRollout().
+		WaitForRolloutStatus("Paused").
+		Then().
+		Assert(func(t *fixtures.Then) {
+			canaryIng := t.GetNginxIngressCanary()
+			assert.Equal(s.T(), "50", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+			_, hasHeader := canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+			_, hasExact := canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+			assert.False(s.T(), hasHeader)
+			assert.False(s.T(), hasExact)
+		}).
+		When().
+		PromoteRolloutFull().
+		WaitForRolloutStatus("Healthy")
+}
+
+func (s *CanarySuite) TestNginxHeaderRoutingAbort() {
+	s.Given().
+		RolloutTemplate("@header-routing/nginx-header-route.yaml", map[string]string{"REPLACEME": "nginx-header-routing-abort"}).
+		When().
+		ApplyManifests().
+		WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutStatus("Paused").
+		Then().
+		Assert(func(t *fixtures.Then) {
+			canaryIng := t.GetNginxIngressCanary()
+			assert.Equal(s.T(), ".*(00|01)$", canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+		}).
+		When().
+		AbortRollout().
+		WaitForRolloutStatus("Degraded").
+		Then().
+		Assert(func(t *fixtures.Then) {
+			canaryIng := t.GetNginxIngressCanary()
+			_, hasHeader := canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+			_, hasPattern := canaryIng.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"]
+			assert.False(s.T(), hasHeader)
+			assert.False(s.T(), hasPattern)
+		})
+}

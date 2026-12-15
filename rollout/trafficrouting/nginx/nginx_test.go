@@ -1,7 +1,9 @@
 package nginx
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"errors"
@@ -14,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	kubeinformers "k8s.io/client-go/informers"
 	fake "k8s.io/client-go/kubernetes/fake"
@@ -1165,4 +1168,483 @@ func TestReconcileCanaryCreateErrorAlreadyExistsPatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func syncIngressInformer(t *testing.T, k8sI kubeinformers.SharedInformerFactory, client *fake.Clientset, name string) {
+	t.Helper()
+	ing, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := k8sI.Networking().V1().Ingresses().Informer().GetIndexer()
+	if err := idx.Update(ing); err != nil {
+		if err := idx.Add(ing); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSetHeaderRouteLifecycle(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	rollout.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{
+		{SetCanaryScale: &v1alpha1.SetCanaryScale{Replicas: ptr.To(int32(2))}},
+		{SetHeaderRoute: &v1alpha1.SetHeaderRoute{Name: "user-bucket"}},
+		{Pause: &v1alpha1.RolloutPause{}},
+		{SetWeight: ptr.To(int32(100))},
+	}
+	rollout.Status.CurrentStepIndex = ptr.To(int32(1))
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "user-bucket"}}
+	rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations = map[string]string{
+		"load-balance": "round_robin",
+	}
+
+	client := fake.NewSimpleClientset()
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(networkingIngress(StableIngress, 80, stableService)))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	// 1. setHeaderRoute when canary Ingress does not exist yet creates it with exact header match and weight 0
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "user-bucket",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "X-User-Id",
+			HeaderValue: &v1alpha1.StringMatch{Exact: "internal-user"},
+		}},
+	})
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	canary, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "0", canary.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+	assert.Equal(t, "X-User-Id", canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"])
+	assert.Equal(t, "internal-user", canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"])
+	assert.Equal(t, "round_robin", canary.Annotations["nginx.ingress.kubernetes.io/load-balance"])
+
+	// 2. SetWeight preserves the active managed header annotations
+	err = r.SetWeight(10)
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	canary, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "10", canary.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+	assert.Equal(t, "internal-user", canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"])
+
+	// 3. Updating to a regex match replaces exact match and removes canary-by-header-value
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "user-bucket",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "X-User-Hash",
+			HeaderValue: &v1alpha1.StringMatch{Regex: ".*(00|01)$"},
+		}},
+	})
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	canary, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "X-User-Hash", canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"])
+	assert.Equal(t, ".*(00|01)$", canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+	_, hasExact := canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	assert.False(t, hasExact, "stale canary-by-header-value should be removed")
+	assert.Equal(t, "10", canary.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+
+	// 4. Prefix match maps to an anchored regex pattern
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "user-bucket",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "X-User-Hash",
+			HeaderValue: &v1alpha1.StringMatch{Prefix: "alpha."},
+		}},
+	})
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	canary, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, `^alpha\.`, canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+
+	// 5. Unsetting the header route (match: nil) removes managed annotations but keeps static ones
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{Name: "user-bucket"})
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	canary, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasHeader := canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+	_, hasPattern := canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"]
+	_, hasManaged := canary.Annotations[managedHeaderRouteAnnotation]
+	assert.False(t, hasHeader)
+	assert.False(t, hasPattern)
+	assert.False(t, hasManaged)
+	assert.Equal(t, "round_robin", canary.Annotations["nginx.ingress.kubernetes.io/load-balance"])
+	assert.Equal(t, "10", canary.Annotations["nginx.ingress.kubernetes.io/canary-weight"])
+
+	// 6. Set again and verify RemoveManagedRoutes cleans up on rollout completion/abort
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "user-bucket",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "X-Canary",
+			HeaderValue: &v1alpha1.StringMatch{Exact: "true"},
+		}},
+	})
+	assert.NoError(t, err)
+	syncIngressInformer(t, k8sI, client, CanaryIngress)
+	err = r.RemoveManagedRoutes()
+	assert.NoError(t, err)
+	canary, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasHeader = canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+	_, hasExact = canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	_, hasManaged = canary.Annotations[managedHeaderRouteAnnotation]
+	assert.False(t, hasHeader)
+	assert.False(t, hasExact)
+	assert.False(t, hasManaged)
+
+	// The patch carries metadata.uid so it fails against a deleted-and-recreated Ingress (uid is immutable).
+	var patchAction k8stesting.PatchAction
+	for _, a := range client.Actions() {
+		if pa, ok := a.(k8stesting.PatchAction); ok {
+			patchAction = pa
+		}
+	}
+	assert.NotNil(t, patchAction)
+	assert.Equal(t, types.MergePatchType, patchAction.GetPatchType())
+	assert.Contains(t, string(patchAction.GetPatch()), `"uid"`)
+}
+
+func TestSetHeaderRouteCustomAnnotationPrefixAndMultiIngress(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, "", []string{StableIngress, StableIngresses})
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "r1"}}
+	rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AnnotationPrefix = "custom.ingress.kubernetes.io"
+
+	client := fake.NewSimpleClientset()
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	for _, name := range []string{StableIngress, StableIngresses} {
+		assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(networkingIngress(name, 80, stableService)))
+	}
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "X-Env",
+			HeaderValue: &v1alpha1.StringMatch{Exact: "preview"},
+		}},
+	})
+	assert.NoError(t, err)
+	for _, name := range []string{CanaryIngress, "rollout-additional-stable-ingress-canary"} {
+		ing, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), name, metav1.GetOptions{})
+		assert.NoError(t, err)
+		assert.Equal(t, "X-Env", ing.Annotations["custom.ingress.kubernetes.io/canary-by-header"])
+		assert.Equal(t, "preview", ing.Annotations["custom.ingress.kubernetes.io/canary-by-header-value"])
+	}
+}
+
+func TestSetHeaderRouteErrors(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	other := canaryOwnedByOther(CanaryIngress, canaryService)
+	client := fake.NewSimpleClientset(other)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(networkingIngress(StableIngress, 80, stableService)))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	// Multiple header matches are not supported by NGINX Ingress
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{
+			{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{Exact: "1"}},
+			{HeaderName: "X-B", HeaderValue: &v1alpha1.StringMatch{Exact: "2"}},
+		},
+	})
+	assert.ErrorContains(t, err, "at most one header match")
+
+	// Missing headerValue
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{}}},
+	})
+	assert.ErrorContains(t, err, "must specify exactly one")
+
+	// Nil headerValue returns an error rather than panicking
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-A"}},
+	})
+	assert.ErrorContains(t, err, "must specify exactly one")
+
+	// Canary ingress owned by a different object
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(other))
+	err = r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{Exact: "1"}}},
+	})
+	assert.ErrorContains(t, err, "controlled by different object")
+}
+
+func TestHeaderRouteWithAnotherHeaderRouter(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	rollout.Status.StableRS = "stable-hash"
+	rollout.Status.CurrentPodHash = "canary-hash"
+	stable := networkingIngress(StableIngress, 80, stableService)
+	canary := networkingIngress(CanaryIngress, 80, canaryService)
+	canary.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(rollout, schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"})}
+	canary.Annotations["nginx.ingress.kubernetes.io/canary"] = "true"
+	canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"] = "X-User"
+	canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"] = "alice"
+	canary.Annotations[managedHeaderRouteAnnotation] = "r1"
+
+	client := fake.NewSimpleClientset(stable, canary)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(stable))
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(canary))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	// Istio added after NGINX installed a header route, together with a static NGINX header annotation
+	rollout.Spec.Strategy.Canary.TrafficRouting.Istio = &v1alpha1.IstioTrafficRouting{}
+	rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.CanaryIngressAnnotations = map[string]string{
+		"nginx.ingress.kubernetes.io/canary-by-header": "X-Static",
+	}
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	// New header steps are left to the other router, even with multiple matches
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "r2",
+		Match: []v1alpha1.HeaderRoutingMatch{
+			{HeaderName: "X-A", HeaderValue: &v1alpha1.StringMatch{Exact: "1"}},
+			{HeaderName: "X-B", HeaderValue: &v1alpha1.StringMatch{Exact: "2"}},
+		},
+	}))
+	assert.Empty(t, client.Actions())
+
+	// The previously installed NGINX route is still cleaned up
+	assert.NoError(t, r.RemoveManagedRoutes())
+	live, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasValue := live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	_, hasMarker := live.Annotations[managedHeaderRouteAnnotation]
+	assert.False(t, hasValue)
+	assert.False(t, hasMarker)
+	assert.Equal(t, "X-Static", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header"], "configured static header annotation is kept")
+}
+
+func canaryOwnedByOther(name, svc string) *networkingv1.Ingress {
+	ing := networkingIngress(name, 80, svc)
+	ing.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: "argoproj.io/v1alpha1",
+		Kind:       "Rollout",
+		Name:       "another-rollout",
+		UID:        "other-uid",
+		Controller: ptr.To(true),
+	}}
+	return ing
+}
+
+func TestSetHeaderRouteStaleCacheAndRouteNames(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	rollout.Status.StableRS = "stable-hash"
+	rollout.Status.CurrentPodHash = "canary-hash" // rollout in progress
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "route-a"}, {Name: "route-b"}}
+	stable := networkingIngress(StableIngress, 80, stableService)
+	canary := networkingIngress(CanaryIngress, 80, canaryService)
+	canary.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(rollout, schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"})}
+	canary.Annotations["nginx.ingress.kubernetes.io/canary"] = "true"
+	canary.Annotations["nginx.ingress.kubernetes.io/canary-weight"] = "0"
+
+	client := fake.NewSimpleClientset(stable, canary)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(stable))
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(canary))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	recorder := record.NewFakeEventRecorder()
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       recorder,
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	// NOTE: intentionally never syncing the informer cache in this test to simulate cache lag across immediate steps.
+
+	// 1. exact -> regex on consecutive steps without informer sync must not leave canary-by-header-value behind
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "route-a",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "alice"}}},
+	}))
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "route-a",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Regex: ".*00$"}}},
+	}))
+	live, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, ".*00$", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+	_, hasValue := live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	assert.False(t, hasValue, "exact value annotation must not leak when switching to regex")
+
+	// 2. Unsetting a different route name must not remove the active route
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{Name: "route-b"}))
+	live, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, ".*00$", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"])
+
+	// 3. Unsetting the matching route name immediately after set (stale cache) still removes it from live state
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{Name: "route-a"}))
+	live, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasPattern := live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-pattern"]
+	assert.False(t, hasPattern)
+
+	// 4. Mid-rollout new revision: RemoveManagedRoutes (stale cache sees nothing) then SetHeaderRoute must still apply the route
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "route-a",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "bob"}}},
+	}))
+	assert.NoError(t, r.RemoveManagedRoutes())
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "route-a",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "bob"}}},
+	}))
+	live, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "bob", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"])
+
+	// 5. Replacing with a different route name emits a warning event
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "route-b",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-Env", HeaderValue: &v1alpha1.StringMatch{Exact: "preview"}}},
+	}))
+	assert.Contains(t, strings.Join(recorder.Events(), "\n"), "ReplacingHeaderRoute")
+
+	// 6. Mid-rollout revision replacement with a lagging informer cache must still clean up live state,
+	// even if managedRoutes was removed from the spec.
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = nil
+	assert.NoError(t, r.RemoveManagedRoutes())
+	live, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasHeader := live.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+	_, hasValue = live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	_, hasManaged := live.Annotations[managedHeaderRouteAnnotation]
+	assert.False(t, hasHeader)
+	assert.False(t, hasValue)
+	assert.False(t, hasManaged)
+
+	// 7. Steady-state (fully promoted) Rollout without managed routes in cache skips live API calls.
+	rollout.Status.CurrentPodHash = rollout.Status.StableRS
+	beforeActions := len(client.Actions())
+	assert.NoError(t, r.RemoveManagedRoutes())
+	assert.Equal(t, beforeActions, len(client.Actions()), "steady-state RemoveManagedRoutes should not issue live API calls when cache has no marker")
+}
+
+func TestRemoveManagedRoutesPreservesStaticAnnotations(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	rollout.Status.StableRS = "stable-hash"
+	rollout.Status.CurrentPodHash = "canary-hash" // active rollout without setHeaderRoute steps
+	rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AdditionalIngressAnnotations = map[string]string{
+		"canary-by-header":       "X-Static-Canary",
+		"canary-by-header-value": "true",
+	}
+	stable := networkingIngress(StableIngress, 80, stableService)
+	canary := networkingIngress(CanaryIngress, 80, canaryService)
+	canary.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(rollout, schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"})}
+	canary.Annotations["nginx.ingress.kubernetes.io/canary"] = "true"
+	canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header"] = "X-Static-Canary"
+	canary.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"] = "true"
+
+	client := fake.NewSimpleClientset(stable, canary)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(stable))
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(canary))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	assert.NoError(t, r.RemoveManagedRoutes())
+	live, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	assert.Equal(t, "X-Static-Canary", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header"])
+	assert.Equal(t, "true", live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"])
+}
+
+func TestSetHeaderRouteAnnotationPrefixChange(t *testing.T) {
+	rollout := fakeRollout(stableService, canaryService, StableIngress, nil)
+	rollout.Status.StableRS = "stable-hash"
+	rollout.Status.CurrentPodHash = "canary-hash"
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "r1"}}
+	stable := networkingIngress(StableIngress, 80, stableService)
+	canary := networkingIngress(CanaryIngress, 80, canaryService)
+	canary.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(rollout, schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"})}
+	canary.Annotations["nginx.ingress.kubernetes.io/canary"] = "true"
+
+	client := fake.NewSimpleClientset(stable, canary)
+	k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(stable))
+	assert.NoError(t, k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(canary))
+	ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+	assert.NoError(t, err)
+	r := NewReconciler(ReconcilerConfig{
+		Rollout:        rollout,
+		Client:         client,
+		Recorder:       record.NewFakeEventRecorder(),
+		ControllerKind: schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Rollout"},
+		IngressWrapper: ingressWrapper,
+	})
+
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "alice"}}},
+	}))
+	rollout.Spec.Strategy.Canary.TrafficRouting.Nginx.AnnotationPrefix = "custom.ingress.kubernetes.io"
+	assert.NoError(t, r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name:  "r1",
+		Match: []v1alpha1.HeaderRoutingMatch{{HeaderName: "X-User", HeaderValue: &v1alpha1.StringMatch{Exact: "bob"}}},
+	}))
+
+	live, err := client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasOldPrefix := live.Annotations["nginx.ingress.kubernetes.io/canary-by-header-value"]
+	assert.False(t, hasOldPrefix, "old-prefix header annotation should be removed when setting the new route")
+	assert.Equal(t, "bob", live.Annotations["custom.ingress.kubernetes.io/canary-by-header-value"])
+
+	assert.NoError(t, r.RemoveManagedRoutes())
+	live, err = client.NetworkingV1().Ingresses(metav1.NamespaceDefault).Get(context.Background(), CanaryIngress, metav1.GetOptions{})
+	assert.NoError(t, err)
+	_, hasOldPrefix = live.Annotations["nginx.ingress.kubernetes.io/canary-by-header"]
+	_, hasNewPrefix := live.Annotations["custom.ingress.kubernetes.io/canary-by-header"]
+	assert.False(t, hasOldPrefix)
+	assert.False(t, hasNewPrefix)
 }
