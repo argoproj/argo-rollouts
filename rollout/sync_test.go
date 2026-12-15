@@ -1369,6 +1369,58 @@ func TestPersistRolloutStatusConditionsObservedGeneration(t *testing.T) {
 		}, observedGenerations(roCtx.newRollout.Status))
 	})
 
+	t.Run("stale Paused condition while the rollout is aborted", func(t *testing.T) {
+		r := newStaleRollout()
+		paused, _ := newPausedCondition(true)
+		paused.ObservedGeneration = r.Generation - 1
+		conditions.SetRolloutCondition(&r.Status, paused)
+		aborted, _ := newProgressingCondition(conditions.RolloutAbortedReason, r, "")
+		aborted.ObservedGeneration = r.Generation - 1
+		conditions.SetRolloutCondition(&r.Status, aborted)
+		r.Status.Abort = true
+		now := timeutil.MetaNow()
+		r.Status.AbortedAt = &now
+
+		clientset := fake.NewSimpleClientset(r)
+		roCtx := newCtx(r, clientset)
+		newStatus := roCtx.rollout.Status
+		assert.NoError(t, roCtx.persistRolloutStatus(&newStatus))
+		require.NotNil(t, roCtx.newRollout)
+		pausedCond := conditions.GetRolloutCondition(roCtx.newRollout.Status, v1alpha1.RolloutPaused)
+		assert.Equal(t, corev1.ConditionTrue, pausedCond.Status)
+		generations := observedGenerations(roCtx.newRollout.Status)
+		assert.Equal(t, r.Generation-1, generations[v1alpha1.RolloutPaused])
+		assert.Equal(t, r.Generation, generations[v1alpha1.RolloutProgressing])
+
+		// The kept generation does not cause another patch
+		roCtx = newCtx(roCtx.newRollout, clientset)
+		newStatus = roCtx.rollout.Status
+		assert.NoError(t, roCtx.persistRolloutStatus(&newStatus))
+		assert.Nil(t, roCtx.newRollout)
+	})
+
+	t.Run("InvalidSpec without a generation from an older controller", func(t *testing.T) {
+		r := newStaleRollout()
+		specErr := errors.New("bad spec")
+		msg := fmt.Sprintf("The Rollout \"%s\" is invalid: %s", r.Name, specErr)
+		invalid := conditions.NewRolloutCondition(v1alpha1.InvalidSpec, corev1.ConditionTrue, conditions.InvalidSpecReason, msg)
+		invalid.LastUpdateTime = metav1.NewTime(timeutil.Now().Add(-time.Minute).Truncate(time.Second))
+		conditions.SetRolloutCondition(&r.Status, *invalid)
+
+		clientset := fake.NewSimpleClientset(r)
+		roCtx := newCtx(r, clientset)
+		assert.NoError(t, roCtx.createInvalidRolloutCondition(specErr, r))
+		require.NotNil(t, roCtx.newRollout)
+		cond := conditions.GetRolloutCondition(roCtx.newRollout.Status, v1alpha1.InvalidSpec)
+		assert.Equal(t, r.Generation, cond.ObservedGeneration)
+		assert.True(t, cond.LastUpdateTime.Equal(&invalid.LastUpdateTime))
+
+		// It is only written once
+		roCtx = newCtx(roCtx.newRollout, clientset)
+		assert.NoError(t, roCtx.createInvalidRolloutCondition(specErr, roCtx.rollout))
+		assert.Nil(t, roCtx.newRollout)
+	})
+
 	t.Run("only InvalidSpec is evaluated when the spec is invalid", func(t *testing.T) {
 		r := newStaleRollout()
 		specErr := errors.New("bad spec")

@@ -1078,6 +1078,12 @@ func (c *rolloutContext) setConditionsObservedGeneration(newStatus *v1alpha1.Rol
 	for _, cond := range c.pausedConditionUpdates(newStatus) {
 		pending[cond.Type] = true
 	}
+	// checkPausedConditions leaves a stale Paused condition alone while the rollout is aborted
+	isPaused := len(newStatus.PauseConditions) > 0 || c.rollout.Spec.Paused
+	pausedCond := conditions.GetRolloutCondition(*newStatus, v1alpha1.RolloutPaused)
+	if pausedCond != nil && (pausedCond.Status == corev1.ConditionTrue) != isPaused {
+		pending[v1alpha1.RolloutPaused] = true
+	}
 	for _, cond := range newStatus.Conditions {
 		generation := c.rollout.Generation
 		if pending[cond.Type] {
