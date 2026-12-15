@@ -2848,16 +2848,86 @@ func TestCreateMirrorRouteNoSetWeightRoute(t *testing.T) {
 	var mirrorRoute map[string]any
 	var err error
 	assert.NotPanics(t, func() {
-		mirrorRoute, err = createMirrorRoute(v1alpha1.IstioVirtualService{Name: "vsvc"}, httpRoutes, setMirror, "canary", "")
+		mirrorRoute, err = createMirrorRoute(v1alpha1.IstioVirtualService{Name: "vsvc"}, httpRoutes, nil, setMirror, "canary", "")
 	})
 	assert.ErrorContains(t, err, "no http route with destinations found in virtual service 'vsvc'")
 	assert.Nil(t, mirrorRoute)
 
 	// Listing the route makes the same VirtualService work again.
-	mirrorRoute, err = createMirrorRoute(v1alpha1.IstioVirtualService{Name: "vsvc", Routes: []string{"primary"}}, httpRoutes, setMirror, "canary", "")
+	mirrorRoute, err = createMirrorRoute(v1alpha1.IstioVirtualService{Name: "vsvc", Routes: []string{"primary"}}, httpRoutes, nil, setMirror, "canary", "")
 	assert.NoError(t, err)
 	assert.Equal(t, "test-mirror-2", mirrorRoute["name"])
 	assert.Len(t, mirrorRoute["route"], 2)
+}
+
+// TestManagedRoutesWithSingleNamedRoute checks that a Rollout that does not list any routes, which is allowed when the
+// VirtualService has a single route, can run more than one mirror or header route step. The routes added by the earlier
+// steps must not hide the only route of the user.
+func TestManagedRoutesWithSingleNamedRoute(t *testing.T) {
+	const singleNamedRouteVsvc = `apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: vsvc
+  namespace: default
+spec:
+  hosts:
+  - istio-rollout.dev.argoproj.io
+  http:
+  - name: primary
+    route:
+    - destination:
+        host: stable
+        port:
+          number: 8443
+      weight: 100
+    - destination:
+        host: canary
+        port:
+          number: 8443
+      weight: 0`
+
+	ro := rolloutWithHttpRoutes("stable", "canary", "vsvc", nil)
+	ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{
+		{Name: "test-mirror-1"}, {Name: "test-mirror-2"}, {Name: "test-header"},
+	}
+	client := testutil.NewFakeDynamicClient(unstructuredutil.StrToUnstructuredUnsafe(singleNamedRouteVsvc))
+	vsvcLister, druleLister := getIstioListers(client)
+	r := NewReconciler(ro, client, record.NewFakeEventRecorder(), vsvcLister, druleLister, nil)
+
+	for _, name := range []string{"test-mirror-1", "test-mirror-2"} {
+		err := r.SetMirrorRoute(&v1alpha1.SetMirrorRoute{
+			Name:  name,
+			Match: []v1alpha1.RouteMatch{{Method: &v1alpha1.StringMatch{Exact: "GET"}}},
+		})
+		assert.NoError(t, err)
+	}
+	err := r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+		Name: "test-header",
+		Match: []v1alpha1.HeaderRoutingMatch{{
+			HeaderName:  "agent",
+			HeaderValue: &v1alpha1.StringMatch{Exact: "firefox"},
+		}},
+	})
+	assert.NoError(t, err)
+
+	vsvc, err := client.Resource(istioutil.GetIstioVirtualServiceGVR()).Namespace("default").Get(context.TODO(), "vsvc", metav1.GetOptions{})
+	assert.NoError(t, err)
+	httpRoutes, _, err := getVirtualServiceHttpRoutes(vsvc)
+	assert.NoError(t, err)
+	assert.Len(t, httpRoutes, 4)
+
+	for i, name := range []string{"test-mirror-1", "test-mirror-2"} {
+		assert.Equal(t, name, httpRoutes[i].Name)
+		assert.NotNil(t, httpRoutes[i].Mirror)
+		// The non-mirrored traffic keeps the destinations and weights of the primary route.
+		assert.Equal(t, httpRoutes[3].Route, httpRoutes[i].Route)
+	}
+	assert.Equal(t, "test-header", httpRoutes[2].Name)
+	assert.Len(t, httpRoutes[2].Route, 1)
+	if assert.NotNil(t, httpRoutes[2].Route[0].Destination.Port) {
+		assert.Equal(t, uint32(8443), httpRoutes[2].Route[0].Destination.Port.Number)
+	}
+	assert.Equal(t, "primary", httpRoutes[3].Name)
 }
 
 func TestHttpReconcileMirrorRouteWithExtraFields(t *testing.T) {
