@@ -960,16 +960,16 @@ func TestRollBackToStable(t *testing.T) {
 	f.rolloutLister = append(f.rolloutLister, r2)
 	f.objects = append(f.objects, r2)
 
-	updatedRSIndex := f.expectUpdateReplicaSetAction(rs1) // Bump replicaset revision from 1 to 3
-	f.expectUpdateRolloutAction(r2)                       // Bump rollout revision from 1 to 3
-	patchIndex := f.expectPatchRolloutAction(r2)          // Patch rollout status
+	patchedRSIndex := f.expectPatchReplicaSetAction(rs1) // Bump replicaset revision from 1 to 3
+	f.expectUpdateRolloutAction(r2)                      // Bump rollout revision from 1 to 3
+	patchIndex := f.expectPatchRolloutAction(r2)         // Patch rollout status
 	f.run(getKey(r2, t))
 
 	expectedRS1 := rs1.DeepCopy()
 	expectedRS1.Annotations[annotations.RevisionAnnotation] = "3"
 	expectedRS1.Annotations[annotations.RevisionHistoryAnnotation] = "1"
-	firstUpdatedRS1 := f.getUpdatedReplicaSet(updatedRSIndex)
-	assert.Equal(t, expectedRS1, firstUpdatedRS1)
+	firstPatchedRS1 := f.getReplicaSetAfterPatch(patchedRSIndex, rs1)
+	assert.Equal(t, expectedRS1, firstPatchedRS1)
 
 	expectedPatchWithoutSub := `{
 		"status":{
@@ -1023,7 +1023,7 @@ func TestRollBackToActiveReplicaSetWithinWindow(t *testing.T) {
 	f.rolloutLister = append(f.rolloutLister, r2)
 	f.objects = append(f.objects, r2)
 
-	f.expectUpdateReplicaSetAction(rs1)                 // Update replicaset revision from 1 to 3
+	f.expectPatchReplicaSetAction(rs1)                  // Patch replicaset revision from 1 to 3
 	f.expectUpdateRolloutAction(r2)                     // Update rollout revision from 1 to 3
 	rolloutPatchIndex := f.expectPatchRolloutAction(r2) // Patch rollout status
 	f.run(getKey(r2, t))
@@ -1102,15 +1102,14 @@ func TestRollBackToStableAndStepChange(t *testing.T) {
 	f.rolloutLister = append(f.rolloutLister, r2)
 	f.objects = append(f.objects, r2)
 
-	updatedRSIndex := f.expectUpdateReplicaSetAction(rs1)
-	//f.expectUpdateReplicaSetAction(rs1)
+	patchedRSIndex := f.expectPatchReplicaSetAction(rs1)
 	f.expectUpdateRolloutAction(r2)
 	patchIndex := f.expectPatchRolloutAction(r2)
 	f.run(getKey(r2, t))
 
-	updatedReplicaSet := f.getUpdatedReplicaSet(updatedRSIndex)
-	assert.Equal(t, "3", updatedReplicaSet.Annotations[annotations.RevisionAnnotation])
-	assert.Equal(t, "1", updatedReplicaSet.Annotations[annotations.RevisionHistoryAnnotation])
+	patchedReplicaSet := f.getReplicaSetAfterPatch(patchedRSIndex, rs1)
+	assert.Equal(t, "3", patchedReplicaSet.Annotations[annotations.RevisionAnnotation])
+	assert.Equal(t, "1", patchedReplicaSet.Annotations[annotations.RevisionHistoryAnnotation])
 
 	expectedPatchWithoutSub := `{
 		"status":{

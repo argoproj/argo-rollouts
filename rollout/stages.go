@@ -102,7 +102,7 @@ func canaryStageSyncRevisionOnChange(c *rolloutContext) stageResult {
 			err:     fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in rolloutCanary with PodTemplateOrStepsChanged: %w", err),
 		}
 	}
-	c.newRS = newRS
+	c.setNewRS(newRS)
 	return stageResult{outcome: stageStop}
 }
 
@@ -116,7 +116,7 @@ func canaryStageSyncReplicaSets(c *rolloutContext) stageResult {
 			err:     fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in rolloutCanary create true: %w", err),
 		}
 	}
-	c.newRS = newRS
+	c.setNewRS(newRS)
 	return stageResult{outcome: stageContinue}
 }
 

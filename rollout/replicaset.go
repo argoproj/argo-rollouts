@@ -219,7 +219,7 @@ func (c *rolloutContext) syncNewRSReplicasAnnotation() error {
 	if err != nil {
 		return fmt.Errorf("failed to sync replicas annotations in syncNewRSReplicasAnnotation: %w", err)
 	}
-	c.newRS = newRS
+	c.setNewRS(newRS)
 	return nil
 }
 

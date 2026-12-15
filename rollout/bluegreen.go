@@ -27,7 +27,7 @@ func (c *rolloutContext) rolloutBlueGreen() error {
 	if err != nil {
 		return fmt.Errorf("failed to getAllReplicaSetsAndSyncRevision in rolloutBlueGreen create true: %w", err)
 	}
-	c.newRS = newRS
+	c.setNewRS(newRS)
 
 	stageErr := c.runBlueGreenStages(previewSvc, activeSvc)
 	if c.skipStatusSync {
@@ -60,7 +60,7 @@ func (c *rolloutContext) reconcileBlueGreenStableReplicaSet() error {
 		// event for it. scaledRS is c.newRS itself if nothing had to be scaled, so this never replaces c.newRS with
 		// an older copy.
 		c.stableRS = scaledRS
-		c.newRS = scaledRS
+		c.setNewRS(scaledRS)
 	}
 	return nil
 }

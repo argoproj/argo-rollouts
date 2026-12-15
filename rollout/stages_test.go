@@ -116,7 +116,7 @@ func TestCanaryStageSyncFailurePreservesNewRS(t *testing.T) {
 	rs1 := newReplicaSetWithStatus(r1, 10, 10)
 	rs2 := newReplicaSetWithStatus(r2, 1, 1)
 	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
-	// Force syncReplicaSetRevision down the updateReplicaSet path so the injected failure hits.
+	// Make syncReplicaSetRevision write the new revision to the ReplicaSet so the injected failure hits.
 	rs2.Annotations[annotations.RevisionAnnotation] = "1"
 
 	r2 = updateCanaryRolloutStatus(r2, rs1PodHash, 11, 1, 11, false)
@@ -129,7 +129,7 @@ func TestCanaryStageSyncFailurePreservesNewRS(t *testing.T) {
 	f.objects = append(f.objects, r2)
 
 	ctrl, _, _ := f.newController(noResyncPeriodFunc)
-	f.kubeclient.PrependReactor("update", "replicasets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+	f.kubeclient.PrependReactor("patch", "replicasets", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, fmt.Errorf("api server unavailable")
 	})
 	roCtx, err := ctrl.newRolloutContext(r2)
