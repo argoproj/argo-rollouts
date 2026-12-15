@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strconv"
 	"time"
 
@@ -216,10 +217,14 @@ func GetRolloutCondition(status v1alpha1.RolloutStatus, condType v1alpha1.Rollou
 
 // SetRolloutCondition updates the rollout to include the provided condition. If the condition that
 // we are about to add already exists and has the same status and reason, then we are not going to update
-// by returning false. Returns true if the condition was updated
+// by returning false. Returns true if the condition was updated. A change in only the observedGeneration
+// is recorded on the existing condition, but still returns false.
 func SetRolloutCondition(status *v1alpha1.RolloutStatus, condition v1alpha1.RolloutCondition) bool {
 	currentCond := GetRolloutCondition(*status, condition.Type)
 	if currentCond != nil && currentCond.Status == condition.Status && currentCond.Reason == condition.Reason {
+		if condition.ObservedGeneration != 0 {
+			SetRolloutConditionObservedGeneration(status, condition.Type, condition.ObservedGeneration)
+		}
 		return false
 	}
 	// Do not update lastTransitionTime if the status of the condition doesn't change.
@@ -229,6 +234,18 @@ func SetRolloutCondition(status *v1alpha1.RolloutStatus, condition v1alpha1.Roll
 	newConditions := filterOutCondition(status.Conditions, condition.Type)
 	status.Conditions = append(newConditions, condition)
 	return true
+}
+
+// SetRolloutConditionObservedGeneration sets the observedGeneration of the condition with the provided type,
+// if it exists. The conditions are copied first because the slice can be shared with the previous status,
+// and changing it in place would hide the update from the status patch.
+func SetRolloutConditionObservedGeneration(status *v1alpha1.RolloutStatus, condType v1alpha1.RolloutConditionType, generation int64) {
+	status.Conditions = slices.Clone(status.Conditions)
+	for i := range status.Conditions {
+		if status.Conditions[i].Type == condType {
+			status.Conditions[i].ObservedGeneration = generation
+		}
+	}
 }
 
 // RemoveRolloutCondition removes the rollout condition with the provided type.

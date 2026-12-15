@@ -2210,6 +2210,12 @@ export interface GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1RolloutCond
      * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1RolloutCondition
      */
     message?: string;
+    /**
+     * The rollout metadata.generation that the condition was last evaluated against. It is updated even when the rest of the condition does not change.
+     * @type {string}
+     * @memberof GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1RolloutCondition
+     */
+    observedGeneration?: string;
 }
 /**
  * 

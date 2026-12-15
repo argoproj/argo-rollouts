@@ -1438,6 +1438,10 @@ message RolloutCondition {
 
   // A human readable message indicating details about the transition.
   optional string message = 6;
+
+  // The rollout metadata.generation that the condition was last evaluated against. It is updated even
+  // when the rest of the condition does not change.
+  optional int64 observedGeneration = 7;
 }
 
 // RolloutDurationStatus tracks timing for a rollout attempt

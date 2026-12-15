@@ -582,7 +582,27 @@ func calculatePatch(ro *v1alpha1.Rollout, patch string) string {
 	newStatus["observedGeneration"] = newObservedGen
 	newPatch["status"] = newStatus
 	newPatchBytes, _ := json.Marshal(newPatch)
-	return string(newPatchBytes)
+	return setConditionsObservedGeneration(string(newPatchBytes), newRO.Generation)
+}
+
+// setConditionsObservedGeneration sets the generation that a reconciliation records on every condition in
+// the expected status patch
+func setConditionsObservedGeneration(expectedPatch string, generation int64) string {
+	patch := make(map[string]any)
+	err := json.Unmarshal([]byte(expectedPatch), &patch)
+	if err != nil {
+		panic(err)
+	}
+	if conds, ok := patch["status"].(map[string]any)["conditions"].([]any); ok {
+		for _, cond := range conds {
+			cond.(map[string]any)["observedGeneration"] = generation
+		}
+	}
+	patchBytes, err := json.Marshal(patch)
+	if err != nil {
+		panic(err)
+	}
+	return string(patchBytes)
 }
 
 func cleanPatch(expectedPatch string) string {
@@ -611,6 +631,14 @@ type resyncFunc func() time.Duration
 
 func (f *fixture) newController(resync resyncFunc) (*Controller, informers.SharedInformerFactory, kubeinformers.SharedInformerFactory) {
 	f.t.Helper()
+	// Seed the conditions as already evaluated against the current generation, unless the test says otherwise
+	for _, r := range f.rolloutLister {
+		for i := range r.Status.Conditions {
+			if r.Status.Conditions[i].ObservedGeneration == 0 {
+				r.Status.Conditions[i].ObservedGeneration = r.Generation
+			}
+		}
+	}
 	f.client = fake.NewSimpleClientset(f.objects...)
 	f.kubeclient = k8sfake.NewSimpleClientset(f.kubeobjects...)
 

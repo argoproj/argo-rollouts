@@ -636,3 +636,26 @@ func TestComputeStepHash(t *testing.T) {
 	assert.Equal(t, baseline, roWithSameStepsHash)
 	assert.NotEqual(t, baseline, roNoStepsHash)
 }
+
+func TestSetRolloutConditionObservedGeneration(t *testing.T) {
+	cond := *NewRolloutCondition(v1alpha1.RolloutProgressing, v1.ConditionTrue, "Reason", "message")
+	cond.LastUpdateTime = metav1.NewTime(cond.LastUpdateTime.Add(-time.Minute))
+	cond.ObservedGeneration = 1
+	prevStatus := v1alpha1.RolloutStatus{Conditions: []v1alpha1.RolloutCondition{cond}}
+
+	// Only the generation is updated when the status and reason are the same
+	status := prevStatus
+	updated := *NewRolloutCondition(v1alpha1.RolloutProgressing, v1.ConditionTrue, "Reason", "message")
+	updated.ObservedGeneration = 2
+	assert.False(t, SetRolloutCondition(&status, updated))
+	expected := cond
+	expected.ObservedGeneration = 2
+	assert.Equal(t, []v1alpha1.RolloutCondition{expected}, status.Conditions)
+	// The status it was copied from is left alone
+	assert.Equal(t, int64(1), prevStatus.Conditions[0].ObservedGeneration)
+
+	// A condition without a generation does not clear the existing one
+	updated.ObservedGeneration = 0
+	assert.False(t, SetRolloutCondition(&status, updated))
+	assert.Equal(t, int64(2), status.Conditions[0].ObservedGeneration)
+}

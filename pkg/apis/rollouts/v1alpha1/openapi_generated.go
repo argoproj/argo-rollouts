@@ -4368,6 +4368,13 @@ func schema_pkg_apis_rollouts_v1alpha1_RolloutCondition(ref common.ReferenceCall
 							Format:      "",
 						},
 					},
+					"observedGeneration": {
+						SchemaProps: spec.SchemaProps{
+							Description: "The rollout metadata.generation that the condition was last evaluated against. It is updated even when the rest of the condition does not change.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
 				},
 				Required: []string{"type", "status", "lastUpdateTime", "lastTransitionTime", "reason", "message"},
 			},
