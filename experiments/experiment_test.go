@@ -608,6 +608,108 @@ func TestServiceNameSet(t *testing.T) {
 	assert.Equal(t, exCtx.templateServices["bar"].Name, "service-name")
 }
 
+// TestRestoreServiceNameWhenServiceExists verifies that when a template's Service already exists but its
+// serviceName is missing from the status, the name is restored from the existing Service
+func TestRestoreServiceNameWhenServiceExists(t *testing.T) {
+	templates := generateTemplates("bar")
+	setExperimentService(&templates[0])
+	ex := newExperiment("foo", templates, "")
+	ex.Status.TemplateStatuses = []v1alpha1.TemplateStatus{
+		generateTemplatesStatus("bar", 1, 1, v1alpha1.TemplateStatusRunning, now()),
+	}
+
+	rs := templateToRS(ex, templates[0], 1)
+	rs.Labels = map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "abc123"}
+	svc := templateToService(ex, templates[0], *rs)
+
+	exCtx := newTestContext(ex)
+	exCtx.templateRSs["bar"] = rs
+	exCtx.templateServices["bar"] = svc
+
+	serviceCreated := false
+	fakeClient := exCtx.kubeclientset.(*k8sfake.Clientset)
+	fakeClient.PrependReactor("create", "services", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		serviceCreated = true
+		return false, nil, nil
+	})
+
+	newStatus := exCtx.reconcile()
+
+	assert.False(t, serviceCreated, "an existing Service must not be recreated")
+	assert.Equal(t, svc.Name, newStatus.TemplateStatuses[0].ServiceName)
+	assert.Equal(t, "abc123", newStatus.TemplateStatuses[0].PodTemplateHash)
+}
+
+// TestRestoreServiceNameWhileScalingDown verifies that when a completed template is scaling down and its Service is
+// kept because pods are still available, a serviceName missing from the status is restored from the Service
+func TestRestoreServiceNameWhileScalingDown(t *testing.T) {
+	templates := generateTemplates("bar")
+	setExperimentService(&templates[0])
+	ex := newExperiment("foo", templates, "")
+	ex.Status.Phase = v1alpha1.AnalysisPhaseRunning
+	ex.Status.TemplateStatuses = []v1alpha1.TemplateStatus{
+		generateTemplatesStatus("bar", 1, 1, v1alpha1.TemplateStatusSuccessful, now()),
+	}
+
+	rs := templateToRS(ex, templates[0], 1)
+	rs.Labels = map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "abc123"}
+	svc := templateToService(ex, templates[0], *rs)
+
+	exCtx := newTestContext(ex, rs)
+	exCtx.templateRSs["bar"] = rs
+	exCtx.templateServices["bar"] = svc
+
+	serviceDeleted := false
+	fakeClient := exCtx.kubeclientset.(*k8sfake.Clientset)
+	fakeClient.PrependReactor("delete", "services", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		serviceDeleted = true
+		return false, nil, nil
+	})
+
+	newStatus := exCtx.reconcile()
+
+	assert.False(t, serviceDeleted, "the Service must be kept while pods are still available")
+	assert.Equal(t, v1alpha1.TemplateStatusSuccessful, newStatus.TemplateStatuses[0].Status)
+	assert.Equal(t, svc.Name, newStatus.TemplateStatuses[0].ServiceName)
+	assert.Equal(t, "abc123", newStatus.TemplateStatuses[0].PodTemplateHash)
+}
+
+// TestRestoreCustomServiceNameWhileScalingDown verifies that a template's Service with a custom name is restored to
+// the status while the template is scaling down and the Service is kept because pods are still available
+func TestRestoreCustomServiceNameWhileScalingDown(t *testing.T) {
+	templates := generateTemplates("bar")
+	setExperimentService(&templates[0])
+	templates[0].Service.Name = "custom"
+	ex := newExperiment("foo", templates, "")
+	ex.Status.Phase = v1alpha1.AnalysisPhaseRunning
+	ex.Status.TemplateStatuses = []v1alpha1.TemplateStatus{
+		generateTemplatesStatus("bar", 1, 1, v1alpha1.TemplateStatusSuccessful, now()),
+	}
+
+	rs := templateToRS(ex, templates[0], 1)
+	rs.Labels = map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "abc123"}
+	svc := templateToService(ex, templates[0], *rs)
+	svc.Name = "custom"
+
+	exCtx := newTestContext(ex, rs)
+	exCtx.templateRSs["bar"] = rs
+	exCtx.templateServices["bar"] = svc
+
+	serviceDeleted := false
+	fakeClient := exCtx.kubeclientset.(*k8sfake.Clientset)
+	fakeClient.PrependReactor("delete", "services", func(action kubetesting.Action) (handled bool, ret runtime.Object, err error) {
+		serviceDeleted = true
+		return false, nil, nil
+	})
+
+	newStatus := exCtx.reconcile()
+
+	assert.False(t, serviceDeleted, "the Service must be kept while pods are still available")
+	assert.Equal(t, v1alpha1.TemplateStatusSuccessful, newStatus.TemplateStatuses[0].Status)
+	assert.Equal(t, "custom", newStatus.TemplateStatuses[0].ServiceName)
+	assert.Equal(t, "abc123", newStatus.TemplateStatuses[0].PodTemplateHash)
+}
+
 func TestCreatenalysisRunWithClusterTemplatesAndTemplateAndInnerTemplates(t *testing.T) {
 
 	at := analysisTemplateWithNamespacedAnalysisRefs("bar", "bar2")
