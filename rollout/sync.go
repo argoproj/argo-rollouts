@@ -854,8 +854,10 @@ func (c *rolloutContext) evaluateProgressDeadlineAbort(newStatus *v1alpha1.Rollo
 	}
 	c.pauseContext.AddAbort(msg)
 	// calculateRolloutConditions emits the RolloutAborted event for this abort while IsAborted is
-	// true. A RemoveAbort in the same reconcile (full promotion, rollback within the window) keeps
-	// it false, so the event is emitted here instead, once, when the abort is first recorded.
+	// true. A RemoveAbort in the same reconcile (full promotion, rollback) keeps it false, so the
+	// event is emitted here instead, once, when the abort is first recorded. This checks
+	// status.abort and not status.abortedAt: a retry only clears status.abort, and a stalled full
+	// promotion is aborted again in the next reconcile.
 	if !c.pauseContext.IsAborted() && !c.rollout.Status.Abort {
 		c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: conditions.RolloutAbortedReason}, msg)
 	}
@@ -888,7 +890,14 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 			message = fmt.Sprintf("%s: %s", message, c.pauseContext.abortMessage)
 		}
 		condition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.RolloutAbortedReason, message)
-		if conditions.SetRolloutCondition(newStatus, *condition) {
+		// status.abortedAt is set once an abort is recorded. If it is already set, the event was
+		// sent when the abort was recorded (e.g. by evaluateProgressDeadlineAbort) and this
+		// reconcile only sets the condition, e.g. after a scaling event. A retry only clears
+		// status.abort, so abortedAt is still set until the next full reconcile. An abort while
+		// the Progressing reason is still RolloutRetry is therefore a new one.
+		prevCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutProgressing)
+		retried := prevCond != nil && prevCond.Reason == conditions.RolloutRetryReason
+		if conditions.SetRolloutCondition(newStatus, *condition) && (c.rollout.Status.AbortedAt == nil || retried) {
 			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: conditions.RolloutAbortedReason}, message)
 		}
 	}

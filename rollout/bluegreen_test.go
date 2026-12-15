@@ -258,6 +258,66 @@ func TestBlueGreenProgressDeadlineAbort(t *testing.T) {
 	}
 }
 
+// TestBlueGreenRollbackProgressDeadlineAbort verifies that a progress-deadline abort during a rollback
+// without a preview service, to a ReplicaSet that is still scaled up, emits a single RolloutAborted
+// event. The pod template change calls RemoveAbort only in the first reconcile, so
+// calculateRolloutConditions sees the recorded abort in the second one.
+func TestBlueGreenRollbackProgressDeadlineAbort(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newBlueGreenRollout("foo", 1, nil, "active", "")
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](10)
+	r1.Spec.ProgressDeadlineAbort = true
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 1, 1)
+	rs2 := newReplicaSetWithStatus(r2, 1, 1)
+	rs1.CreationTimestamp = metav1.NewTime(timeutil.Now().Add(-2 * time.Hour))
+	rs2.CreationTimestamp = metav1.NewTime(timeutil.Now().Add(-1 * time.Hour))
+	// rs1 is still scaled up within its scale down delay
+	inTheFuture := timeutil.Now().Add(10 * time.Second).UTC().Format(time.RFC3339)
+	rs1.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey] = inTheFuture
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	// rs2 has been healthy for longer than progressDeadlineSeconds
+	r2 = updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 1, 1, 2, 1, false, true, true)
+	r2.Status.ObservedGeneration = strconv.Itoa(int(r2.Generation))
+	healthyCond, _ := newHealthyCondition(true)
+	conditions.SetRolloutCondition(&r2.Status, healthyCond)
+	progressingCond, _ := newProgressingCondition(conditions.NewRSAvailableReason, rs2, "")
+	progressingCond.LastUpdateTime = metav1.NewTime(timeutil.Now().Add(-1 * time.Hour))
+	progressingCond.LastTransitionTime = progressingCond.LastUpdateTime
+	conditions.SetRolloutCondition(&r2.Status, progressingCond)
+
+	// roll back to the rs1 pod template
+	r2.Spec.Template = r1.Spec.Template
+	r2.Generation++
+	annotations.SetRolloutRevision(r2, "3")
+
+	activeSelector := map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}
+	activeSvc := newService("active", 80, activeSelector, r2)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, activeSvc, rs1, rs2)
+	f.serviceLister = append(f.serviceLister, activeSvc)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	f.expectUpdateReplicaSetAction(rs1)          // sync 1: sync the revision annotation
+	patchIndex := f.expectPatchRolloutAction(r2) // sync 1: record the abort
+	f.expectGetRolloutAction(r2)                 // re-seed between syncs
+	f.expectPatchReplicaSetAction(rs1)           // sync 2: remove the scale down deadline
+	f.expectPatchRolloutAction(r2)               // sync 2: patch status
+	f.runWithSyncs(getKey(r2, t), 2)
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	assert.Equal(t, rs1PodHash, patchedRollout.Status.CurrentPodHash)
+	f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
+}
+
 // TestSetServiceManagedBy ensures the managed by annotation is set in the service is set
 func TestSetServiceManagedBy(t *testing.T) {
 	f := newFixture(t)
