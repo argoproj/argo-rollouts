@@ -25,8 +25,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
+	k8srecord "k8s.io/client-go/tools/record"
+	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	argofake "github.com/argoproj/argo-rollouts/pkg/client/clientset/versioned/fake"
@@ -39,6 +42,64 @@ import (
 var (
 	noResyncPeriodFunc = func() time.Duration { return 0 }
 )
+
+type recordingAPIFactory struct {
+	api                       api.API
+	err                       error
+	getAPICalls               int
+	getAPIsFromNamespaceCalls int
+	namespace                 string
+}
+
+func (f *recordingAPIFactory) GetAPI() (api.API, error) {
+	f.getAPICalls++
+	return f.api, f.err
+}
+
+func (f *recordingAPIFactory) GetAPIsFromNamespace(namespace string) (map[string]api.API, error) {
+	f.getAPIsFromNamespaceCalls++
+	f.namespace = namespace
+	if f.err != nil {
+		return nil, f.err
+	}
+	return map[string]api.API{namespace: f.api}, nil
+}
+
+func newTestEventRecorder(apiFactory api.Factory, selfServiceNotificationEnabled bool) *EventRecorderAdapter {
+	recorder := NewEventRecorder(
+		fake.NewSimpleClientset(),
+		prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "rollout_events_total",
+			},
+			[]string{"name", "namespace", "type", "reason"},
+		),
+		prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "notification_send_error",
+			},
+			[]string{"name", "namespace", "type", "reason"},
+		),
+		prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "notification_send_success",
+			},
+			[]string{"name", "namespace", "type", "reason"},
+		),
+		prometheus.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "notification_send_performance",
+				Help:    "Notification send performance.",
+				Buckets: []float64{0.01, 0.15, .25, .5, 1},
+			},
+			[]string{"namespace", "name"},
+		),
+		apiFactory,
+		selfServiceNotificationEnabled,
+	).(*EventRecorderAdapter)
+	recorder.Recorder = k8srecord.NewFakeRecorder(1000)
+	return recorder
+}
 
 func TestRecordLog(t *testing.T) {
 	prevOutput := log.StandardLogger().Out
@@ -99,6 +160,94 @@ func TestIncCounter(t *testing.T) {
 	m.Write(&buf)
 	assert.Equal(t, float64(3), *buf.Counter.Value)
 	assert.Equal(t, []string{"FooReason", "FooReason", "FooReason"}, rec.Events())
+}
+
+func TestEventRecorderNotificationAPIScope(t *testing.T) {
+	rollout := v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "guestbook",
+			Namespace: "team-a",
+		},
+	}
+
+	tests := []struct {
+		name                           string
+		selfServiceNotificationEnabled bool
+		wantGetAPICalls                int
+		wantGetAPIsFromNamespaceCalls  int
+		wantNamespace                  string
+	}{
+		{
+			name:                           "self service disabled uses controller namespace API",
+			selfServiceNotificationEnabled: false,
+			wantGetAPICalls:                1,
+			wantGetAPIsFromNamespaceCalls:  0,
+		},
+		{
+			name:                           "self service enabled uses rollout namespace APIs",
+			selfServiceNotificationEnabled: true,
+			wantGetAPICalls:                0,
+			wantGetAPIsFromNamespaceCalls:  1,
+			wantNamespace:                  "team-a",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockCtrl := gomock.NewController(t)
+			mockAPI := mocks.NewMockAPI(mockCtrl)
+			mockAPI.EXPECT().GetConfig().Return(api.Config{}).AnyTimes()
+			apiFactory := &recordingAPIFactory{api: mockAPI}
+			rec := newTestEventRecorder(apiFactory, tt.selfServiceNotificationEnabled)
+
+			rec.Eventf(&rollout, EventOptions{EventReason: "FooReason"}, "something happened")
+
+			assert.Equal(t, tt.wantGetAPICalls, apiFactory.getAPICalls)
+			assert.Equal(t, tt.wantGetAPIsFromNamespaceCalls, apiFactory.getAPIsFromNamespaceCalls)
+			assert.Equal(t, tt.wantNamespace, apiFactory.namespace)
+		})
+	}
+}
+
+func TestEventRecorderNotificationAPIScopeError(t *testing.T) {
+	expectedErr := errors.New("failed to get notification api")
+
+	tests := []struct {
+		name                           string
+		selfServiceNotificationEnabled bool
+		wantGetAPICalls                int
+		wantGetAPIsFromNamespaceCalls  int
+		wantNamespace                  string
+	}{
+		{
+			name:            "self service disabled returns GetAPI error",
+			wantGetAPICalls: 1,
+		},
+		{
+			name:                           "self service enabled returns namespace API error",
+			selfServiceNotificationEnabled: true,
+			wantGetAPIsFromNamespaceCalls:  1,
+			wantNamespace:                  "team-a",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apiFactory := &recordingAPIFactory{err: expectedErr}
+			rec := &EventRecorderAdapter{
+				apiFactory:                     apiFactory,
+				selfServiceNotificationEnabled: tt.selfServiceNotificationEnabled,
+			}
+
+			apis, err := rec.getNotificationAPIs("team-a")
+
+			assert.Nil(t, apis)
+			assert.ErrorIs(t, err, expectedErr)
+			assert.Equal(t, tt.wantGetAPICalls, apiFactory.getAPICalls)
+			assert.Equal(t, tt.wantGetAPIsFromNamespaceCalls, apiFactory.getAPIsFromNamespaceCalls)
+			assert.Equal(t, tt.wantNamespace, apiFactory.namespace)
+		})
+	}
 }
 
 func TestSendNotifications(t *testing.T) {
@@ -672,6 +821,80 @@ func TestNewAPIFactorySettings(t *testing.T) {
 			assert.Equal(t, test.expected(obj, arsObj), vars)
 		})
 	}
+}
+
+// TestNewAPIFactorySettingsForRolloutPlugin verifies notifications for a RolloutPlugin get the
+// AnalysisRuns it controls (by owner UID, newest first) and none of another's.
+func TestNewAPIFactorySettingsForRolloutPlugin(t *testing.T) {
+	rp := v1alpha1.RolloutPlugin{
+		ObjectMeta: metav1.ObjectMeta{Name: "rp", Namespace: "default", UID: "rp-uid"},
+	}
+	analysisRun := func(name, namespace string, age time.Duration, owner metav1.OwnerReference) *v1alpha1.AnalysisRun {
+		return &v1alpha1.AnalysisRun{ObjectMeta: metav1.ObjectMeta{
+			Name:              name,
+			Namespace:         namespace,
+			CreationTimestamp: metav1.NewTime(timeutil.Now().Add(-age)),
+			OwnerReferences:   []metav1.OwnerReference{owner},
+		}}
+	}
+	controlledBy := func(uid types.UID) metav1.OwnerReference {
+		return metav1.OwnerReference{APIVersion: "argoproj.io/v1alpha1", Kind: "RolloutPlugin", Name: "rp", UID: uid, Controller: ptr.To(true)}
+	}
+	older := analysisRun("rp-rev-1-0", "default", 2*time.Hour, controlledBy("rp-uid"))
+	newer := analysisRun("rp-rev-2-0", "default", time.Hour, controlledBy("rp-uid"))
+	// A name prefix or a recreated RolloutPlugin of the same name
+	// must not match.
+	otherRP := analysisRun("rp-rev-3-0", "default", 0, controlledBy("old-rp-uid"))
+	notController := analysisRun("rp-rev-4-0", "default", 0, metav1.OwnerReference{APIVersion: "argoproj.io/v1alpha1", Kind: "RolloutPlugin", Name: "rp", UID: "rp-uid"})
+	otherNamespace := analysisRun("rp-rev-5-0", "other", 0, controlledBy("rp-uid"))
+
+	secret := corev1.Secret{Data: map[string][]byte{"token": []byte("value")}}
+	configMap := corev1.ConfigMap{Data: map[string]string{"context": "environment: dev"}}
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&rp)
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name       string
+		arInformer argoinformers.AnalysisRunInformer
+		want       []*v1alpha1.AnalysisRun
+		noARs      bool
+	}{
+		{
+			name:       "owned AnalysisRuns, newest first",
+			arInformer: createAnalysisRunInformer([]*v1alpha1.AnalysisRun{older, otherRP, newer, notController, otherNamespace}),
+			want:       []*v1alpha1.AnalysisRun{newer, older},
+		},
+		{
+			name:       "nil when none are owned",
+			arInformer: createAnalysisRunInformer([]*v1alpha1.AnalysisRun{otherRP, notController, otherNamespace}),
+		},
+		{
+			name:  "arInformer is nil",
+			noARs: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			getVars, err := NewAPIFactorySettingsForRolloutPlugin(test.arInformer).InitGetVars(nil, &configMap, &secret)
+			require.NoError(t, err)
+
+			want := map[string]any{"rolloutPlugin": obj, "time": timeExprs, "secrets": secret.Data, "context": map[string]string{"environment": "dev"}}
+			if !test.noARs {
+				var arsObj any
+				if test.want != nil {
+					arBytes, err := json.Marshal(test.want)
+					require.NoError(t, err)
+					require.NoError(t, json.Unmarshal(arBytes, &arsObj))
+				}
+				want["analysisRuns"] = arsObj
+			}
+			assert.Equal(t, want, getVars(obj, services.Destination{}))
+		})
+	}
+
+	invalid := corev1.ConfigMap{Data: map[string]string{"context": "environment: [unclosed"}}
+	getVars, err := NewAPIFactorySettingsForRolloutPlugin(nil).InitGetVars(nil, &invalid, &secret)
+	require.Error(t, err)
+	assert.Nil(t, getVars)
 }
 
 func TestGetNotificationContext(t *testing.T) {

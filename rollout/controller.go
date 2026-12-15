@@ -3,6 +3,7 @@ package rollout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -144,6 +145,20 @@ type reconcilerBase struct {
 	clusterAnalysisTemplateLister listers.ClusterAnalysisTemplateLister
 	IstioController               *istio.IstioController
 
+	// replicaSetVersionTracker remembers the ResourceVersion of this controller's last write to each ReplicaSet,
+	// so that a reconcile can be requeued while the ReplicaSet informer has not caught up with it. ReplicaSets
+	// are scaled, labelled and annotated with patches that carry no resourceVersion, so the API server does not
+	// reject a write that was computed from a ReplicaSet this controller has changed since. See staleReplicaSet.
+	//
+	// A record is dropped once the informer has caught up with the write, or when the ReplicaSet is deleted, so
+	// the tracker holds only the writes that the informer has not delivered yet. A record does not expire, and
+	// this relies on resourceVersions never going backwards. If they do, for example after etcd is restored
+	// from a backup, the informer can hold a ReplicaSet with such a record at a resourceVersion lower than the
+	// recorded one. Its Rollout is then requeued instead of reconciled until the resourceVersions of the
+	// cluster have passed the recorded one again, or until the controller is restarted, which empties the
+	// tracker.
+	replicaSetVersionTracker *resourceversionutil.Tracker
+
 	podRestarter RolloutPodRestarter
 
 	// used for unit testing
@@ -194,6 +209,7 @@ func NewController(cfg ControllerConfig) *Controller {
 		smiclientset:                  cfg.SmiClientSet,
 		replicaSetLister:              cfg.ReplicaSetInformer.Lister(),
 		replicaSetSynced:              cfg.ReplicaSetInformer.Informer().HasSynced,
+		replicaSetVersionTracker:      resourceversionutil.NewTracker(),
 		rolloutsInformer:              cfg.RolloutsInformer.Informer(),
 		replicaSetInformer:            cfg.ReplicaSetInformer.Informer(),
 		rolloutsIndexer:               cfg.RolloutsInformer.Informer().GetIndexer(),
@@ -312,6 +328,10 @@ func NewController(cfg ControllerConfig) *Controller {
 			controllerutil.EnqueueParentObject(new, register.RolloutKind, controller.enqueueRollout)
 		},
 		DeleteFunc: func(obj any) {
+			// obj can be a tombstone, which DeletionHandlingMetaNamespaceKeyFunc unwraps.
+			if key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj); err == nil {
+				controller.replicaSetVersionTracker.Forget(key)
+			}
 			controllerutil.EnqueueParentObject(obj, register.RolloutKind, controller.enqueueRollout)
 		},
 	})
@@ -422,7 +442,14 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 		return nil
 	}
 
+	// staleReplicaSetCache is set when the reconcile is put off because the ReplicaSet informer is behind our own
+	// writes. Like a reconcile that is put off because the Rollout informer is, it is not counted or logged as a
+	// reconcile: it is retried every StaleCacheRequeueDelay until the informer has caught up.
+	staleReplicaSetCache := false
 	defer func() {
+		if staleReplicaSetCache {
+			return
+		}
 		duration := time.Since(startTime)
 		c.metricsServer.IncRolloutReconcile(r, duration)
 		logCtx.WithField("time_ms", duration.Seconds()*1e3).Info("Reconciliation completed")
@@ -430,6 +457,11 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 
 	roCtx, err := c.newRolloutContext(r)
 	if roCtx == nil {
+		if errors.Is(err, controllerutil.StaleCacheError) {
+			// Not an error: the worker requeues the Rollout after a short delay.
+			staleReplicaSetCache = true
+			return err
+		}
 		if k8serrors.IsConflict(err) {
 			logCtx.Warnf("newRolloutContext returned nil: %v", err)
 		} else {
@@ -495,6 +527,10 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 	rsList, err := c.getReplicaSetsForRollouts(rollout)
 	if err != nil {
 		return nil, err
+	}
+	if rs := c.staleReplicaSet(rsList); rs != nil {
+		logutil.WithRollout(rollout).Debugf("ReplicaSet '%s' in the informer (resourceVersion %s) is older than our last write to it", rs.Name, rs.ResourceVersion)
+		return nil, controllerutil.StaleCacheError
 	}
 
 	newRS := replicasetutil.FindNewReplicaSet(rollout, rsList)
@@ -597,8 +633,12 @@ func (c *Controller) newRolloutContext(rollout *v1alpha1.Rollout) (*rolloutConte
 		logCtx.Warnf("Removing abort condition from fully promoted rollout")
 		roCtx.pauseContext.RemoveAbort()
 	}
-	// carry over existing recorded weights
-	roCtx.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+	// carry over existing recorded weights. Only the canary strategy uses them; dropping them
+	// otherwise clears weights left over from a switch to blue-green, which would keep the old
+	// stable ReplicaSet referenced and prevent it from being scaled down.
+	if rollout.Spec.Strategy.Canary != nil {
+		roCtx.newStatus.Canary.Weights = rollout.Status.Canary.Weights
+	}
 	return &roCtx, nil
 }
 
@@ -1016,6 +1056,7 @@ func (c *rolloutContext) updateReplicaSet(ctx context.Context, rs *appsv1.Replic
 	if err != nil {
 		return nil, fmt.Errorf("error updating replicaset in updateReplicaSet %s: %w", rs.Name, err)
 	}
+	c.recordReplicaSetWrite(updatedRS)
 	updatedRS.DeepCopyInto(rs)
 
 	return rs, err

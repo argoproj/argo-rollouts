@@ -12,8 +12,11 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	core "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
@@ -21,6 +24,9 @@ import (
 	"github.com/argoproj/argo-rollouts/utils/annotations"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	"github.com/argoproj/argo-rollouts/utils/hash"
+	logutil "github.com/argoproj/argo-rollouts/utils/log"
+	"github.com/argoproj/argo-rollouts/utils/record"
+	resourceversionutil "github.com/argoproj/argo-rollouts/utils/resourceversion"
 	rolloututil "github.com/argoproj/argo-rollouts/utils/rollout"
 	timeutil "github.com/argoproj/argo-rollouts/utils/time"
 )
@@ -73,7 +79,7 @@ func TestBlueGreenCompletedRolloutRestart(t *testing.T) {
 	updatedRolloutIndex := f.expectUpdateRolloutStatusAction(r) // update rollout conditions
 	f.expectGetRolloutAction(r)                                 // second reconciliation
 	servicePatchIndex := f.expectPatchServiceAction(previewSvc, rsPodHash)
-	f.expectUpdateReplicaSetAction(rs) // scale up RS
+	f.expectPatchReplicaSetAction(rs) // scale up RS
 	expectedPatchWithoutSubs := `{
 		"status":{
 			"blueGreen" : {
@@ -128,7 +134,7 @@ func TestBlueGreenCreatesReplicaSet(t *testing.T) {
 	updatedRolloutIndex := f.expectUpdateRolloutStatusAction(r) // sync 1: set Progressing condition, then exit early
 	f.expectGetRolloutAction(r)                                 // re-seed between syncs
 	servicePatchIndex := f.expectPatchServiceAction(previewSvc, rsPodHash)
-	f.expectUpdateReplicaSetAction(rs) // sync 2: scale up RS
+	f.expectPatchReplicaSetAction(rs) // sync 2: scale up RS
 	expectedPatchWithoutSubs := `{
 		"status":{
 			"blueGreen" : {
@@ -1077,8 +1083,8 @@ func TestBlueGreenRolloutScaleUpdateActiveRS(t *testing.T) {
 	f.kubeobjects = append(f.kubeobjects, previewSvc, activeSvc)
 	f.serviceLister = append(f.serviceLister, activeSvc, previewSvc)
 
-	f.expectUpdateReplicaSetAction(rs1)
-	f.expectUpdateReplicaSetAction(rs2)
+	f.expectPatchReplicaSetAction(rs1)
+	f.expectPatchReplicaSetAction(rs2)
 	f.expectPatchRolloutAction(r1)
 
 	f.run(getKey(r2, t))
@@ -1116,8 +1122,8 @@ func TestBlueGreenRolloutScaleUpdateStableRS(t *testing.T) {
 	// Actually update the replicas now that we are in the desired state (old RS is stable and new is active)
 	r2.Spec.Replicas = ptr.To[int32](2)
 
-	f.expectUpdateReplicaSetAction(rs1)
-	f.expectUpdateReplicaSetAction(rs2)
+	f.expectPatchReplicaSetAction(rs1)
+	f.expectPatchReplicaSetAction(rs2)
 	f.run(getKey(r2, t))
 }
 
@@ -1150,7 +1156,7 @@ func TestBlueGreenStableRSReconciliationShouldNotScaleOnFirstTimeRollout(t *test
 	f.expectUpdateRolloutStatusAction(r)              // sync 1: update conditions
 	f.expectGetRolloutAction(r)                       // re-seed between syncs
 	f.expectPatchServiceAction(previewSvc, rsPodHash) // sync 2
-	f.expectUpdateReplicaSetAction(rs)                // sync 2: scale up RS
+	f.expectPatchReplicaSetAction(rs)                 // sync 2: scale up RS
 	expectedPatchWithoutSubs := `{
 		"status":{
 			"blueGreen" : {
@@ -1260,7 +1266,7 @@ func TestPreviewReplicaCountHandleScaleUpPreviewCheckPoint(t *testing.T) {
 		f.kubeobjects = append(f.kubeobjects, activeSvc)
 		f.serviceLister = append(f.serviceLister, activeSvc)
 
-		f.expectUpdateReplicaSetAction(rs1)
+		f.expectPatchReplicaSetAction(rs1)
 		f.expectPatchRolloutAction(r2)
 		f.run(getKey(r2, t))
 	})
@@ -1295,11 +1301,11 @@ func TestBlueGreenRolloutIgnoringScalingUsePreviewRSCount(t *testing.T) {
 	f.kubeobjects = append(f.kubeobjects, previewSvc, activeSvc)
 	f.serviceLister = append(f.serviceLister, activeSvc, previewSvc)
 
-	rs2idx := f.expectUpdateReplicaSetAction(rs2)
+	rs2idx := f.expectPatchReplicaSetAction(rs2)
 	f.expectPatchRolloutAction(r1)
 
 	f.run(getKey(r2, t))
-	rs2Updated := f.getUpdatedReplicaSet(rs2idx)
+	rs2Updated := f.getPatchedReplicaSet(rs2idx)
 	assert.Equal(t, int32(3), *rs2Updated.Spec.Replicas)
 	assert.Equal(t, "2", rs2Updated.Annotations[annotations.DesiredReplicasAnnotation])
 }
@@ -1417,10 +1423,10 @@ func TestBlueGreenUnableToReadScaleDownAt(t *testing.T) {
 	f.objects = append(f.objects, r2)
 	f.serviceLister = append(f.serviceLister, s)
 
-	updatedRSIndex := f.expectUpdateReplicaSetAction(rs2)
+	updatedRSIndex := f.expectPatchReplicaSetAction(rs2)
 	patchIndex := f.expectPatchRolloutAction(r2)
 	f.run(getKey(r2, t))
-	updatedRS := f.getUpdatedReplicaSet(updatedRSIndex)
+	updatedRS := f.getPatchedReplicaSet(updatedRSIndex)
 	assert.Equal(t, int32(0), *updatedRS.Spec.Replicas)
 	patch := f.getPatchedRollout(patchIndex)
 
@@ -1487,16 +1493,59 @@ func TestBlueGreenReadyToScaleDownOldReplica(t *testing.T) {
 	f.objects = append(f.objects, r2)
 	f.serviceLister = append(f.serviceLister, s)
 
-	updatedRSIndex := f.expectUpdateReplicaSetAction(rs2)
+	updatedRSIndex := f.expectPatchReplicaSetAction(rs2)
 	patchIndex := f.expectPatchRolloutAction(r2)
 	f.run(getKey(r2, t))
-	updatedRS := f.getUpdatedReplicaSet(updatedRSIndex)
+	updatedRS := f.getPatchedReplicaSet(updatedRSIndex)
 	assert.Equal(t, int32(0), *updatedRS.Spec.Replicas)
-	assert.Equal(t, "", updatedRS.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey])
+	// A merge patch removes an annotation by naming it with a null value.
+	assert.Contains(t, f.getReplicaSetScalePatch(updatedRSIndex), fmt.Sprintf(`"%s":null`, v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey))
 
 	patch := f.getPatchedRollout(patchIndex)
 	//TODO: fix
 	expectedPatch := calculatePatch(r2, OnlyObservedGenerationPatch)
+	assert.Equal(t, expectedPatch, patch)
+}
+
+// TestBlueGreenClearsCanaryWeights verifies that traffic weights recorded while the rollout used
+// the canary strategy are cleared once it uses blue-green. Otherwise the canary's stable
+// ReplicaSet stays "referenced" and is never scaled down (issue #4223).
+func TestBlueGreenClearsCanaryWeights(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newBlueGreenRollout("foo", 1, nil, "bar", "")
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 1, 1)
+	rs2 := newReplicaSetWithStatus(r2, 1, 1)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	serviceSelector := map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}
+	s := newService("bar", 80, serviceSelector, r2)
+	f.kubeobjects = append(f.kubeobjects, s, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	r2 = updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 1, 1, 2, 1, false, true, true)
+	r2.Status.Canary.Weights = &v1alpha1.TrafficWeights{
+		Canary: v1alpha1.WeightDestination{PodTemplateHash: rs1PodHash},
+		Stable: v1alpha1.WeightDestination{Weight: 100, PodTemplateHash: rs1PodHash},
+	}
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.serviceLister = append(f.serviceLister, s)
+
+	patchIndex := f.expectPatchRolloutAction(r2)
+	f.run(getKey(r2, t))
+
+	patch := f.getPatchedRollout(patchIndex)
+	expectedPatch := calculatePatch(r2, `{
+		"status": {
+			"observedGeneration": "",
+			"canary": {"weights": null}
+		}
+	}`)
 	assert.Equal(t, expectedPatch, patch)
 }
 
@@ -1570,7 +1619,7 @@ func TestBlueGreenScaleDownLimit(t *testing.T) {
 	f.objects = append(f.objects, r3)
 	f.serviceLister = append(f.serviceLister, s)
 
-	updateRSIndex := f.expectUpdateReplicaSetAction(rs1)
+	updateRSIndex := f.expectPatchReplicaSetAction(rs1)
 	patchIndex := f.expectPatchRolloutAction(r3)
 	f.run(getKey(r3, t))
 
@@ -1578,7 +1627,7 @@ func TestBlueGreenScaleDownLimit(t *testing.T) {
 	expectedPatch := calculatePatch(r3, OnlyObservedGenerationPatch)
 	assert.Equal(t, expectedPatch, patch)
 
-	updatedRS := f.getUpdatedReplicaSet(updateRSIndex)
+	updatedRS := f.getPatchedReplicaSet(updateRSIndex)
 	assert.Equal(t, int32(0), *updatedRS.Spec.Replicas)
 	assert.Equal(t, rs1.Name, updatedRS.Name)
 }
@@ -1736,4 +1785,98 @@ func TestBlueGreenAddScaleDownDelay(t *testing.T) {
 	f.run(getKey(r2, t))
 
 	f.verifyPatchedReplicaSet(rs1Patch, 30)
+}
+
+// Once a blue-green Rollout is fully promoted, its stable ReplicaSet is also its new ReplicaSet, and both
+// reconcileBlueGreenStableReplicaSet and reconcileNewReplicaSet scale it. A change of spec.replicas must be sent, and
+// reported, once.
+func TestBlueGreenFullyPromotedScalesReplicaSetOnce(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r := newBlueGreenRollout("foo", 1, nil, "active", "")
+	rs := newReplicaSetWithStatus(r, 1, 1)
+	rsPodHash := rs.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	r = updateBlueGreenRolloutStatus(r, "", rsPodHash, rsPodHash, 1, 1, 1, 1, false, true, true)
+	r.Spec.Replicas = ptr.To[int32](2)
+	activeSvc := newService("active", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rsPodHash}, r)
+
+	f.kubeobjects = append(f.kubeobjects, rs, activeSvc)
+	f.replicaSetLister = append(f.replicaSetLister, rs)
+	f.serviceLister = append(f.serviceLister, activeSvc)
+	f.rolloutLister = append(f.rolloutLister, r)
+	f.objects = append(f.objects, r)
+
+	scaleIndex := f.expectPatchReplicaSetAction(rs)
+	f.expectPatchRolloutAction(r)
+	f.run(getKey(r, t))
+
+	assert.Equal(t, int32(2), *f.getPatchedReplicaSet(scaleIndex).Spec.Replicas)
+	scalingEvents := 0
+	for _, event := range f.events {
+		if event == conditions.ScalingReplicaSetReason {
+			scalingEvents++
+		}
+	}
+	assert.Equal(t, 1, scalingEvents, "events: %v", f.events)
+}
+
+// When the stable ReplicaSet is also the new one, c.newRS can be a newer copy of it than c.stableRS: rolloutBlueGreen
+// takes c.newRS from syncReplicaSetRevision, which returns the ReplicaSet as the API server stored it after an
+// update. reconcileBlueGreenStableReplicaSet must scale that copy and must not put the older one in its place.
+func TestReconcileBlueGreenStableReplicaSetKeepsNewerCopyOfNewRS(t *testing.T) {
+	newContext := func(t *testing.T, rolloutReplicas int) (*rolloutContext, *k8sfake.Clientset, *appsv1.ReplicaSet, *appsv1.ReplicaSet) {
+		t.Helper()
+		ro := newBlueGreenRollout("foo", rolloutReplicas, nil, "active", "")
+		// The copy from the informer, read at the start of the reconcile.
+		cached := newReplicaSetWithStatus(ro, 1, 1)
+		cached.ResourceVersion = "100"
+		// The copy syncReplicaSetRevision returned after it bumped the revision, which is also what the API has.
+		synced := cached.DeepCopy()
+		synced.ResourceVersion = "101"
+		synced.Annotations[annotations.RevisionAnnotation] = "4"
+		kubeclient := k8sfake.NewSimpleClientset(synced.DeepCopy())
+		roCtx := &rolloutContext{
+			log:      logutil.WithRollout(ro),
+			rollout:  ro,
+			stableRS: cached,
+			newRS:    synced,
+			reconcilerBase: reconcilerBase{
+				kubeclientset:            kubeclient,
+				recorder:                 record.NewFakeEventRecorder(),
+				replicaSetVersionTracker: resourceversionutil.NewTracker(),
+			},
+			pauseContext: &pauseContext{rollout: ro},
+		}
+		return roCtx, kubeclient, cached, synced
+	}
+
+	t.Run("nothing to scale", func(t *testing.T) {
+		roCtx, kubeclient, _, synced := newContext(t, 1)
+
+		require.NoError(t, roCtx.reconcileBlueGreenStableReplicaSet())
+
+		assert.Empty(t, kubeclient.Actions())
+		assert.Same(t, synced, roCtx.newRS, "c.newRS must stay the newer copy")
+		assert.Same(t, synced, roCtx.stableRS)
+	})
+	t.Run("scaled", func(t *testing.T) {
+		roCtx, kubeclient, _, synced := newContext(t, 2)
+
+		require.NoError(t, roCtx.reconcileBlueGreenStableReplicaSet())
+
+		require.Len(t, kubeclient.Actions(), 1)
+		patch, ok := kubeclient.Actions()[0].(core.PatchAction)
+		require.True(t, ok, "expected a patch, got %s", kubeclient.Actions()[0].GetVerb())
+		assert.JSONEq(t, fmt.Sprintf(`{"metadata":{"uid":"%s"},"spec":{"replicas":2}}`, synced.UID), string(patch.GetPatch()))
+		// Both are the ReplicaSet as the API has it after the scale: scaled, and with the newer revision.
+		assert.Same(t, roCtx.newRS, roCtx.stableRS)
+		assert.Equal(t, int32(2), *roCtx.newRS.Spec.Replicas)
+		assert.Equal(t, "4", roCtx.newRS.Annotations[annotations.RevisionAnnotation])
+		// reconcileNewReplicaSet, which runs next, has nothing left to scale.
+		scaled, err := roCtx.reconcileNewReplicaSet()
+		require.NoError(t, err)
+		assert.False(t, scaled)
+		assert.Len(t, kubeclient.Actions(), 1)
+	})
 }
