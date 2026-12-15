@@ -261,12 +261,14 @@ func (c *rolloutContext) reconcileStableAndCanaryService() error {
 		return err
 	}
 
-	if c.pauseContext != nil && c.pauseContext.IsAborted() && c.rollout.Spec.Strategy.Canary.TrafficRouting == nil {
-		err = c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
-		if err != nil {
-			return err
+	if c.pauseContext != nil && c.pauseContext.IsAborted() {
+		// With traffic routing, reconcileTrafficRouting points the canary service back at
+		// stable once it is safe to. Pointing it at the canary here would undo that on
+		// every reconcile, flipping the selector until the canary ReplicaSet scales down.
+		if c.rollout.Spec.Strategy.Canary.TrafficRouting != nil {
+			return nil
 		}
-		return nil
+		return c.ensureSVCTargets(c.rollout.Spec.Strategy.Canary.CanaryService, c.stableRS, true)
 	}
 
 	if dynamicallyRollingBackToStable, currSelector := rolloututils.IsDynamicallyRollingBackToStable(c.rollout, c.newRS); dynamicallyRollingBackToStable {
