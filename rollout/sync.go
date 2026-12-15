@@ -958,14 +958,15 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 			message = fmt.Sprintf("%s: %s", message, c.pauseContext.abortMessage)
 		}
 		condition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.RolloutAbortedReason, message)
-		// status.abortedAt is set once an abort is recorded. If it is already set, the event was
+		// Skip the event only if the previous status already records this abort. Its event was
 		// sent when the abort was recorded (e.g. by evaluateProgressDeadlineAbort) and this
-		// reconcile only sets the condition, e.g. after a scaling event. A retry only clears
-		// status.abort, so abortedAt is still set until the next full reconcile. An abort while
-		// the Progressing reason is still RolloutRetry is therefore a new one.
+		// reconcile only sets the condition, e.g. after a scaling event. A retry clears
+		// status.abort but not status.abortedAt, so an abort after a retry is a new one: the
+		// previous status.abort is false, or the Progressing reason is still RolloutRetry.
 		prevCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutProgressing)
 		retried := prevCond != nil && prevCond.Reason == conditions.RolloutRetryReason
-		if conditions.SetRolloutCondition(newStatus, *condition) && (c.rollout.Status.AbortedAt == nil || retried) {
+		alreadyRecorded := c.rollout.Status.Abort && c.rollout.Status.AbortedAt != nil && !retried
+		if conditions.SetRolloutCondition(newStatus, *condition) && !alreadyRecorded {
 			c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: conditions.RolloutAbortedReason}, message)
 		}
 	}
