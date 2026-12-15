@@ -406,8 +406,8 @@ func TestCanaryPromoteFullProgressDeadlineAbortScalingEvent(t *testing.T) {
 
 	patchIndex := f.expectPatchRolloutAction(r2) // sync 1: record the abort
 	f.expectGetRolloutAction(r2)                 // re-seed between syncs
-	f.expectUpdateReplicaSetAction(rs1)          // sync 2: update the stable desired replicas annotation
-	f.expectUpdateReplicaSetAction(rs2)          // sync 2: scale the canary to 3
+	f.expectPatchReplicaSetAction(rs1)           // sync 2: update the stable desired replicas annotation
+	f.expectPatchReplicaSetAction(rs2)           // sync 2: scale the canary to 3
 	f.expectPatchRolloutAction(r2)               // sync 2: patch status
 	f.runWithSyncs(getKey(r2, t), 2)
 
@@ -492,7 +492,7 @@ func TestCanaryAbortBeforeRetryReconciled(t *testing.T) {
 	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
 	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
 
-	f.expectUpdateReplicaSetAction(rs1)          // scale the stable ReplicaSet back up
+	f.expectPatchReplicaSetAction(rs1)           // scale the stable ReplicaSet back up
 	patchIndex := f.expectPatchRolloutAction(r2) // set the aborted condition
 	f.run(getKey(r2, t))
 
