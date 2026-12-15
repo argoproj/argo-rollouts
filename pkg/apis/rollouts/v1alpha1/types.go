@@ -335,7 +335,7 @@ type CanaryStrategy struct {
 	// MinPodsPerReplicaSet for High Availability. Only applicable for TrafficRoutedCanary
 	MinPodsPerReplicaSet *int32 `json:"minPodsPerReplicaSet,omitempty" protobuf:"varint,16,opt,name=minPodsPerReplicaSet"`
 
-	// ReplicaProgressThreshold is the threhold number or percentage of pods that need to be available before a rollout promotion.
+	// ReplicaProgressThreshold is the threshold number or percentage of pods that need to be available before a rollout promotion.
 	// Defaults to 100% of total replicas.
 	// +optional
 	ReplicaProgressThreshold *ReplicaProgressThreshold `json:"replicaProgressThreshold,omitempty" protobuf:"bytes,17,opt,name=replicaProgressThreshold"`
@@ -848,6 +848,15 @@ const (
 	RolloutTypePostPromotionLabel = "PostPromotion"
 	// RolloutCanaryStepIndexLabel indicates which step created this analysisRun
 	RolloutCanaryStepIndexLabel = "step-index"
+	// RolloutPluginRevisionLabel records the workload revision an AnalysisRun was created for.
+	// RolloutPlugin targets arbitrary workload kinds (no ReplicaSets), so unlike Rollout's
+	// pod-template-hash based GC, retention is keyed off this revision instead. The value is a
+	// hash of the revision, which can exceed the label value limit; the full revision is in
+	// RolloutPluginRevisionAnnotation.
+	RolloutPluginRevisionLabel = "rollout-plugin-revision"
+	// RolloutPluginRevisionAnnotation holds the full workload revision an AnalysisRun was
+	// created for.
+	RolloutPluginRevisionAnnotation = "rolloutplugin.argoproj.io/revision"
 )
 
 // RolloutPause defines a pause stage for a rollout
