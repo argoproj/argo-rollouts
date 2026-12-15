@@ -371,5 +371,37 @@ func (c *rolloutContext) reconcileCanaryReplicaSets() (bool, error) {
 		c.log.Info("Not finished reconciling old ReplicaSets")
 		return true, nil
 	}
-	return false, nil
+
+	return c.reclaimUnavailableStableReplicas()
+}
+
+func (c *rolloutContext) reclaimUnavailableStableReplicas() (bool, error) {
+	if !c.rollout.Status.PromoteFull || c.pauseContext.IsAborted() {
+		return false, nil
+	}
+	if c.rollout.Spec.Strategy.Canary.TrafficRouting != nil {
+		return false, nil
+	}
+	if !replicasetutil.CheckStableRSExists(c.newRS, c.stableRS) {
+		return false, nil
+	}
+	if replicasetutil.GetReplicaCountForReplicaSets(c.otherRSs) <= 0 {
+		return false, nil
+	}
+	if c.stableRS.Status.AvailableReplicas >= *c.stableRS.Spec.Replicas {
+		return false, nil
+	}
+	// With minReadySeconds, a NotReady pod can become Ready but remain
+	// unavailable before scale-down. Kubernetes could then delete an available
+	// pod instead, so only reclaim from a fully unavailable stable ReplicaSet.
+	if c.stableRS.Spec.MinReadySeconds > 0 && c.stableRS.Status.AvailableReplicas > 0 {
+		return false, nil
+	}
+
+	// A healthy intermediate RS can fill the surge budget while minimum
+	// availability prevents draining it. During full promotion the stable RS
+	// is no longer needed, so reclaim its unavailable replicas to make room
+	// for the new revision.
+	_, reclaimed, err := c.cleanupUnhealthyReplicas([]*appsv1.ReplicaSet{c.stableRS})
+	return reclaimed > 0, err
 }

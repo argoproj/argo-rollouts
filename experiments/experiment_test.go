@@ -560,6 +560,25 @@ func TestDeleteServiceIfServiceFieldNil(t *testing.T) {
 	assert.Nil(t, exCtx.templateServices["bar"])
 }
 
+func TestExistingServiceRestoresTemplateStatus(t *testing.T) {
+	templates := generateTemplates("bar")
+	setExperimentService(&templates[0])
+	ex := newExperiment("foo", templates, "")
+	rs := templateToRS(ex, templates[0], 1)
+	rs.Labels = map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: "pod-hash"}
+	svc := templateToService(ex, templates[0], *rs)
+
+	// The Service informer can observe creation before the Experiment informer
+	// observes the status write that recorded the Service's identity.
+	exCtx := newTestContext(ex)
+	exCtx.templateRSs["bar"] = rs
+	exCtx.templateServices["bar"] = svc
+	status := exCtx.reconcile()
+
+	assert.Equal(t, svc.Name, status.TemplateStatuses[0].ServiceName)
+	assert.Equal(t, "pod-hash", status.TemplateStatuses[0].PodTemplateHash)
+}
+
 func TestServiceInheritPortsFromRS(t *testing.T) {
 	templates := generateTemplates("bar")
 	templates[0].Service = &v1alpha1.TemplateService{}

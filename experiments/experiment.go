@@ -311,11 +311,16 @@ func (ec *experimentContext) createTemplateService(template *v1alpha1.TemplateSp
 		if err != nil {
 			templateStatus.Status = v1alpha1.TemplateStatusError
 			templateStatus.Message = fmt.Sprintf("Failed to create Service %s for template '%s': %v", serviceName, template.Name, err)
-		} else {
-			ec.templateServices[template.Name] = newService
-			templateStatus.ServiceName = newService.Name
-			templateStatus.PodTemplateHash = podTemplateHash
+			return
 		}
+		ec.templateServices[template.Name] = newService
+		svc = newService
+	}
+	// The Service cache may be ahead of the Experiment status cache.
+	// Derive the identity from an existing Service as well as a new one.
+	if svc != nil {
+		templateStatus.ServiceName = svc.Name
+		templateStatus.PodTemplateHash = podTemplateHash
 	}
 }
 
