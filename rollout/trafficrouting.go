@@ -355,8 +355,6 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 	return nil
 }
 
-// calculateDesiredWeightOnAbortOrStableRollback returns the desired weight to use when we are either
-// aborting, or rolling back to stable RS.
 // dynamicPromoteFullWeight returns the canary weight for a full promotion with dynamicStableScale:
 // the share of maxWeight that the available canary replicas represent. A setCanaryScale step may have
 // left the canary with more available replicas than spec.replicas, so the result is capped at maxWeight.
@@ -373,6 +371,8 @@ func dynamicPromoteFullWeight(maxWeight, availableReplicas, specReplicas int32) 
 	return int32(weight)
 }
 
+// calculateDesiredWeightOnAbortOrStableRollback returns the desired weight to use when we are either
+// aborting, or rolling back to stable RS.
 func (c *rolloutContext) calculateDesiredWeightOnAbortOrStableRollback() int32 {
 	// Safety checks and early returns for immediate rollback scenarios
 	if !c.rollout.Spec.Strategy.Canary.DynamicStableScale ||
