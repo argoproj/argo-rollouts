@@ -181,7 +181,9 @@ func processNextWorkItem(ctx context.Context, workqueue workqueue.RateLimitingIn
 			workqueue.AddRateLimited(key)
 
 			logCtx.Infof("%s syncHandler queue retries: %v : key \"%v\"", objType, workqueue.NumRequeues(key), key)
-			return err
+			// The error has already been logged above with the object context. Do not return it,
+			// otherwise it is logged a second time by runtime.HandleError (via klog).
+			return nil
 		}
 		// Finally, if no error occurs we Forget this item so it does not
 		// get queued again until another change happens.
