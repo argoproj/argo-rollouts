@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,7 +10,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	log "github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -209,4 +213,59 @@ analysis_template_metric_info{metric="web-metric-2",name="http-benchmark-test",n
 	mux := http.NewServeMux()
 	mux.Handle(MetricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	testHttpResponse(t, mux, expectedResponse, assert.Contains)
+}
+
+func TestDuplicateMetricNames(t *testing.T) {
+	ar := newFakeAnalysisRun(fakeAnalysisRun)
+	ar.Spec.Metrics = append(ar.Spec.Metrics, ar.Spec.Metrics[0])
+
+	at := newFakeAnalysisTemplate(fakeAnalysisTemplate)
+	at.Spec.Metrics = append(at.Spec.Metrics, at.Spec.Metrics[0])
+
+	cat := newFakeClusterAnalysisTemplate(fakeClusterAnalysisTemplate)
+	cat.Spec.Metrics = append(cat.Spec.Metrics, cat.Spec.Metrics[0])
+
+	// same name but a different type is a different series, so both are kept
+	differentType := newFakeAnalysisTemplate(fakeAnalysisTemplate)
+	differentType.Spec.Metrics = append(differentType.Spec.Metrics, v1alpha1.Metric{
+		Name:     "web-metric-1",
+		Provider: v1alpha1.MetricProvider{Job: &v1alpha1.JobMetric{}},
+	})
+
+	tests := []struct {
+		name             string
+		resource         runtime.Object
+		skipped          int
+		expectedResponse string
+	}{
+		{"AnalysisRun", ar, 1, expectedAnalysisRunResponse},
+		{"AnalysisTemplate", at, 1, `analysis_template_metric_info{metric="web-metric-1",name="http-benchmark-test",namespace="jesse-test",type="Web"} 1
+analysis_template_metric_info{metric="web-metric-2",name="http-benchmark-test",namespace="jesse-test",type="Web"} 1`},
+		{"ClusterAnalysisTemplate", cat, 1, `analysis_template_metric_info{metric="web-metric-1",name="http-benchmark-cluster-test",namespace="",type="Web"} 1
+analysis_template_metric_info{metric="web-metric-2",name="http-benchmark-cluster-test",namespace="",type="Web"} 1`},
+		{"same name with a different type", differentType, 0, `analysis_template_metric_info{metric="web-metric-1",name="http-benchmark-test",namespace="jesse-test",type="Job"} 1
+analysis_template_metric_info{metric="web-metric-1",name="http-benchmark-test",namespace="jesse-test",type="Web"} 1`},
+	}
+	defer log.SetLevel(log.GetLevel())
+	log.SetLevel(log.DebugLevel)
+	hook := logtest.NewGlobal()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			hook.Reset()
+			registry := prometheus.NewRegistry()
+			serverCfg := newFakeServerConfig(test.resource)
+			registry.MustRegister(NewAnalysisRunCollector(serverCfg.AnalysisRunLister, serverCfg.AnalysisTemplateLister, serverCfg.ClusterAnalysisTemplateLister))
+			mux := http.NewServeMux()
+			mux.Handle(MetricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+			testHttpResponse(t, mux, test.expectedResponse, assert.Contains)
+
+			skipped := 0
+			for _, entry := range hook.AllEntries() {
+				if strings.HasPrefix(entry.Message, "Skipping duplicate metric") {
+					skipped++
+				}
+			}
+			assert.Equal(t, test.skipped, skipped)
+		})
+	}
 }
