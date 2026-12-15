@@ -9,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	kubeinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -204,6 +206,62 @@ func TestSyncServiceWithManagedByWithNoRolloutReference(t *testing.T) {
 	assert.Len(t, actions, 1)
 	argoActions := client.Actions()
 	assert.Len(t, argoActions, 1)
+}
+
+// TestSyncServiceKeepsSelectorWhenRolloutGetFails ensures a failed Rollout lookup
+// does not strip the hash selector. Without the selector the Service matches the
+// pods of every ReplicaSet, so the preview or canary pods would get the traffic.
+func TestSyncServiceKeepsSelectorWhenRolloutGetFails(t *testing.T) {
+	svc := newService("test-service", 80, map[string]string{
+		v1alpha1.DefaultRolloutUniqueLabelKey: "abc",
+	})
+	svc.Annotations = map[string]string{
+		v1alpha1.ManagedByRolloutsKey: "rollout",
+	}
+	rollout := &v1alpha1.Rollout{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "rollout",
+			Namespace: metav1.NamespaceDefault,
+		},
+		Spec: v1alpha1.RolloutSpec{
+			Strategy: v1alpha1.RolloutStrategy{
+				BlueGreen: &v1alpha1.BlueGreenStrategy{
+					ActiveService: "test-service",
+				},
+			},
+		},
+	}
+
+	ctrl, kubeclient, client, enqueuedObjects := newFakeServiceController(svc, rollout)
+	client.PrependReactor("get", "rollouts", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewTooManyRequests("too many requests", 1)
+	})
+
+	err := ctrl.syncService(context.Background(), "default/test-service")
+	assert.Error(t, err)
+	assert.Len(t, kubeclient.Actions(), 0)
+	assert.Empty(t, enqueuedObjects)
+}
+
+// TestSyncServiceWithManagedByDeletedRollout ensures the hash selector and the
+// managed-by annotation are still removed when the Rollout no longer exists.
+func TestSyncServiceWithManagedByDeletedRollout(t *testing.T) {
+	svc := newService("test-service", 80, map[string]string{
+		v1alpha1.DefaultRolloutUniqueLabelKey: "abc",
+	})
+	svc.Annotations = map[string]string{
+		v1alpha1.ManagedByRolloutsKey: "rollout",
+	}
+
+	ctrl, kubeclient, _, _ := newFakeServiceController(svc, nil)
+
+	err := ctrl.syncService(context.Background(), "default/test-service")
+	assert.NoError(t, err)
+	actions := kubeclient.Actions()
+	assert.Len(t, actions, 1)
+	patch, ok := actions[0].(k8stesting.PatchAction)
+	assert.True(t, ok)
+	assert.Equal(t, removeSelectorAndManagedByPatch, string(patch.GetPatch()))
 }
 
 func TestSyncServiceReferencedByRollout(t *testing.T) {
