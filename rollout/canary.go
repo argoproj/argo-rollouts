@@ -296,6 +296,11 @@ func (c *rolloutContext) syncRolloutStatusCanary() error {
 		return c.persistRolloutStatus(&newStatus)
 	}
 
+	if c.pingPongServicePending {
+		newStatus.CurrentStepIndex = currentStepIndex
+		return c.persistRolloutStatus(&newStatus)
+	}
+
 	if c.rollout.Status.PromoteFull || c.isRollbackWithinWindow() {
 		c.pauseContext.ClearPauseConditions()
 		c.pauseContext.RemoveAbort()

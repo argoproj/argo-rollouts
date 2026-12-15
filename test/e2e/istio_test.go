@@ -545,6 +545,48 @@ func (s *IstioSuite) TestIstioPingPongUpdate() {
 		})
 }
 
+// TestIstioPingPongUpdateInterrupted applies a third revision while the second is mid-canary, so
+// the canary service (pong) has to be reused for the new revision before the rollout can finish.
+func (s *IstioSuite) TestIstioPingPongUpdateInterrupted() {
+	var interruptedHash string
+	s.Given().
+		RolloutObjects("@istio/istio-host-split-ping-pong.yaml").
+		When().ApplyManifests().WaitForRolloutStatus("Healthy").
+		UpdateSpec().
+		WaitForRolloutCanaryStepIndex(1).
+		Then().
+		Assert(func(t *fixtures.Then) {
+			interruptedHash = t.GetRollout().Status.CurrentPodHash
+		}).
+		ExpectServiceSelector("pong", map[string]string{"app": "istio-host-split"}, true).
+		// Interrupt the canary with a new revision.
+		When().UpdateSpec().
+		WaitForRolloutCondition(func(ro *v1alpha1.Rollout) bool {
+			// The step index alone would match the interrupted revision's stale status.
+			return ro.Status.CurrentPodHash != interruptedHash &&
+				ro.Status.CurrentStepIndex != nil && *ro.Status.CurrentStepIndex == 1
+		}, "new revision at status.currentStepIndex=1").
+		Then().
+		ExpectServiceSelector("pong", map[string]string{"app": "istio-host-split"}, true).
+		Assert(func(t *fixtures.Then) {
+			stableHash := t.GetReplicaSetByRevision("1").Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+			t.ExpectServiceSelector("ping", map[string]string{"app": "istio-host-split", v1alpha1.DefaultRolloutUniqueLabelKey: stableHash}, false)
+			vsvc := t.GetVirtualService()
+			assert.Equal(s.T(), int64(75), vsvc.Spec.HTTP[0].Route[0].Weight)
+			assert.Equal(s.T(), int64(25), vsvc.Spec.HTTP[0].Route[1].Weight)
+		}).
+		When().PromoteRollout().
+		WaitForRolloutStatus("Healthy").
+		Sleep(1*time.Second).
+		Then().
+		ExpectRevisionPodCount("2", 0).
+		Assert(func(t *fixtures.Then) {
+			vsvc := t.GetVirtualService()
+			assert.Equal(s.T(), int64(0), vsvc.Spec.HTTP[0].Route[0].Weight)
+			assert.Equal(s.T(), int64(100), vsvc.Spec.HTTP[0].Route[1].Weight)
+		})
+}
+
 func (s *IstioSuite) TestIstioSubsetSplitInStableDownscaleAfterCanaryAbort() {
 	s.Given().
 		RolloutObjects("@istio/istio-subset-split-in-stable-downscale-after-canary-abort.yaml").
