@@ -1880,3 +1880,67 @@ func TestReconcileBlueGreenStableReplicaSetKeepsNewerCopyOfNewRS(t *testing.T) {
 		assert.Len(t, kubeclient.Actions(), 1)
 	})
 }
+
+func TestBlueGreenRollbackNotAbortedAfterProgressDeadline(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newBlueGreenRollout("foo", 2, nil, "active", "")
+	progressDeadlineSeconds := int32(20)
+	r1.Spec.ProgressDeadlineSeconds = &progressDeadlineSeconds
+	r1.Spec.ProgressDeadlineAbort = true
+	r1.Spec.Strategy.BlueGreen.ScaleDownDelaySeconds = ptr.To[int32](600)
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 2)
+	rs2 := newReplicaSetWithStatus(r2, 2, 2)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	inTheFuture := timeutil.Now().Add(600 * time.Second).UTC().Format(time.RFC3339)
+	rs1.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey] = inTheFuture
+
+	// Roll back from the healthy, promoted revision 2 back to revision 1 after
+	// progressDeadlineSeconds has elapsed since the previous update completed.
+	rRollback := updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 2, 2, 4, 2, false, true, true)
+	rRollback.Spec.Template = r1.Spec.Template
+	rRollback.Generation = r2.Generation + 1
+	rRollback.Status.ObservedGeneration = strconv.FormatInt(r2.Generation, 10)
+	rRollback.Status.CurrentPodHash = rs2PodHash
+	rRollback.Annotations[annotations.RevisionAnnotation] = "3"
+	rs1.Annotations[annotations.RevisionAnnotation] = "3"
+
+	pastCompletion := metav1.Time{Time: timeutil.Now().Add(-30 * time.Second)}
+	conditions.SetRolloutCondition(&rRollback.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutHealthy, corev1.ConditionTrue, conditions.RolloutHealthyReason, conditions.RolloutHealthyMessage))
+	conditions.RemoveRolloutCondition(&rRollback.Status, v1alpha1.RolloutProgressing)
+	conditions.SetRolloutCondition(&rRollback.Status, v1alpha1.RolloutCondition{
+		Type:               v1alpha1.RolloutProgressing,
+		Status:             corev1.ConditionTrue,
+		LastUpdateTime:     pastCompletion,
+		LastTransitionTime: pastCompletion,
+		Reason:             conditions.NewRSAvailableReason,
+		Message:            fmt.Sprintf(conditions.ReplicaSetCompletedMessage, rs2.Name),
+	})
+
+	activeSvc := newService("active", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}, rRollback)
+	f.kubeobjects = append(f.kubeobjects, activeSvc, rs1, rs2)
+	f.serviceLister = append(f.serviceLister, activeSvc)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+	f.rolloutLister = append(f.rolloutLister, rRollback)
+	f.objects = append(f.objects, rRollback)
+
+	patchIndex := f.expectPatchRolloutAction(rRollback)
+	f.run(getKey(rRollback, t))
+
+	ro := f.getPatchedRolloutAsObject(patchIndex)
+	require.NotNil(t, ro)
+	assert.False(t, ro.Status.Abort)
+	assert.Nil(t, ro.Status.AbortedAt)
+	assert.Equal(t, rs1PodHash, ro.Status.CurrentPodHash)
+	assert.NotEqual(t, v1alpha1.RolloutPhaseDegraded, ro.Status.Phase)
+
+	progCond := conditions.GetRolloutCondition(ro.Status, v1alpha1.RolloutProgressing)
+	require.NotNil(t, progCond)
+	assert.Equal(t, corev1.ConditionTrue, progCond.Status)
+	assert.Equal(t, conditions.ReplicaSetUpdatedReason, progCond.Reason)
+}

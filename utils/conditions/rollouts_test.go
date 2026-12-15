@@ -571,6 +571,14 @@ func TestRolloutTimedOut(t *testing.T) {
 			},
 			expected: false,
 		},
+		{
+			name:                    "Rollout has not timed out when completed",
+			progressDeadlineSeconds: 5,
+			newStatus: v1alpha1.RolloutStatus{
+				Conditions: conditions(NewRSAvailableReason, before),
+			},
+			expected: false,
+		},
 	}
 	for i := range tests {
 		test := tests[i]
