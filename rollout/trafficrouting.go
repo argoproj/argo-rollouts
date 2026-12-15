@@ -279,11 +279,13 @@ func (c *rolloutContext) reconcileTrafficRouting() error {
 		if currentStep != nil && (revisionFound && revision > 1) {
 			if currentStep.SetHeaderRoute != nil {
 				if err = reconciler.SetHeaderRoute(currentStep.SetHeaderRoute); err != nil {
+					c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: "TrafficRoutingError"}, "%s", err.Error())
 					return err
 				}
 			}
 			if currentStep.SetMirrorRoute != nil {
 				if err = reconciler.SetMirrorRoute(currentStep.SetMirrorRoute); err != nil {
+					c.recorder.Warnf(c.rollout, record.EventOptions{EventReason: "TrafficRoutingError"}, "%s", err.Error())
 					return err
 				}
 			}

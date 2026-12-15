@@ -2,6 +2,7 @@ package rollout
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -36,6 +37,7 @@ import (
 	"github.com/argoproj/argo-rollouts/rollout/trafficrouting/traefik"
 	traefikMocks "github.com/argoproj/argo-rollouts/rollout/trafficrouting/traefik/mocks"
 	testutil "github.com/argoproj/argo-rollouts/test/util"
+	"github.com/argoproj/argo-rollouts/utils/annotations"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
@@ -2039,6 +2041,70 @@ func TestTrafficRoutingErrorsWhenNewCanaryHasNoReplicas(t *testing.T) {
 			f.runExpectError(getKey(r2, t), true)
 
 			f.fakeTrafficRouting.AssertCalled(t, tc.expectedCall, mock.Anything, mock.Anything)
+		})
+	}
+}
+
+// TestManagedRouteErrorsEmitEvent verifies that a failing setHeaderRoute or setMirrorRoute step is reported as a
+// TrafficRoutingError event on the Rollout, like a failing SetWeight.
+func TestManagedRouteErrorsEmitEvent(t *testing.T) {
+	tests := []struct {
+		name      string
+		step      v1alpha1.CanaryStep
+		headerErr error
+		mirrorErr error
+	}{
+		{
+			name:      "SetHeaderRoute",
+			step:      v1alpha1.CanaryStep{SetHeaderRoute: &v1alpha1.SetHeaderRoute{Name: "test-header"}},
+			headerErr: errors.New("failed to set header route"),
+		},
+		{
+			name:      "SetMirrorRoute",
+			step:      v1alpha1.CanaryStep{SetMirrorRoute: &v1alpha1.SetMirrorRoute{Name: "test-mirror"}},
+			mirrorErr: errors.New("failed to set mirror route"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			defer f.Close()
+
+			r1 := newCanaryRollout("foo", 10, nil, []v1alpha1.CanaryStep{tc.step, {Pause: &v1alpha1.RolloutPause{}}}, ptr.To[int32](0), intstr.FromInt(1), intstr.FromInt(0))
+			r1.Spec.Strategy.Canary.TrafficRouting = &v1alpha1.RolloutTrafficRouting{
+				Plugins:       map[string]json.RawMessage{"test/plugin": json.RawMessage(`{}`)},
+				ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "test-header"}, {Name: "test-mirror"}},
+			}
+			r1.Spec.Strategy.Canary.CanaryService = "canary"
+			r1.Spec.Strategy.Canary.StableService = "stable"
+			annotations.SetRolloutRevision(r1, "1")
+			r2 := bumpVersion(r1)
+
+			rs1 := newReplicaSetWithStatus(r1, 10, 10)
+			rs2 := newReplicaSetWithStatus(r2, 0, 0)
+			rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+			rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+			canarySvc := newService("canary", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}, r2)
+			stableSvc := newService("stable", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs1PodHash}, r2)
+			r2.Status.StableRS = rs1PodHash
+			r2.Status.CurrentPodHash = rs2PodHash
+			r2.Status.CurrentStepIndex = ptr.To[int32](0)
+
+			f.kubeobjects = append(f.kubeobjects, rs1, rs2, canarySvc, stableSvc)
+			f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+			f.rolloutLister = append(f.rolloutLister, r2)
+			f.objects = append(f.objects, r2)
+
+			f.fakeTrafficRouting = newUnmockedFakeTrafficRoutingReconciler()
+			f.fakeTrafficRouting.On("RemoveManagedRoutes").Return(nil)
+			f.fakeTrafficRouting.On("SetHeaderRoute", mock.Anything).Return(tc.headerErr)
+			f.fakeTrafficRouting.On("SetMirrorRoute", mock.Anything).Return(tc.mirrorErr)
+
+			f.runExpectError(getKey(r2, t), true)
+
+			f.fakeTrafficRouting.AssertCalled(t, tc.name, mock.Anything)
+			assert.Contains(t, f.events, "TrafficRoutingError")
 		})
 	}
 }

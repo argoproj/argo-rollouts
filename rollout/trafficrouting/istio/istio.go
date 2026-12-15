@@ -844,7 +844,7 @@ func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1
 		return err
 	}
 
-	httpRoutesI = append(httpRoutesI, createHeaderRoute(virtualService, obj, headerRouting, canarySvc, canarySubset))
+	httpRoutesI = append(httpRoutesI, createHeaderRoute(virtualService, obj, r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, headerRouting, canarySvc, canarySubset))
 
 	err = unstructured.SetNestedSlice(obj.Object, httpRoutesI, "spec", Http)
 	if err != nil {
@@ -922,13 +922,13 @@ func (r *Reconciler) getDestinationRule(dRuleSpec *v1alpha1.IstioDestinationRule
 	return origBytes, dRule, dRuleNew, nil
 }
 
-func createHeaderRoute(virtualService v1alpha1.IstioVirtualService, unVsvc *unstructured.Unstructured, headerRouting *v1alpha1.SetHeaderRoute, host string, subset string) map[string]any {
+func createHeaderRoute(virtualService v1alpha1.IstioVirtualService, unVsvc *unstructured.Unstructured, managedRoutes []v1alpha1.MangedRoutes, headerRouting *v1alpha1.SetHeaderRoute, host string, subset string) map[string]any {
 	var routeMatches []any
 	for _, hrm := range headerRouting.Match {
 		routeMatches = append(routeMatches, createHeaderRouteMatch(hrm))
 	}
 
-	port, err := getVirtualServiceCanaryPort(unVsvc, virtualService)
+	port, err := getVirtualServiceCanaryPort(unVsvc, virtualService, managedRoutes)
 	if err != nil {
 		port = Port{Number: 0}
 	}
@@ -1321,7 +1321,7 @@ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1
 		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to get virtual service http routes: %w", err)
 	}
 
-	mR, err := createMirrorRoute(virtualService, httpRoutes, mirrorRoute, canarySvc, canarySubset)
+	mR, err := createMirrorRoute(virtualService, httpRoutes, r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, mirrorRoute, canarySvc, canarySubset)
 	if err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to create mirror route: %w", err)
 	}
@@ -1357,7 +1357,7 @@ func getVirtualServiceHttpRoutes(obj *unstructured.Unstructured) ([]VirtualServi
 
 // createMirrorRoute This returns a map[string]any of an istio virtual service mirror route configuration using the last
 // set weight as values for the non-matching destinations and canary service for the matching destination.
-func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes []VirtualServiceHTTPRoute, mirrorRouting *v1alpha1.SetMirrorRoute, canarySvc string, subset string) (map[string]any, error) {
+func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes []VirtualServiceHTTPRoute, managedRoutes []v1alpha1.MangedRoutes, mirrorRouting *v1alpha1.SetMirrorRoute, canarySvc string, subset string) (map[string]any, error) {
 	var percent int32
 	if mirrorRouting.Percentage == nil {
 		percent = 100
@@ -1365,9 +1365,13 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
 		percent = *mirrorRouting.Percentage
 	}
 
-	route, err := getVirtualServiceSetWeightRoute(virtualService.Routes, httpRoutes)
+	route, err := getVirtualServiceSetWeightRoute(virtualService.Routes, httpRoutes, managedRoutes)
 	if err != nil {
 		return nil, fmt.Errorf("[createMirrorRoute] failed to get virtual service http route for keeping non-mirror weights set: %w", err)
+	}
+	if len(route) == 0 {
+		// A mirror route without destinations is rejected by Istio, so fail here instead of writing one.
+		return nil, fmt.Errorf("[createMirrorRoute] no http route with destinations found in virtual service '%s' to keep the non-mirror weights set, list the route in the rollout's istio virtualService routes", virtualService.Name)
 	}
 
 	var istioMatch []RouteMatch
@@ -1383,7 +1387,7 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
 		Host:   canarySvc,
 		Subset: subset,
 	}
-	if len(route) >= 0 && route[0].Destination.Port != nil {
+	if route[0].Destination.Port != nil {
 		// We try to pull the port from any of the routes destinations that are supposed to be updated via SetWeight
 		mirrorDestinations.Port = &Port{Number: route[0].Destination.Port.Number}
 	}
@@ -1413,7 +1417,12 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
 // getVirtualServiceSetWeightRoute This functions goes through the list of Istio Virtual service routes and finds the first
 // match from the trafficRouting.istio.virtualService[s].routes field and returns the []VirtualServiceRouteDestination array
 // from the istio virtual service this can be useful to get the last set destination percentages on the canary route.
-func getVirtualServiceSetWeightRoute(rolloutVsvcRouteNames []string, httpRoutes []VirtualServiceHTTPRoute) ([]VirtualServiceRouteDestination, error) {
+func getVirtualServiceSetWeightRoute(rolloutVsvcRouteNames []string, httpRoutes []VirtualServiceHTTPRoute, managedRoutes []v1alpha1.MangedRoutes) ([]VirtualServiceRouteDestination, error) {
+	if len(rolloutVsvcRouteNames) == 0 {
+		// The rollout does not list any routes, so the only route of the user is used. The managed routes that
+		// earlier steps added to the virtual service must not count as a second route.
+		httpRoutes = withoutManagedRoutes(httpRoutes, managedRoutes)
+	}
 	routeIndexesToPatch, err := getHttpRouteIndexesToPatch(rolloutVsvcRouteNames, httpRoutes)
 	if err != nil {
 		return nil, fmt.Errorf("[getVirtualServiceSetWeightRoute] failed to get routes that need to be patch when set weight is called: %w", err)
@@ -1423,6 +1432,20 @@ func getVirtualServiceSetWeightRoute(rolloutVsvcRouteNames []string, httpRoutes 
 		return route.Route, nil
 	}
 	return nil, nil
+}
+
+// withoutManagedRoutes returns the http routes that are not listed in the rollout's managedRoutes.
+func withoutManagedRoutes(httpRoutes []VirtualServiceHTTPRoute, managedRoutes []v1alpha1.MangedRoutes) []VirtualServiceHTTPRoute {
+	var routes []VirtualServiceHTTPRoute
+	for _, route := range httpRoutes {
+		managed := slices.ContainsFunc(managedRoutes, func(m v1alpha1.MangedRoutes) bool {
+			return m.Name == route.Name
+		})
+		if !managed {
+			routes = append(routes, route)
+		}
+	}
+	return routes
 }
 
 // removeRoute This functions removes the `routeName` route from the Istio Virtual Service
@@ -1559,13 +1582,13 @@ func getOrderedVirtualServiceRoutes(httpRouteI []any, managedRoutes []v1alpha1.M
 
 // getVirtualServiceCanaryPort This function returns the port that the canary service is running on. It does this by looking at the
 // istio Virtual Service and finding any port from a destination that is suppose to be update via SetWeight.
-func getVirtualServiceCanaryPort(unVsvc *unstructured.Unstructured, virtualService v1alpha1.IstioVirtualService) (Port, error) {
+func getVirtualServiceCanaryPort(unVsvc *unstructured.Unstructured, virtualService v1alpha1.IstioVirtualService, managedRoutes []v1alpha1.MangedRoutes) (Port, error) {
 	httpRoutes, _, err := getVirtualServiceHttpRoutes(unVsvc)
 	if err != nil {
 		return Port{}, fmt.Errorf("[getVirtualServiceCanaryPort] failed to get virtual service http routes: %w", err)
 	}
 
-	route, err := getVirtualServiceSetWeightRoute(virtualService.Routes, httpRoutes)
+	route, err := getVirtualServiceSetWeightRoute(virtualService.Routes, httpRoutes, managedRoutes)
 	if err != nil {
 		return Port{}, fmt.Errorf("[getVirtualServiceCanaryPort] failed to get virtual service set weight route: %w", err)
 	}
