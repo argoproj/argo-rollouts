@@ -2057,3 +2057,58 @@ func TestBlueGreenRollbackFromPausedCompletedRevisionTimesOut(t *testing.T) {
 		assert.Equal(t, conditions.RolloutAbortedReason, progCond.Reason)
 	}
 }
+
+func TestBlueGreenUnhealthyCompletedRolloutFromPausedResetsProgressing(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newBlueGreenRollout("foo", 2, nil, "active", "")
+	progressDeadlineSeconds := int32(20)
+	r1.Spec.ProgressDeadlineSeconds = &progressDeadlineSeconds
+	r1.Spec.ProgressDeadlineAbort = true
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 0)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	roInput := updateBlueGreenRolloutStatus(r1, "", rs1PodHash, rs1PodHash, 0, 2, 2, 2, false, false, true)
+	roInput.Spec.Paused = false
+	roInput.Status.ObservedGeneration = strconv.FormatInt(roInput.Generation, 10)
+	roInput.Status.CurrentPodHash = rs1PodHash
+	roInput.Status.StableRS = rs1PodHash
+	roInput.Annotations[annotations.RevisionAnnotation] = "1"
+	rs1.Annotations[annotations.RevisionAnnotation] = "1"
+
+	pastCompletion := metav1.Time{Time: timeutil.Now().Add(-30 * time.Second)}
+	conditions.SetRolloutCondition(&roInput.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutHealthy, corev1.ConditionFalse, conditions.RolloutHealthyReason, conditions.RolloutNotHealthyMessage))
+	conditions.SetRolloutCondition(&roInput.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutPaused, corev1.ConditionFalse, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
+	conditions.RemoveRolloutCondition(&roInput.Status, v1alpha1.RolloutProgressing)
+	conditions.SetRolloutCondition(&roInput.Status, v1alpha1.RolloutCondition{
+		Type:               v1alpha1.RolloutProgressing,
+		Status:             corev1.ConditionTrue,
+		LastUpdateTime:     pastCompletion,
+		LastTransitionTime: pastCompletion,
+		Reason:             conditions.NewRSAvailableReason,
+		Message:            fmt.Sprintf(conditions.ReplicaSetCompletedMessage, rs1.Name),
+	})
+
+	activeSvc := newService("active", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs1PodHash}, roInput)
+	f.kubeobjects = append(f.kubeobjects, activeSvc, rs1)
+	f.serviceLister = append(f.serviceLister, activeSvc)
+	f.replicaSetLister = append(f.replicaSetLister, rs1)
+	f.rolloutLister = append(f.rolloutLister, roInput)
+	f.objects = append(f.objects, roInput)
+
+	patchIndex := f.expectPatchRolloutAction(roInput)
+	f.run(getKey(roInput, t))
+
+	ro := f.getPatchedRolloutAsObject(patchIndex)
+	require.NotNil(t, ro)
+	assert.False(t, ro.Status.Abort)
+	assert.Nil(t, ro.Status.AbortedAt)
+
+	progCond := conditions.GetRolloutCondition(ro.Status, v1alpha1.RolloutProgressing)
+	require.NotNil(t, progCond)
+	assert.Equal(t, corev1.ConditionTrue, progCond.Status)
+	assert.Equal(t, conditions.ReplicaSetNotAvailableReason, progCond.Reason)
+	assert.True(t, progCond.LastUpdateTime.Time.After(pastCompletion.Time))
+}
