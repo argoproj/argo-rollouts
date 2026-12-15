@@ -54,11 +54,13 @@ export const RevisionWidget = ({current, initCollapsed, revision, rollback}: Rev
     const initContainerImages = parseInitContainerImages(revision.replicaSets ?? []);
     const combinedImages = images.concat(initContainerImages);
     const hasPods = (revision.replicaSets || []).some((rs) => rs.pods?.length > 0);
+    const createdAt = revision.replicaSets?.[0]?.objectMeta?.creationTimestamp;
 
     return (
         <div key={revision.number} className='revision'>
             <div className='revision__header'>
                 Revision {revision.number}
+                {createdAt && <span className='revision__header__created'>Created {formatTimestamp(JSON.stringify(createdAt))}</span>}
                 <div style={{marginLeft: 'auto', display: 'flex', alignItems: 'center'}}>
                     {!current && rollback && (
                         <ConfirmButton
