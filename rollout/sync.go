@@ -975,7 +975,11 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 			msg := fmt.Sprintf(conditions.ReplicaSetCompletedMessage, rsName)
 			progressingCondition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionTrue, conditions.NewRSAvailableReason, msg)
 			conditions.SetRolloutCondition(newStatus, *progressingCondition)
-		case conditions.RolloutProgressing(c.rollout, newStatus) || becameUnhealthy:
+		// Leaving NewRSAvailableReason into an incomplete rollout (e.g. unpausing and rolling back in
+		// the same apply when Healthy was already False) must reset Progressing to start a fresh
+		// progress deadline instead of keeping the prior completion timestamp.
+		case conditions.RolloutProgressing(c.rollout, newStatus) || becameUnhealthy ||
+			(currentCond != nil && currentCond.Reason == conditions.NewRSAvailableReason && !conditions.RolloutCompleted(newStatus)):
 			// If there is any progress made, continue by not checking if the rollout failed. This
 			// behavior emulates the rolling updater progressDeadline check.
 			msg := fmt.Sprintf(conditions.RolloutProgressingMessage, c.rollout.Name)

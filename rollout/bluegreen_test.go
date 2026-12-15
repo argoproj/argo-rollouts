@@ -1944,3 +1944,116 @@ func TestBlueGreenRollbackNotAbortedAfterProgressDeadline(t *testing.T) {
 	assert.Equal(t, corev1.ConditionTrue, progCond.Status)
 	assert.Equal(t, conditions.ReplicaSetUpdatedReason, progCond.Reason)
 }
+
+func TestBlueGreenRollbackFromPausedCompletedRevisionTimesOut(t *testing.T) {
+	r1 := newBlueGreenRollout("foo", 2, nil, "active", "")
+	progressDeadlineSeconds := int32(20)
+	r1.Spec.ProgressDeadlineSeconds = &progressDeadlineSeconds
+	r1.Spec.ProgressDeadlineAbort = true
+	r1.Spec.Strategy.BlueGreen.ScaleDownDelaySeconds = ptr.To[int32](600)
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 0)
+	rs2 := newReplicaSetWithStatus(r2, 2, 2)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	inTheFuture := timeutil.Now().Add(600 * time.Second).UTC().Format(time.RFC3339)
+	rs1.Annotations[v1alpha1.DefaultReplicaSetScaleDownDeadlineAnnotationKey] = inTheFuture
+
+	// Stage 1: Unpause and roll back to stalled revision 1 while Healthy is already False and
+	// Progressing still carries NewRSAvailableReason from the prior completed revision.
+	rRollback := updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 2, 2, 4, 2, false, false, true)
+	rRollback.Spec.Paused = false
+	rRollback.Spec.Template = r1.Spec.Template
+	rRollback.Generation = r2.Generation + 1
+	rRollback.Status.ObservedGeneration = strconv.FormatInt(r2.Generation, 10)
+	rRollback.Status.CurrentPodHash = rs2PodHash
+	rRollback.Annotations[annotations.RevisionAnnotation] = "3"
+	rs1.Annotations[annotations.RevisionAnnotation] = "3"
+
+	pastCompletion := metav1.Time{Time: timeutil.Now().Add(-30 * time.Second)}
+	conditions.SetRolloutCondition(&rRollback.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutHealthy, corev1.ConditionFalse, conditions.RolloutHealthyReason, conditions.RolloutNotHealthyMessage))
+	conditions.SetRolloutCondition(&rRollback.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutPaused, corev1.ConditionTrue, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
+	conditions.RemoveRolloutCondition(&rRollback.Status, v1alpha1.RolloutProgressing)
+	conditions.SetRolloutCondition(&rRollback.Status, v1alpha1.RolloutCondition{
+		Type:               v1alpha1.RolloutProgressing,
+		Status:             corev1.ConditionTrue,
+		LastUpdateTime:     pastCompletion,
+		LastTransitionTime: pastCompletion,
+		Reason:             conditions.NewRSAvailableReason,
+		Message:            fmt.Sprintf(conditions.ReplicaSetCompletedMessage, rs2.Name),
+	})
+
+	activeSvc := newService("active", 80, map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}, rRollback)
+	var ro *v1alpha1.Rollout
+	{
+		f := newFixture(t)
+		defer f.Close()
+		f.kubeobjects = append(f.kubeobjects, activeSvc, rs1, rs2)
+		f.serviceLister = append(f.serviceLister, activeSvc)
+		f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+		f.rolloutLister = append(f.rolloutLister, rRollback)
+		f.objects = append(f.objects, rRollback)
+
+		patchIndex := f.expectPatchRolloutAction(rRollback)
+		f.run(getKey(rRollback, t))
+
+		ro = f.getPatchedRolloutAsObject(patchIndex)
+		require.NotNil(t, ro)
+		assert.False(t, ro.Status.Abort)
+		assert.Nil(t, ro.Status.AbortedAt)
+		assert.Equal(t, rs1PodHash, ro.Status.CurrentPodHash)
+
+		progCond := conditions.GetRolloutCondition(ro.Status, v1alpha1.RolloutProgressing)
+		require.NotNil(t, progCond)
+		assert.Equal(t, corev1.ConditionTrue, progCond.Status)
+		assert.Equal(t, conditions.ReplicaSetUpdatedReason, progCond.Reason)
+		assert.True(t, progCond.LastUpdateTime.Time.After(pastCompletion.Time))
+	}
+
+	// Stage 2: Once unpaused status sync clears RolloutPaused and progressDeadlineSeconds elapses
+	// with rs1 still unavailable, evaluateProgressDeadlineAbort must abort the stalled rollback.
+	roStalled := rRollback.DeepCopy()
+	roStalled.Status.ObservedGeneration = strconv.FormatInt(roStalled.Generation, 10)
+	roStalled.Status.CurrentPodHash = ro.Status.CurrentPodHash
+	conditions.SetRolloutCondition(&roStalled.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutPaused, corev1.ConditionFalse, conditions.RolloutPausedReason, conditions.RolloutPausedMessage))
+	conditions.SetRolloutCondition(&roStalled.Status, *conditions.NewRolloutCondition(v1alpha1.RolloutCompleted, corev1.ConditionFalse, conditions.RolloutCompletedReason, conditions.RolloutCompletedReason))
+	conditions.RemoveRolloutCondition(&roStalled.Status, v1alpha1.RolloutProgressing)
+	conditions.SetRolloutCondition(&roStalled.Status, v1alpha1.RolloutCondition{
+		Type:               v1alpha1.RolloutProgressing,
+		Status:             corev1.ConditionTrue,
+		LastUpdateTime:     pastCompletion,
+		LastTransitionTime: pastCompletion,
+		Reason:             conditions.ReplicaSetUpdatedReason,
+		Message:            fmt.Sprintf(conditions.ReplicaSetProgressingMessage, rs1.Name),
+	})
+
+	{
+		f := newFixture(t)
+		defer f.Close()
+		activeSvc2 := activeSvc.DeepCopy()
+		rs1Copy := rs1.DeepCopy()
+		rs2Copy := rs2.DeepCopy()
+		f.kubeobjects = append(f.kubeobjects, activeSvc2, rs1Copy, rs2Copy)
+		f.serviceLister = append(f.serviceLister, activeSvc2)
+		f.replicaSetLister = append(f.replicaSetLister, rs1Copy, rs2Copy)
+		f.rolloutLister = append(f.rolloutLister, roStalled)
+		f.objects = append(f.objects, roStalled)
+
+		f.expectPatchReplicaSetAction(rs1Copy)
+		patchIndex := f.expectPatchRolloutAction(roStalled)
+		f.run(getKey(roStalled, t))
+
+		aborted := f.getPatchedRolloutAsObject(patchIndex)
+		require.NotNil(t, aborted)
+		assert.True(t, aborted.Status.Abort)
+		assert.NotNil(t, aborted.Status.AbortedAt)
+		assert.Equal(t, v1alpha1.RolloutPhaseDegraded, aborted.Status.Phase)
+
+		progCond := conditions.GetRolloutCondition(aborted.Status, v1alpha1.RolloutProgressing)
+		require.NotNil(t, progCond)
+		assert.Equal(t, corev1.ConditionFalse, progCond.Status)
+		assert.Equal(t, conditions.RolloutAbortedReason, progCond.Reason)
+	}
+}
