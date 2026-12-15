@@ -964,6 +964,13 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 	isHealthyRollout := newStatus.Replicas == newStatus.AvailableReplicas && currentCond != nil && currentCond.Reason == conditions.NewRSAvailableReason && currentCond.Type != v1alpha1.RolloutProgressing
 	// Check for progress. Only do this if the latest rollout hasn't completed yet and it is not aborted
 	if !isHealthyRollout && !isAborted {
+		desiredReplicas := defaults.GetReplicasOrDefault(c.rollout.Spec.Replicas)
+		completedUnavailable := newStatus.AvailableReplicas < desiredReplicas ||
+			(c.newRS != nil && c.newRS.Status.AvailableReplicas < desiredReplicas)
+		resetFromNewRSAvailable := currentCond != nil &&
+			currentCond.Reason == conditions.NewRSAvailableReason &&
+			(!conditions.RolloutCompleted(newStatus) || completedUnavailable)
+
 		switch {
 		case conditions.RolloutHealthy(c.rollout, newStatus):
 			// Update the rollout conditions with a message for the new replica set that
@@ -975,7 +982,11 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 			msg := fmt.Sprintf(conditions.ReplicaSetCompletedMessage, rsName)
 			progressingCondition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionTrue, conditions.NewRSAvailableReason, msg)
 			conditions.SetRolloutCondition(newStatus, *progressingCondition)
-		case conditions.RolloutProgressing(c.rollout, newStatus) || becameUnhealthy:
+		// Leaving NewRSAvailableReason when incomplete (e.g. unpausing and rolling back) or when a
+		// previously paused completed rollout loses availability (while Healthy was already False)
+		// must reset Progressing to start a fresh progress deadline instead of keeping the prior
+		// completion timestamp.
+		case conditions.RolloutProgressing(c.rollout, newStatus) || becameUnhealthy || resetFromNewRSAvailable:
 			// If there is any progress made, continue by not checking if the rollout failed. This
 			// behavior emulates the rolling updater progressDeadline check.
 			msg := fmt.Sprintf(conditions.RolloutProgressingMessage, c.rollout.Name)
@@ -984,7 +995,8 @@ func (c *rolloutContext) calculateRolloutConditions(newStatus *v1alpha1.RolloutS
 			}
 
 			var reason string
-			if newStatus.StableRS == newStatus.CurrentPodHash && becameUnhealthy {
+			if (newStatus.StableRS == newStatus.CurrentPodHash && becameUnhealthy) ||
+				(conditions.RolloutCompleted(newStatus) && resetFromNewRSAvailable) {
 				// When a fully promoted rollout becomes Incomplete, e.g., due to the ReplicaSet status changes like
 				// pod restarts, evicted -> recreated, we'll need to reset the rollout's condition to `PROGRESSING` to
 				// avoid any timeouts.
