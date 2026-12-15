@@ -22,6 +22,7 @@ import (
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
+	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 	"github.com/argoproj/argo-rollouts/utils/weightutil"
 )
 
@@ -39,7 +40,11 @@ const (
 	// InvalidSetCanaryScaleTrafficPolicy indicates that TrafficRouting, required for SetCanaryScale, is missing
 	InvalidSetCanaryScaleTrafficPolicy = "SetCanaryScale requires TrafficRouting to be set"
 	// InvalidSetHeaderRouteTrafficPolicy indicates that TrafficRouting required for SetHeaderRoute is missing
-	InvalidSetHeaderRouteTrafficPolicy = "SetHeaderRoute requires TrafficRouting, supports Istio and ALB and Apisix"
+	InvalidSetHeaderRouteTrafficPolicy = "SetHeaderRoute requires TrafficRouting, supports Istio, ALB, Apisix and Nginx"
+	// InvalidSetHeaderRouteNginxMultipleMatchPolicy indicates that Nginx supports a single header match per SetHeaderRoute step
+	InvalidSetHeaderRouteNginxMultipleMatchPolicy = "SetHeaderRoute supports at most one header match when using Nginx traffic routing"
+	// InvalidSetHeaderRouteNginxStaticHeaderAnnotationsPolicy indicates that static canary-by-header* annotations conflict with SetHeaderRoute
+	InvalidSetHeaderRouteNginxStaticHeaderAnnotationsPolicy = "canary-by-header, canary-by-header-value and canary-by-header-pattern must not be set in nginx additionalIngressAnnotations or canaryIngressAnnotations when using setHeaderRoute steps"
 	// InvalidSetMirrorRouteTrafficPolicy indicates that TrafficRouting, required for SetMirrorRoute, is missing
 	InvalidSetMirrorRouteTrafficPolicy = "SetMirrorRoute requires TrafficRouting, supports Istio and Plugins"
 	// InvalidStringMatchMultipleValuePolicy indicates that SetCanaryScale, has multiple values set
@@ -356,6 +361,11 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 		}
 	}
 
+	nginxHeaderRoutes := ingressutil.NginxManagesHeaderRoutes(canary.TrafficRouting)
+	if nginxHeaderRoutes &&
+		slices.ContainsFunc(canary.Steps, func(step v1alpha1.CanaryStep) bool { return step.SetHeaderRoute != nil }) {
+		allErrs = append(allErrs, validateNginxHeaderRouteStaticAnnotations(rollout, fldPath.Child("trafficRouting").Child("nginx"))...)
+	}
 	for i, step := range canary.Steps {
 		stepFldPath := fldPath.Child("steps").Index(i)
 		allErrs = append(allErrs, hasMultipleStepsType(step, stepFldPath)...)
@@ -380,16 +390,24 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 
 		if step.SetHeaderRoute != nil {
 			trafficRouting := rollout.Spec.Strategy.Canary.TrafficRouting
-			if trafficRouting == nil || (trafficRouting.Istio == nil && trafficRouting.ALB == nil && trafficRouting.Apisix == nil && len(trafficRouting.Plugins) == 0) {
+			if trafficRouting == nil || (trafficRouting.Istio == nil && trafficRouting.ALB == nil && trafficRouting.Apisix == nil && trafficRouting.Nginx == nil && len(trafficRouting.Plugins) == 0) {
 				allErrs = append(allErrs, field.Invalid(stepFldPath.Child("setHeaderRoute"), step.SetHeaderRoute, InvalidSetHeaderRouteTrafficPolicy))
 			} else if step.SetHeaderRoute.Match != nil && len(step.SetHeaderRoute.Match) > 0 {
+				if nginxHeaderRoutes && len(step.SetHeaderRoute.Match) > 1 {
+					allErrs = append(allErrs, field.Invalid(stepFldPath.Child("setHeaderRoute").Child("match"), step.SetHeaderRoute.Match, InvalidSetHeaderRouteNginxMultipleMatchPolicy))
+				}
 				for j, match := range step.SetHeaderRoute.Match {
+					matchFld := stepFldPath.Child("setHeaderRoute").Child("match").Index(j)
 					if trafficRouting.ALB != nil {
-						matchFld := stepFldPath.Child("setHeaderRoute").Child("match").Index(j)
 						allErrs = append(allErrs, hasALBInvalidValues(match.HeaderValue, matchFld)...)
-					} else {
-						matchFld := stepFldPath.Child("setHeaderRoute").Child("match").Index(j)
-						allErrs = append(allErrs, hasMultipleMatchValues(match.HeaderValue, matchFld)...)
+						continue
+					}
+					valueErrs := hasMultipleMatchValues(match.HeaderValue, matchFld)
+					allErrs = append(allErrs, valueErrs...)
+					if nginxHeaderRoutes && len(valueErrs) == 0 {
+						if err := ingressutil.ValidateNginxHeaderMatch(match); err != nil {
+							allErrs = append(allErrs, field.Invalid(matchFld, match, err.Error()))
+						}
 					}
 				}
 			}
@@ -593,6 +611,27 @@ func hasMultipleMatchValues(match *v1alpha1.StringMatch, fldPath *field.Path) fi
 	if !hasValue {
 		e := field.Invalid(fldPath, match, InvalidStringMatchMissedValuePolicy)
 		allErrs = append(allErrs, e)
+	}
+	return allErrs
+}
+
+// validateNginxHeaderRouteStaticAnnotations rejects static canary-by-header* annotations (under any prefix) on
+// NGINX traffic routing when setHeaderRoute steps are used: ingress-nginx gives canary-by-header-value precedence
+// over canary-by-header-pattern, and the NGINX reconciler treats every canary-by-header* annotation on the canary
+// Ingress as managed while a header route is active. Prefixing additionalIngressAnnotations keys never changes
+// their suffix, so the same check applies to both maps.
+func validateNginxHeaderRouteStaticAnnotations(rollout *v1alpha1.Rollout, fldPath *field.Path) field.ErrorList {
+	var allErrs field.ErrorList
+	nginx := rollout.Spec.Strategy.Canary.TrafficRouting.Nginx
+	for k := range nginx.AdditionalIngressAnnotations {
+		if ingressutil.IsNginxCanaryHeaderAnnotation("/" + k) {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("additionalIngressAnnotations"), k, InvalidSetHeaderRouteNginxStaticHeaderAnnotationsPolicy))
+		}
+	}
+	for k := range nginx.CanaryIngressAnnotations {
+		if ingressutil.IsNginxCanaryHeaderAnnotation(k) {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("canaryIngressAnnotations"), k, InvalidSetHeaderRouteNginxStaticHeaderAnnotationsPolicy))
+		}
 	}
 	return allErrs
 }

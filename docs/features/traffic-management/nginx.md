@@ -56,3 +56,65 @@ Starting with v1.5, argo rollouts supports multiple Nginx ingress controllers po
 As a default, the Argo Rollouts controller only operates on ingresses with the `kubernetes.io/ingress.class` annotation or `spec.ingressClassName` set to `nginx`. A user can configure the controller to operate on Ingresses with different class name by specifying the `--nginx-ingress-classes` flag. A user can list the `--nginx-ingress-classes` flag multiple times if the Argo Rollouts controller should operate on multiple values. This solves the case where a cluster has multiple Ingress controllers operating on different class values.
 
 If the user would like the controller to operate on any Ingress without the `kubernetes.io/ingress.class` annotation or `spec.ingressClassName`, a user should add the following `--nginx-ingress-classes ''`.
+
+## Header-Based Routing
+
+Argo Rollouts supports dynamically setting, updating, and removing header-based routing rules on the managed canary Ingress across canary steps via `setHeaderRoute` (requires an Ingress controller supporting the `canary-by-header-value` / `canary-by-header-pattern` annotations). When another header-capable traffic router (Istio, ALB, APISIX or a plugin) is configured together with NGINX, `setHeaderRoute` keeps being handled by that router only.
+
+Declare the route name in `trafficRouting.managedRoutes`, then reference it in `steps`:
+
+- `headerValue.exact` sets `canary-by-header` and `canary-by-header-value`.
+- `headerValue.regex` sets `canary-by-header` and `canary-by-header-pattern`.
+- `headerValue.prefix` sets `canary-by-header` and `canary-by-header-pattern` as an anchored regex (`^<prefix>`).
+
+Because NGINX Ingress allows only a single canary Ingress per stable Ingress:
+
+- At most **one** header match rule can be active at a time. Setting a new `setHeaderRoute` replaces the previously active managed rule (emitting a warning event if the route name changes).
+- Omitting `match` removes the managed rule with the matching route `name`, and all managed header routes are cleaned up automatically when the rollout completes, is promoted fully, or is aborted.
+- Do **not** also set `canary-by-header`, `canary-by-header-value`, or `canary-by-header-pattern` (under any annotation prefix) in `additionalIngressAnnotations` or `canaryIngressAnnotations` when using `setHeaderRoute` (rejected by validation), because `ingress-nginx` gives `canary-by-header-value` precedence over `canary-by-header-pattern`.
+- Header names must be valid HTTP header names using only `a-zA-Z0-9 - . _ ~`. `exact` values must contain only characters accepted by `ingress-nginx`'s `canary-by-header-value` validator (`a-zA-Z0-9 / - . _ ~ :`), and `regex`/`prefix` values must satisfy `ingress-nginx`'s `canary-by-header-pattern` character whitelist. Leading/trailing whitespace is rejected because `ingress-nginx` trims annotation values.
+- `ingress-nginx` evaluates `canary-by-header-pattern` as an **unanchored PCRE regular expression** (unlike Istio's full-match RE2 semantics), so `"abc"` matches any header value containing `"abc"`; use `^...$` anchors when an exact or suffix match is intended. `regex` values are also checked with Go's RE2 parser, so use syntax common to RE2 and PCRE (for example, no lookarounds or backreferences).
+
+!!! note "Scale the canary before setting a header route"
+    Always scale up the canary (e.g. with `setCanaryScale`) **before** the first `setHeaderRoute` step. `setCanaryScale` waits until the canary pods are available before advancing, whereas `setHeaderRoute` completes immediately; while the canary has zero available replicas, the controller removes managed routes to avoid sending traffic to an empty Service.
+
+```yaml
+strategy:
+  canary:
+    canaryService: my-app-canary
+    stableService: my-app
+    trafficRouting:
+      managedRoutes:
+        - name: user-bucket
+      nginx:
+        stableIngress: my-app
+    steps:
+      # Scale up canary and wait for pods to become available first
+      - setCanaryScale:
+          replicas: 2
+      # Route only internal users + a deterministic 2% user bucket to canary (weight stays 0)
+      - setHeaderRoute:
+          name: user-bucket
+          match:
+            - headerName: x-user-hash
+              headerValue:
+                regex: "^(internal-user|.*(00|01))$"
+      - pause: { duration: 15m }
+      # Expand to 10% of users
+      - setHeaderRoute:
+          name: user-bucket
+          match:
+            - headerName: x-user-hash
+              headerValue:
+                regex: "^(internal-user|.*0[0-9])$"
+      - pause: { duration: 15m }
+      # Remove the header route and switch to weight-based routing
+      - setHeaderRoute:
+          name: user-bucket
+      # Let canary replicas follow the traffic weight again
+      - setCanaryScale:
+          matchTrafficWeight: true
+      - setWeight: 50
+      - pause: { duration: 15m }
+      - setWeight: 100
+```
