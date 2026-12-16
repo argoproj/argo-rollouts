@@ -1,7 +1,7 @@
 package metrics
 
 import (
-	"fmt"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 	log "github.com/sirupsen/logrus"
@@ -67,36 +67,38 @@ func (c *analysisRunCollector) Collect(ch chan<- prometheus.Metric) {
 
 func collectAnalysisRuns(ch chan<- prometheus.Metric, ar *v1alpha1.AnalysisRun) {
 	addGauge := func(desc *prometheus.Desc, v float64, lv ...string) {
-		lv = append([]string{ar.Namespace, ar.Name}, lv...)
 		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v, lv...)
 	}
 	calculatedPhase := ar.Status.Phase
 
-	addGauge(MetricAnalysisRunInfo, 1, string(calculatedPhase))
+	addGauge(MetricAnalysisRunInfo, 1, ar.Namespace, ar.Name, string(calculatedPhase))
 
+	phases := [...]v1alpha1.AnalysisPhase{
+		v1alpha1.AnalysisPhasePending, v1alpha1.AnalysisPhaseError,
+		v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseSuccessful,
+		v1alpha1.AnalysisPhaseRunning, v1alpha1.AnalysisPhaseInconclusive,
+	}
+	if calculatedPhase == "" {
+		calculatedPhase = v1alpha1.AnalysisPhasePending
+	}
 	// DEPRECATED
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhasePending || calculatedPhase == ""), string(v1alpha1.AnalysisPhasePending))
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseError), string(v1alpha1.AnalysisPhaseError))
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseFailed), string(v1alpha1.AnalysisPhaseFailed))
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseSuccessful), string(v1alpha1.AnalysisPhaseSuccessful))
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseRunning), string(v1alpha1.AnalysisPhaseRunning))
-	addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseInconclusive), string(v1alpha1.AnalysisPhaseInconclusive))
+	for _, phase := range phases {
+		addGauge(MetricAnalysisRunPhase, boolFloat64(calculatedPhase == phase), ar.Namespace, ar.Name, string(phase))
+	}
 
 	dryRunMetricsMap, _ := analysisutil.GetDryRunMetrics(ar.Spec.DryRun, ar.Spec.Metrics)
 	for _, metric := range ar.Spec.Metrics {
 		metricType := metricproviders.Type(metric)
+		dryRun := strconv.FormatBool(dryRunMetricsMap[metric.Name])
 		metricResult := analysisutil.GetResult(ar, metric.Name)
-		addGauge(MetricAnalysisRunMetricType, 1, metric.Name, metricType)
-		calculatedPhase := v1alpha1.AnalysisPhase("")
-		if metricResult != nil {
-			calculatedPhase = metricResult.Phase
+		addGauge(MetricAnalysisRunMetricType, 1, ar.Namespace, ar.Name, metric.Name, metricType)
+		metricPhase := v1alpha1.AnalysisPhasePending
+		if metricResult != nil && metricResult.Phase != "" {
+			metricPhase = metricResult.Phase
 		}
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhasePending || calculatedPhase == ""), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhasePending))
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseError), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhaseError))
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseFailed), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhaseFailed))
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseSuccessful), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhaseSuccessful))
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseRunning), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhaseRunning))
-		addGauge(MetricAnalysisRunMetricPhase, boolFloat64(calculatedPhase == v1alpha1.AnalysisPhaseInconclusive), metric.Name, metricType, fmt.Sprint(dryRunMetricsMap[metric.Name]), string(v1alpha1.AnalysisPhaseInconclusive))
+		for _, phase := range phases {
+			addGauge(MetricAnalysisRunMetricPhase, boolFloat64(metricPhase == phase), ar.Namespace, ar.Name, metric.Name, metricType, dryRun, string(phase))
+		}
 	}
 }
 
