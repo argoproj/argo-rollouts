@@ -91,24 +91,43 @@ This example demonstrates:
     # This is the resulting experiment that is produced by the step
     apiVersion: argoproj.io/v1alpha1
     kind: Experiment
-    name:
+    metadata:
       name: guestbook-6c54544bf9-0
     spec:
       duration: 1h
       templates:
       - name: baseline
         replicas: 1
-        spec:
-          containers:
-          - name: guestbook
-            image: guestbook:v1
+        selector:
+          matchLabels:
+            app: guestbook
+            version: v1
+        template:
+          metadata:
+            labels:
+              app: guestbook
+              version: v1
+          spec:
+            containers:
+            - name: guestbook
+              image: guestbook:v1
       - name: canary
         replicas: 1
-        spec:
-          containers:
-          - name: guestbook
-            image: guestbook:v2
-      analysis:
+        selector:
+          matchLabels:
+            app: guestbook
+            version: v2
+        template:
+          metadata:
+            labels:
+              app: guestbook
+              version: v2
+          spec:
+            containers:
+            - name: guestbook
+              image: guestbook:v2
+      analyses:
+      - name: mann-whitney
         templateName: mann-whitney
         args:
         - name: start-time

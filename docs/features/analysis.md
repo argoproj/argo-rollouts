@@ -142,7 +142,7 @@ spec:
   args:
   - name: service-name
   - name: prometheus-port
-    value: 9090
+    value: "9090"
   metrics:
   - name: success-rate
     successCondition: result[0] >= 0.95
@@ -223,7 +223,7 @@ in different namespaces, and avoid duplicating the same template in every namesp
       args:
       - name: service-name
       - name: prometheus-port
-        value: 9090
+        value: "9090"
       metrics:
       - name: success-rate
         successCondition: result[0] >= 0.95
