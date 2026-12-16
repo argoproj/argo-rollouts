@@ -174,8 +174,8 @@ spec:
 | `metricsAccountName` | yes | Kayenta account used to fetch the metrics. |
 | `configurationAccountName` | yes | Kayenta account that stores the canary config; used both to look up the config id by name and when the canary is started. |
 | `storageAccountName` | yes | Kayenta account that stores the canary results. |
-| `threshold.pass` | yes | Score at or above which the measurement is `Successful`. |
-| `threshold.marginal` | yes | Score at or above which the measurement is `Inconclusive` instead of `Failed`. |
+| `threshold.pass` | yes | Score at or above which the measurement is `Successful`. An integer, or a string such as `"{{args.pass}}"` that resolves to one. |
+| `threshold.marginal` | yes | Score at or above which the measurement is `Inconclusive` instead of `Failed`. An integer, or a string that resolves to one. |
 | `scopes[].name` | yes | Scope name as defined in the canary config. |
 | `scopes[].controlScope`, `scopes[].experimentScope` | yes | Baseline and canary scopes. Each needs `scope`, `region` and `step`; `start` and `end` are optional (see below). |
 | `lookback` | no | When `true`, an omitted `start` is the start of the analysis rather than the current time minus `interval`. |

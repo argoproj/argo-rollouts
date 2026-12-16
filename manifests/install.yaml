@@ -7593,11 +7593,15 @@ spec:
                             threshold:
                               properties:
                                 marginal:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                                 pass:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                               required:
                               - marginal
                               - pass
@@ -15721,11 +15725,15 @@ spec:
                             threshold:
                               properties:
                                 marginal:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                                 pass:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                               required:
                               - marginal
                               - pass
@@ -23644,11 +23652,15 @@ spec:
                             threshold:
                               properties:
                                 marginal:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                                 pass:
-                                  format: int64
-                                  type: integer
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  x-kubernetes-int-or-string: true
                               required:
                               - marginal
                               - pass

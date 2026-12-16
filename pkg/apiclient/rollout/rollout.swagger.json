@@ -1467,12 +1467,10 @@
       "type": "object",
       "properties": {
         "pass": {
-          "type": "string",
-          "format": "int64"
+          "$ref": "#/definitions/k8s.io.apimachinery.pkg.util.intstr.IntOrString"
         },
         "marginal": {
-          "type": "string",
-          "format": "int64"
+          "$ref": "#/definitions/k8s.io.apimachinery.pkg.util.intstr.IntOrString"
         }
       }
     },

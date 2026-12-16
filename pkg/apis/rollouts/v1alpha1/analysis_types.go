@@ -579,8 +579,8 @@ type KayentaMetric struct {
 }
 
 type KayentaThreshold struct {
-	Pass     int64 `json:"pass" protobuf:"varint,1,opt,name=pass"`
-	Marginal int64 `json:"marginal" protobuf:"varint,2,opt,name=marginal"`
+	Pass     intstrutil.IntOrString `json:"pass" protobuf:"bytes,3,opt,name=pass"`
+	Marginal intstrutil.IntOrString `json:"marginal" protobuf:"bytes,4,opt,name=marginal"`
 }
 
 type KayentaScope struct {
