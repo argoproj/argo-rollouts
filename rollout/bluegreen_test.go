@@ -255,11 +255,85 @@ func TestBlueGreenProgressDeadlineAbort(t *testing.T) {
 		f.run(getKey(r2, t))
 
 		f.verifyPatchedRolloutAborted(patchIndex, "foo-"+rs2PodHash)
+		// the abort must produce a single RolloutAborted event, otherwise notifications fire twice
+		f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
 	}
 
 	for _, tc := range tests {
 		runRolloutProgressDeadlineAbort(tc)
 	}
+}
+
+// TestBlueGreenRollbackWithinWindowProgressDeadlineAbortScalingEvent verifies that a scaling event
+// after a progress-deadline abort during a rollback within the rollback window does not emit a second
+// RolloutAborted event. A rollback within the window calls RemoveAbort in the reconcile that records
+// the abort, so that reconcile does not set the aborted condition. syncReplicasOnly does not call
+// RemoveAbort, so calculateRolloutConditions sets the condition on the scaling event and sees the
+// recorded abort.
+func TestBlueGreenRollbackWithinWindowProgressDeadlineAbortScalingEvent(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r1 := newBlueGreenRollout("foo", 2, nil, "active", "")
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](20)
+	r1.Spec.ProgressDeadlineAbort = true
+	r1.Spec.RollbackWindow = &v1alpha1.RollbackWindowSpec{Revisions: 1}
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 0) // the rolled back pods never become available
+	rs2 := newReplicaSetWithStatus(r2, 2, 2)
+	rs1.CreationTimestamp = metav1.NewTime(timeutil.Now().Add(-2 * time.Hour))
+	rs2.CreationTimestamp = metav1.NewTime(timeutil.Now().Add(-1 * time.Hour))
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	// roll back to the rs1 pod template
+	r2 = updateBlueGreenRolloutStatus(r2, "", rs2PodHash, rs2PodHash, 2, 2, 4, 2, false, true, false)
+	r2.Spec.Template = r1.Spec.Template
+	r2.Generation++
+	annotations.SetRolloutRevision(r2, "3")
+	rs1.Annotations[annotations.RevisionAnnotation] = "3"
+
+	// the rollback started longer ago than progressDeadlineSeconds
+	r2.Status.ObservedGeneration = strconv.Itoa(int(r2.Generation))
+	r2.Status.CurrentPodHash = rs1PodHash
+	healthyCond, _ := newHealthyCondition(false)
+	conditions.SetRolloutCondition(&r2.Status, healthyCond)
+	progressingCond, _ := newProgressingCondition(conditions.ReplicaSetUpdatedReason, rs1, "")
+	progressingCond.LastUpdateTime = metav1.NewTime(timeutil.Now().Add(-30 * time.Second))
+	progressingCond.LastTransitionTime = progressingCond.LastUpdateTime
+	conditions.RemoveRolloutCondition(&r2.Status, v1alpha1.RolloutProgressing) // replace the one from newRollout
+	conditions.SetRolloutCondition(&r2.Status, progressingCond)
+
+	activeSelector := map[string]string{v1alpha1.DefaultRolloutUniqueLabelKey: rs2PodHash}
+	activeSvc := newService("active", 80, activeSelector, r2)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, activeSvc, rs1, rs2)
+	f.serviceLister = append(f.serviceLister, activeSvc)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	// scale the rollout between the two syncs, as an HPA would
+	f.reseedRolloutMutator = func(ro *v1alpha1.Rollout) {
+		ro.Spec.Replicas = ptr.To[int32](3)
+	}
+
+	patchIndex := f.expectPatchRolloutAction(r2)        // sync 1: record the abort
+	f.expectGetRolloutAction(r2)                        // re-seed between syncs
+	f.expectPatchReplicaSetAction(rs2)                  // sync 2: scale the active ReplicaSet to 3
+	f.expectPatchReplicaSetAction(rs1)                  // sync 2: scale the rollback ReplicaSet to 3
+	scalingPatchIndex := f.expectPatchRolloutAction(r2) // sync 2: set the aborted condition
+	f.runWithSyncs(getKey(r2, t), 2)
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	scalingPatchedRollout := f.getPatchedRolloutAsObject(scalingPatchIndex)
+	abortedCond := conditions.GetRolloutCondition(scalingPatchedRollout.Status, v1alpha1.RolloutProgressing)
+	if assert.NotNil(t, abortedCond) {
+		assert.Equal(t, conditions.RolloutAbortedReason, abortedCond.Reason)
+	}
+	f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.ScalingReplicaSetReason, conditions.ScalingReplicaSetReason})
 }
 
 // TestSetServiceManagedBy ensures the managed by annotation is set in the service is set

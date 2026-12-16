@@ -318,6 +318,248 @@ func TestCanaryRolloutResetProgressDeadlineOnRetry(t *testing.T) {
 	assert.JSONEq(t, expectedPatch, patch)
 }
 
+// TestCanaryPromoteFullProgressDeadlineAbort verifies that a progress-deadline abort during a full
+// promotion emits a single RolloutAborted event across reconciles. The full promotion calls
+// RemoveAbort on every reconcile, so calculateRolloutConditions never reports this abort.
+func TestCanaryPromoteFullProgressDeadlineAbort(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}, {Pause: &v1alpha1.RolloutPause{}}}
+	r1 := newCanaryRollout("foo", 10, nil, steps, ptr.To[int32](2), intstr.FromInt(10), intstr.FromInt(0))
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](1)
+	r1.Spec.ProgressDeadlineAbort = true
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 10, 10)
+	rs2 := newReplicaSetWithStatus(r2, 10, 0) // the new pods never become available
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	r2.Status.StableRS = rs1PodHash
+	r2.Status.Replicas = 20
+	r2.Status.UpdatedReplicas = 10
+	r2.Status.ReadyReplicas = 10
+	r2.Status.AvailableReplicas = 10
+	r2.Status.CurrentPodHash = rs2PodHash
+	r2.Status.CurrentStepHash = conditions.ComputeStepHash(r2)
+	r2.Status.CurrentStepIndex = ptr.To[int32](2)
+	r2.Status.PromoteFull = true
+	msg := fmt.Sprintf(conditions.ReplicaSetTimeOutMessage, rs2.Name)
+	timedOutCond := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.TimedOutReason, msg)
+	conditions.SetRolloutCondition(&r2.Status, *timedOutCond)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	patchIndex := f.expectPatchRolloutAction(r2) // sync 1: record the abort
+	f.expectGetRolloutAction(r2)                 // re-seed between syncs
+	f.runWithSyncs(getKey(r2, t), 2)             // sync 2: still timed out, nothing to patch
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
+}
+
+// TestCanaryPromoteFullProgressDeadlineAbortScalingEvent verifies that a scaling event after a
+// progress-deadline abort during a full promotion does not emit a second RolloutAborted event.
+// syncReplicasOnly does not call RemoveAbort, so calculateRolloutConditions sees the recorded abort.
+func TestCanaryPromoteFullProgressDeadlineAbortScalingEvent(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}, {Pause: &v1alpha1.RolloutPause{}}}
+	r1 := newCanaryRollout("foo", 2, nil, steps, ptr.To[int32](2), intstr.FromInt(10), intstr.FromInt(0))
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](1)
+	r1.Spec.ProgressDeadlineAbort = true
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 2)
+	rs2 := newReplicaSetWithStatus(r2, 2, 0) // the new pods never become available
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	r2.Status.StableRS = rs1PodHash
+	r2.Status.Replicas = 4
+	r2.Status.UpdatedReplicas = 2
+	r2.Status.ReadyReplicas = 2
+	r2.Status.AvailableReplicas = 2
+	r2.Status.CurrentPodHash = rs2PodHash
+	r2.Status.CurrentStepHash = conditions.ComputeStepHash(r2)
+	r2.Status.CurrentStepIndex = ptr.To[int32](2)
+	r2.Status.PromoteFull = true
+	msg := fmt.Sprintf(conditions.ReplicaSetTimeOutMessage, rs2.Name)
+	timedOutCond := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.TimedOutReason, msg)
+	conditions.SetRolloutCondition(&r2.Status, *timedOutCond)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	// scale the rollout between the two syncs, as an HPA would
+	f.reseedRolloutMutator = func(ro *v1alpha1.Rollout) {
+		ro.Spec.Replicas = ptr.To[int32](3)
+	}
+
+	patchIndex := f.expectPatchRolloutAction(r2) // sync 1: record the abort
+	f.expectGetRolloutAction(r2)                 // re-seed between syncs
+	f.expectPatchReplicaSetAction(rs1)           // sync 2: update the stable desired replicas annotation
+	f.expectPatchReplicaSetAction(rs2)           // sync 2: scale the canary to 3
+	f.expectPatchRolloutAction(r2)               // sync 2: patch status
+	f.runWithSyncs(getKey(r2, t), 2)
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason, conditions.ScalingReplicaSetReason})
+}
+
+// TestCanaryPromoteFullProgressDeadlineAbortAfterRetry verifies that a stalled full promotion that is
+// aborted again right after a retry emits RolloutAborted. A retry only clears status.abort, so
+// status.abortedAt from the earlier abort is still set in this reconcile.
+func TestCanaryPromoteFullProgressDeadlineAbortAfterRetry(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}, {Pause: &v1alpha1.RolloutPause{}}}
+	r1 := newCanaryRollout("foo", 10, nil, steps, ptr.To[int32](2), intstr.FromInt(10), intstr.FromInt(0))
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](1)
+	r1.Spec.ProgressDeadlineAbort = true
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 10, 10)
+	rs2 := newReplicaSetWithStatus(r2, 10, 0) // the new pods never become available
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	r2.Status.StableRS = rs1PodHash
+	r2.Status.Replicas = 20
+	r2.Status.UpdatedReplicas = 10
+	r2.Status.ReadyReplicas = 10
+	r2.Status.AvailableReplicas = 10
+	r2.Status.CurrentPodHash = rs2PodHash
+	r2.Status.CurrentStepHash = conditions.ComputeStepHash(r2)
+	r2.Status.CurrentStepIndex = ptr.To[int32](2)
+	r2.Status.PromoteFull = true
+	r2.Status.ObservedGeneration = strconv.Itoa(int(r2.Generation))
+	// the earlier abort was retried: status.abort is false, status.abortedAt is still set
+	abortedAt := metav1.NewTime(timeutil.Now().Add(-1 * time.Minute))
+	r2.Status.AbortedAt = &abortedAt
+	msg := fmt.Sprintf(conditions.ReplicaSetTimeOutMessage, rs2.Name)
+	timedOutCond := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.TimedOutReason, msg)
+	conditions.SetRolloutCondition(&r2.Status, *timedOutCond)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	patchIndex := f.expectPatchRolloutAction(r2) // record the abort
+	f.run(getKey(r2, t))
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	f.assertEvents([]string{conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
+}
+
+// TestCanaryPromoteFullProgressDeadlineAbortAfterRetryScalingEvent verifies that a stalled full
+// promotion that is aborted again by a scaling event right after a retry emits RolloutAborted.
+// status.abortedAt from the earlier abort is still set, and the Progressing reason is still
+// TimedOut, not RolloutRetry, because the full promotion never set the aborted condition.
+func TestCanaryPromoteFullProgressDeadlineAbortAfterRetryScalingEvent(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}, {Pause: &v1alpha1.RolloutPause{}}}
+	r1 := newCanaryRollout("foo", 2, nil, steps, ptr.To[int32](2), intstr.FromInt(10), intstr.FromInt(0))
+	r1.Spec.ProgressDeadlineSeconds = ptr.To[int32](1)
+	r1.Spec.ProgressDeadlineAbort = true
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 2, 2)
+	rs2 := newReplicaSetWithStatus(r2, 2, 0) // the new pods never become available
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+	rs2PodHash := rs2.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	// scale the rollout, as an HPA would, so this reconcile goes through syncReplicasOnly
+	r2.Spec.Replicas = ptr.To[int32](3)
+	r2.Status.StableRS = rs1PodHash
+	r2.Status.Replicas = 4
+	r2.Status.UpdatedReplicas = 2
+	r2.Status.ReadyReplicas = 2
+	r2.Status.AvailableReplicas = 2
+	r2.Status.CurrentPodHash = rs2PodHash
+	r2.Status.CurrentStepHash = conditions.ComputeStepHash(r2)
+	r2.Status.CurrentStepIndex = ptr.To[int32](2)
+	r2.Status.PromoteFull = true
+	// the earlier abort was retried: status.abort is false, status.abortedAt is still set
+	abortedAt := metav1.NewTime(timeutil.Now().Add(-1 * time.Minute))
+	r2.Status.AbortedAt = &abortedAt
+	msg := fmt.Sprintf(conditions.ReplicaSetTimeOutMessage, rs2.Name)
+	timedOutCond := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionFalse, conditions.TimedOutReason, msg)
+	conditions.SetRolloutCondition(&r2.Status, *timedOutCond)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	f.expectPatchReplicaSetAction(rs1)           // update the stable desired replicas annotation
+	f.expectPatchReplicaSetAction(rs2)           // scale the canary to 3
+	patchIndex := f.expectPatchRolloutAction(r2) // record the abort
+	f.run(getKey(r2, t))
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	assert.True(t, patchedRollout.Status.Abort)
+	progressingCond := conditions.GetRolloutCondition(patchedRollout.Status, v1alpha1.RolloutProgressing)
+	if assert.NotNil(t, progressingCond) {
+		assert.Equal(t, conditions.RolloutAbortedReason, progressingCond.Reason)
+	}
+	f.assertEvents([]string{conditions.ScalingReplicaSetReason, conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
+}
+
+// TestCanaryAbortBeforeRetryReconciled verifies that an abort that arrives after a retry, before a
+// full reconcile cleared status.abortedAt, emits RolloutAborted. The Progressing reason is still
+// RolloutRetry in that window.
+func TestCanaryAbortBeforeRetryReconciled(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	steps := []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](10)}, {SetWeight: ptr.To[int32](20)}}
+	r1 := newCanaryRollout("foo", 10, nil, steps, ptr.To[int32](1), intstr.FromInt(1), intstr.FromInt(0))
+	r2 := bumpVersion(r1)
+
+	rs1 := newReplicaSetWithStatus(r1, 9, 9)
+	rs2 := newReplicaSetWithStatus(r2, 1, 1)
+	rs1PodHash := rs1.Labels[v1alpha1.DefaultRolloutUniqueLabelKey]
+
+	r2 = updateCanaryRolloutStatus(r2, rs1PodHash, 10, 1, 10, false)
+	r2.Status.ObservedGeneration = strconv.Itoa(int(r2.Generation))
+	r2.Status.Abort = true
+	abortedAt := metav1.NewTime(timeutil.Now().Add(-1 * time.Minute))
+	r2.Status.AbortedAt = &abortedAt
+	retryCond, _ := newProgressingCondition(conditions.RolloutRetryReason, r2, "")
+	conditions.SetRolloutCondition(&r2.Status, retryCond)
+
+	f.rolloutLister = append(f.rolloutLister, r2)
+	f.objects = append(f.objects, r2)
+	f.kubeobjects = append(f.kubeobjects, rs1, rs2)
+	f.replicaSetLister = append(f.replicaSetLister, rs1, rs2)
+
+	f.expectPatchReplicaSetAction(rs1)           // scale the stable ReplicaSet back up
+	patchIndex := f.expectPatchRolloutAction(r2) // set the aborted condition
+	f.run(getKey(r2, t))
+
+	patchedRollout := f.getPatchedRolloutAsObject(patchIndex)
+	progressingCond := conditions.GetRolloutCondition(patchedRollout.Status, v1alpha1.RolloutProgressing)
+	if assert.NotNil(t, progressingCond) {
+		assert.Equal(t, conditions.RolloutAbortedReason, progressingCond.Reason)
+	}
+	f.assertEvents([]string{conditions.ScalingReplicaSetReason, conditions.RolloutAbortedReason, conditions.RolloutNotCompletedReason})
+}
+
 func TestCanaryRolloutIncrementStepAfterUnPaused(t *testing.T) {
 	f := newFixture(t)
 	defer f.Close()
