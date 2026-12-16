@@ -229,107 +229,20 @@ kubectl argo rollouts get rollout rollouts-demo
 
 ![Rollout Istio Paused](paused-rollout-istio.png)
 
-At this point, both the canary and stable version of the Rollout are running, with 5% of the
-traffic directed to the canary. To understand how this works, inspect the VirtualService which
-the Rollout was referencing. When looking at both the VirtualService, we see that the route destination
-weights have been modified by the controller to reflect the current weight of the canary.
+At the first pause, the Rollout sets the canary weight to 5 on the two HTTP routes
+referenced by `trafficRouting.istio.virtualServices`. Inspect the configured
+weights in the namespace where you deployed the demo:
 
-```yaml
-apiVersion: networking.istio.io/v1beta1
-kind: VirtualService
-metadata:
-  name: rollouts-demo-vsvc1
-  namespace: default
-spec:
-  gateways:
-  - rollouts-demo-gateway
-  hosts:
-  - rollouts-demo-vsvc1.local
-  http:
-  - name: http-primary
-    route:
-    - destination:
-        host: rollouts-demo-stable
-        port:
-          number: 15372
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-        port:
-          number: 15372
-      weight: 5
-  tls:
-  - match:
-    - port: 443
-      sniHosts:
-      - reviews.bookinfo.com
-      - localhost
-    route:
-    - destination:
-        host: rollouts-demo-stable
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-      weight: 5
-  tcp:
-  - match:
-    - port: 8020
-    route:
-    - destination:
-        host: rollouts-demo-stable
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-      weight: 5
+```shell
+kubectl get virtualservices.networking.istio.io rollouts-demo-vsvc1 rollouts-demo-vsvc2 \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .spec.http[*]}{"  "}{.name}{": "}{range .route[*]}{.destination.host}{"="}{.weight}{" "}{end}{"\n"}{end}{end}'
 ```
 
-```yaml
-apiVersion: networking.istio.io/v1beta1
-kind: VirtualService
-metadata:
-  name: rollouts-demo-vsvc2
-  namespace: default
-spec:
-  gateways:
-  - rollouts-demo-gateway
-  hosts:
-  - rollouts-demo-vsvc2.local
-  http:
-  - name: http-primary
-    route:
-    - destination:
-        host: rollouts-demo-stable
-        port:
-          number: 15373
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-        port:
-          number: 15373
-      weight: 5
-  tls:
-  - match:
-    - port: 443
-      sniHosts:
-      - reviews.bookinfo.com
-    route:
-    - destination:
-        host: rollouts-demo-stable
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-      weight: 5
-  tcp:
-  - match:
-    - port: 8020
-    route:
-    - destination:
-        host: rollouts-demo-stable
-      weight: 95
-    - destination:
-        host: rollouts-demo-canary
-      weight: 5
-```
+Expected output:
 
-As the Rollout progresses through steps, the HTTP, TLS, and/or TCP route(s) destination weights will be
-adjusted to match the current `setWeight` of the steps.
+```text
+rollouts-demo-vsvc1
+  primary: rollouts-demo-stable=95 rollouts-demo-canary=5
+rollouts-demo-vsvc2
+  secondary: rollouts-demo-stable=95 rollouts-demo-canary=5
+```
