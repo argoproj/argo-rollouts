@@ -172,6 +172,8 @@ spec:
 
 The AnalysisRun will first get an access token using that information, and provide it as an `Authorization: Bearer` header for the metric provider call.
 
+The Prometheus `timeout` defaults to 30 seconds and covers both OAuth2 token acquisition, including authentication retries, and the query.
+
 ### With Basic Authentication (Grafana Cloud prometheus instance)
 
 You can setup a `Basic Authentication` is typically the use case with a prometheus instance in Grafana Cloud using the following values:
