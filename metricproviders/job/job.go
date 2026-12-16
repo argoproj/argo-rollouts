@@ -171,7 +171,8 @@ func (p *JobProvider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1a
 		}
 		existingJob, err := jobIf.Get(ctx, job.Name, metav1.GetOptions{})
 		if err != nil {
-			p.logCtx.Errorf("job create (verify) %s failed: %v", job.Name, err)
+			err = fmt.Errorf("job %s already exists but could not be verified: %w", job.Name, err)
+			p.logCtx.Error(err)
 			return metricutil.MarkMeasurementError(measurement, err)
 		}
 		ownerUID := ""

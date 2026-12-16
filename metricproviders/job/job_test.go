@@ -224,7 +224,7 @@ func TestRunCreateCollisionVerifyFail(t *testing.T) {
 
 	measurement := p.Run(run, run.Spec.Metrics[0])
 	assert.Equal(t, v1alpha1.AnalysisPhaseError, measurement.Phase)
-	assert.Equal(t, errMsg, measurement.Message)
+	assert.Contains(t, measurement.Message, "already exists but could not be verified: "+errMsg)
 	assert.NotNil(t, measurement.FinishedAt)
 }
 
