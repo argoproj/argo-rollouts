@@ -134,6 +134,10 @@ This example demonstrates:
           value: "{{experiment.availableAt}}"
         - name: end-time
           value: "{{experiment.finishedAt}}"
+        - name: stable-hash
+          value: 5c7d9f8b6a
+        - name: canary-hash
+          value: 6c54544bf9
     ```
 
 
