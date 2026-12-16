@@ -1024,3 +1024,24 @@ func clusterAnalysisTemplateWithAnalysisRefs(name string, innerRefsName ...strin
 		},
 	}
 }
+
+func TestServiceWithoutPortsIsReported(t *testing.T) {
+	templates := generateTemplates("bar")
+	templates[0].Service = &v1alpha1.TemplateService{}
+	templates[0].Template.Spec.Containers[0].Ports = nil
+	ex := newExperiment("foo", templates, "")
+
+	exCtx := newTestContext(ex)
+	rs := templateToRS(ex, templates[0], 0)
+	exCtx.templateRSs["bar"] = rs
+
+	newStatus := exCtx.reconcile()
+
+	assert.Nil(t, exCtx.templateServices["bar"])
+	assert.Equal(t, "", newStatus.TemplateStatuses[0].ServiceName)
+	assert.Equal(t, "Service for template 'bar' not created: none of its containers declares a port", newStatus.TemplateStatuses[0].Message)
+	assert.NotEqual(t, v1alpha1.TemplateStatusError, newStatus.TemplateStatuses[0].Status)
+
+	events := exCtx.recorder.(*record.FakeEventRecorder).Events()
+	assert.Contains(t, events, "ServiceNotCreated")
+}
