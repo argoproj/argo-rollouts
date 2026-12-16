@@ -23,20 +23,15 @@ func (f *K8sRequestsCountProvider) MustRegister(registerer prometheus.Registerer
 
 // IncKubernetesRequest increments the kubernetes client counter
 func (m *K8sRequestsCountProvider) IncKubernetesRequest(resourceInfo kubeclientmetrics.ResourceInfo) error {
-	name := resourceInfo.Name
 	namespace := resourceInfo.Namespace
 	kind := resourceInfo.Kind
 	statusCode := strconv.Itoa(resourceInfo.StatusCode)
-	if resourceInfo.Verb == kubeclientmetrics.List || kind == "events" || kind == "replicasets" {
-		name = "N/A"
-	}
 	if resourceInfo.Verb == kubeclientmetrics.Unknown {
 		namespace = "Unknown"
-		name = "Unknown"
 		kind = "Unknown"
 	}
 	if m.k8sRequestsCount != nil {
-		m.k8sRequestsCount.WithLabelValues(kind, namespace, name, string(resourceInfo.Verb), statusCode).Inc()
+		m.k8sRequestsCount.WithLabelValues(kind, namespace, string(resourceInfo.Verb), statusCode).Inc()
 	}
 	return nil
 }
