@@ -800,6 +800,57 @@ func TestMergeArgs(t *testing.T) {
 		assert.Equal(t, "foo", args[0].Name)
 		assert.Equal(t, "my-value", *args[0].Value)
 	}
+	{
+		// value overrides ValueFrom
+		args, err := MergeArgs(
+			[]v1alpha1.Argument{
+				{
+					Name:  "foo",
+					Value: ptr.To[string]("override"),
+				},
+			}, []v1alpha1.Argument{
+				{
+					Name: "foo",
+					ValueFrom: &v1alpha1.ValueFrom{
+						SecretKeyRef: &v1alpha1.SecretKeyRef{
+							Name: "secret-name",
+							Key:  "secret-key",
+						},
+					},
+				},
+			})
+		assert.NoError(t, err)
+		assert.Len(t, args, 1)
+		assert.Equal(t, "foo", args[0].Name)
+		assert.Equal(t, "override", *args[0].Value)
+		assert.Nil(t, args[0].ValueFrom)
+	}
+	{
+		// ValueFrom overrides value
+		overrideValueFrom := &v1alpha1.ValueFrom{
+			SecretKeyRef: &v1alpha1.SecretKeyRef{
+				Name: "override-secret",
+				Key:  "override-key",
+			},
+		}
+		args, err := MergeArgs(
+			[]v1alpha1.Argument{
+				{
+					Name:      "foo",
+					ValueFrom: overrideValueFrom,
+				},
+			}, []v1alpha1.Argument{
+				{
+					Name:  "foo",
+					Value: ptr.To[string]("default"),
+				},
+			})
+		assert.NoError(t, err)
+		assert.Len(t, args, 1)
+		assert.Equal(t, "foo", args[0].Name)
+		assert.Nil(t, args[0].Value)
+		assert.Equal(t, overrideValueFrom, args[0].ValueFrom)
+	}
 }
 
 func TestNewAnalysisRunFromUnstructured(t *testing.T) {

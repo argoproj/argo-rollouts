@@ -3,6 +3,7 @@ package validation
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -128,7 +129,8 @@ func ValidateAnalysisTemplatesWithType(rollout *v1alpha1.Rollout, templates Anal
 
 	templateNames := GetAnalysisTemplateNames(templates)
 	value := fmt.Sprintf("templateNames: %s", templateNames)
-	_, err := analysisutil.NewAnalysisRunFromTemplates(templates.AnalysisTemplates, templates.ClusterAnalysisTemplates, buildAnalysisArgs(templates.Args, rollout), []v1alpha1.DryRun{}, []v1alpha1.MeasurementRetention{}, make(map[string]string), make(map[string]string), "", "", "")
+	builtArgs := buildAnalysisArgs(templates.Args, rollout)
+	analysisRun, err := analysisutil.NewAnalysisRunFromTemplates(templates.AnalysisTemplates, templates.ClusterAnalysisTemplates, builtArgs, []v1alpha1.DryRun{}, []v1alpha1.MeasurementRetention{}, make(map[string]string), make(map[string]string), "", "", "")
 	if err != nil {
 		allErrs = append(allErrs, field.Invalid(fldPath, value, err.Error()))
 		return allErrs
@@ -137,7 +139,7 @@ func ValidateAnalysisTemplatesWithType(rollout *v1alpha1.Rollout, templates Anal
 	if rollout.Spec.Strategy.Canary != nil {
 		for _, step := range rollout.Spec.Strategy.Canary.Steps {
 			if step.Analysis != nil {
-				_, err := analysisutil.NewAnalysisRunFromTemplates(templates.AnalysisTemplates, templates.ClusterAnalysisTemplates, buildAnalysisArgs(templates.Args, rollout), step.Analysis.DryRun, step.Analysis.MeasurementRetention, make(map[string]string), make(map[string]string), "", "", "")
+				_, err := analysisutil.NewAnalysisRunFromTemplates(templates.AnalysisTemplates, templates.ClusterAnalysisTemplates, builtArgs, step.Analysis.DryRun, step.Analysis.MeasurementRetention, make(map[string]string), make(map[string]string), "", "", "")
 				if err != nil {
 					allErrs = append(allErrs, field.Invalid(fldPath, value, err.Error()))
 					return allErrs
@@ -146,66 +148,88 @@ func ValidateAnalysisTemplatesWithType(rollout *v1alpha1.Rollout, templates Anal
 		}
 	}
 
+	validationArgs := validationArgsForTemplates(templates, analysisRun.Spec.Args, unresolvedFieldRefArgs(templates.Args, rollout))
 	for _, template := range templates.AnalysisTemplates {
-		allErrs = append(allErrs, ValidateAnalysisTemplateWithType(rollout, template, nil, templates.TemplateType, fldPath)...)
+		allErrs = append(allErrs, validateAnalysisTemplateWithType(rollout, template, nil, templates.TemplateType, validationArgs, fldPath)...)
 	}
 	for _, clusterTemplate := range templates.ClusterAnalysisTemplates {
-		allErrs = append(allErrs, ValidateAnalysisTemplateWithType(rollout, nil, clusterTemplate, templates.TemplateType, fldPath)...)
+		allErrs = append(allErrs, validateAnalysisTemplateWithType(rollout, nil, clusterTemplate, templates.TemplateType, validationArgs, fldPath)...)
 	}
 	return allErrs
 }
 
 func ValidateAnalysisTemplateWithType(rollout *v1alpha1.Rollout, template *v1alpha1.AnalysisTemplate, clusterTemplate *v1alpha1.ClusterAnalysisTemplate, templateType AnalysisTemplateType, fldPath *field.Path) field.ErrorList {
-	allErrs := field.ErrorList{}
+	return validateAnalysisTemplateWithType(rollout, template, clusterTemplate, templateType, nil, fldPath)
+}
 
-	var templateSpec v1alpha1.AnalysisTemplateSpec
-	var templateName string
-
-	if clusterTemplate != nil {
-		templateName, templateSpec = clusterTemplate.Name, clusterTemplate.Spec
-	} else if template != nil {
-		templateName, templateSpec = template.Name, template.Spec
-	}
-
+func validateAnalysisTemplateWithType(rollout *v1alpha1.Rollout, template *v1alpha1.AnalysisTemplate, clusterTemplate *v1alpha1.ClusterAnalysisTemplate, templateType AnalysisTemplateType, resolvedArgs []v1alpha1.Argument, fldPath *field.Path) field.ErrorList {
+	templateName, templateSpec := analysisTemplateNameAndSpec(template, clusterTemplate)
 	if templateType != BackgroundAnalysis {
-		setArgValuePlaceHolder(templateSpec.Args)
-		resolvedMetrics, err := validateAnalysisMetrics(templateSpec.Metrics, templateSpec.Args)
-		if err != nil {
-			msg := fmt.Sprintf("AnalysisTemplate %s: %v", templateName, err)
-			allErrs = append(allErrs, field.Invalid(fldPath, templateName, msg))
-		} else {
-			for _, metric := range resolvedMetrics {
-				effectiveCount := metric.EffectiveCount()
-				if effectiveCount == nil {
-					msg := fmt.Sprintf("AnalysisTemplate %s has metric %s which runs indefinitely. Invalid value for count: %s", templateName, metric.Name, metric.Count)
-					allErrs = append(allErrs, field.Invalid(fldPath, templateName, msg))
-				}
-			}
-		}
-	} else if templateType == BackgroundAnalysis && len(templateSpec.Args) > 0 {
-		for _, arg := range templateSpec.Args {
-			if arg.Value != nil || arg.ValueFrom != nil {
-				continue
-			}
-			if rollout.Spec.Strategy.Canary == nil || rollout.Spec.Strategy.Canary.Analysis == nil || rollout.Spec.Strategy.Canary.Analysis.Args == nil {
-				allErrs = append(allErrs, field.Invalid(fldPath, templateName, "missing analysis arguments in rollout spec"))
-				continue
-			}
+		return validateNonBackgroundAnalysisTemplate(templateName, templateSpec, resolvedArgs, fldPath)
+	}
+	return validateBackgroundAnalysisTemplateArgs(rollout, templateName, templateSpec, fldPath)
+}
 
-			foundArg := false
-			for _, rolloutArg := range rollout.Spec.Strategy.Canary.Analysis.Args {
-				if arg.Name == rolloutArg.Name {
-					foundArg = true
-					break
-				}
-			}
-			if !foundArg {
-				allErrs = append(allErrs, field.Invalid(fldPath, templateName, arg.Name))
-			}
+func analysisTemplateNameAndSpec(template *v1alpha1.AnalysisTemplate, clusterTemplate *v1alpha1.ClusterAnalysisTemplate) (string, v1alpha1.AnalysisTemplateSpec) {
+	if clusterTemplate != nil {
+		return clusterTemplate.Name, clusterTemplate.Spec
+	}
+	if template != nil {
+		return template.Name, template.Spec
+	}
+	return "", v1alpha1.AnalysisTemplateSpec{}
+}
+
+func validateNonBackgroundAnalysisTemplate(templateName string, templateSpec v1alpha1.AnalysisTemplateSpec, resolvedArgs []v1alpha1.Argument, fldPath *field.Path) field.ErrorList {
+	allErrs := field.ErrorList{}
+	args := templateSpec.Args
+	if resolvedArgs != nil {
+		args = resolvedArgs
+	}
+	argsCopy := append([]v1alpha1.Argument(nil), args...)
+	setArgValuePlaceHolder(argsCopy)
+	resolvedMetrics, err := validateAnalysisMetrics(templateSpec.Metrics, argsCopy)
+	if err != nil {
+		msg := fmt.Sprintf("AnalysisTemplate %s: %v", templateName, err)
+		allErrs = append(allErrs, field.Invalid(fldPath, templateName, msg))
+		return allErrs
+	}
+	for _, metric := range resolvedMetrics {
+		if metric.EffectiveCount() == nil {
+			msg := fmt.Sprintf("AnalysisTemplate %s has metric %s which runs indefinitely. Invalid value for count: %s", templateName, metric.Name, metric.Count)
+			allErrs = append(allErrs, field.Invalid(fldPath, templateName, msg))
 		}
 	}
-
 	return allErrs
+}
+
+func validateBackgroundAnalysisTemplateArgs(rollout *v1alpha1.Rollout, templateName string, templateSpec v1alpha1.AnalysisTemplateSpec, fldPath *field.Path) field.ErrorList {
+	allErrs := field.ErrorList{}
+	if len(templateSpec.Args) == 0 {
+		return allErrs
+	}
+	for _, arg := range templateSpec.Args {
+		if arg.Value != nil || arg.ValueFrom != nil {
+			continue
+		}
+		if rollout.Spec.Strategy.Canary == nil || rollout.Spec.Strategy.Canary.Analysis == nil || rollout.Spec.Strategy.Canary.Analysis.Args == nil {
+			allErrs = append(allErrs, field.Invalid(fldPath, templateName, "missing analysis arguments in rollout spec"))
+			continue
+		}
+		if !hasRolloutAnalysisArg(rollout.Spec.Strategy.Canary.Analysis.Args, arg.Name) {
+			allErrs = append(allErrs, field.Invalid(fldPath, templateName, arg.Name))
+		}
+	}
+	return allErrs
+}
+
+func hasRolloutAnalysisArg(rolloutArgs []v1alpha1.AnalysisRunArgument, name string) bool {
+	for _, rolloutArg := range rolloutArgs {
+		if rolloutArg.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func setArgValuePlaceHolder(Args []v1alpha1.Argument) {
@@ -584,24 +608,77 @@ func buildAnalysisArgs(args []v1alpha1.AnalysisRunArgument, r *v1alpha1.Rollout)
 	return res
 }
 
+func unresolvedFieldRefArgs(args []v1alpha1.AnalysisRunArgument, r *v1alpha1.Rollout) map[string]bool {
+	var unresolved map[string]bool
+	for _, arg := range args {
+		if isUnresolvedFieldRefArg(arg, r) {
+			if unresolved == nil {
+				unresolved = make(map[string]bool)
+			}
+			unresolved[arg.Name] = true
+			continue
+		}
+		delete(unresolved, arg.Name)
+	}
+	return unresolved
+}
+
+func isUnresolvedFieldRefArg(arg v1alpha1.AnalysisRunArgument, r *v1alpha1.Rollout) bool {
+	if arg.ValueFrom == nil || arg.ValueFrom.FieldRef == nil {
+		return false
+	}
+	fieldPath := arg.ValueFrom.FieldRef.FieldPath
+	if strings.HasPrefix(fieldPath, "metadata") {
+		return false
+	}
+	_, err := analysisutil.ExtractValueFromObject(r, fieldPath)
+	return err != nil
+}
+
+func validationArgsForTemplates(templates AnalysisTemplatesWithType, resolvedArgs []v1alpha1.Argument, unresolved map[string]bool) []v1alpha1.Argument {
+	if len(unresolved) == 0 {
+		return resolvedArgs
+	}
+	flattened, err := analysisutil.FlattenTemplates(templates.AnalysisTemplates, templates.ClusterAnalysisTemplates)
+	if err != nil {
+		return resolvedArgs
+	}
+	defaultArgs := make(map[string]v1alpha1.Argument, len(flattened.Spec.Args))
+	for _, arg := range flattened.Spec.Args {
+		defaultArgs[arg.Name] = arg
+	}
+	merged := append([]v1alpha1.Argument(nil), resolvedArgs...)
+	for i, arg := range merged {
+		if !unresolved[arg.Name] {
+			continue
+		}
+		if defArg, ok := defaultArgs[arg.Name]; ok {
+			merged[i] = defArg
+		}
+	}
+	return merged
+}
+
 // validateAnalysisMetrics validates the metrics of an Analysis object
 func validateAnalysisMetrics(metrics []v1alpha1.Metric, args []v1alpha1.Argument) ([]v1alpha1.Metric, error) {
-	for i, arg := range args {
+	argsCopy := append([]v1alpha1.Argument(nil), args...)
+	for i, arg := range argsCopy {
 		if arg.ValueFrom != nil {
 			if arg.Value != nil {
 				return nil, fmt.Errorf("arg '%s' has both Value and ValueFrom fields", arg.Name)
 			}
 			argVal := "dummy-value"
-			args[i].Value = &argVal
+			argsCopy[i].Value = &argVal
 		}
 	}
 
+	resolvedMetrics := make([]v1alpha1.Metric, len(metrics))
 	for i, metric := range metrics {
-		resolvedMetric, err := analysisutil.ResolveMetricArgs(metric, args)
+		resolvedMetric, err := analysisutil.ResolveMetricArgs(metric, argsCopy)
 		if err != nil {
 			return nil, err
 		}
-		metrics[i] = *resolvedMetric
+		resolvedMetrics[i] = *resolvedMetric
 	}
-	return metrics, nil
+	return resolvedMetrics, nil
 }

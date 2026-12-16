@@ -242,8 +242,12 @@ func MergeArgs(incomingArgs, templateArgs []v1alpha1.Argument) ([]v1alpha1.Argum
 		if i >= 0 {
 			if arg.Value != nil {
 				newArgs[i].Value = arg.Value
+				if arg.ValueFrom == nil {
+					newArgs[i].ValueFrom = nil
+				}
 			} else if arg.ValueFrom != nil {
 				newArgs[i].ValueFrom = arg.ValueFrom
+				newArgs[i].Value = nil
 			}
 		}
 	}
