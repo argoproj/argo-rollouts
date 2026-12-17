@@ -35,6 +35,7 @@ This example demonstrates:
               analyses:
               - name: mann-whitney
                 templateName: mann-whitney
+                requiredForCompletion: true
                 args:
                 - name: start-time
                   value: "{{experiment.availableAt}}"
@@ -63,6 +64,7 @@ This example demonstrates:
       - name: canary-hash
       metrics:
       - name: mann-whitney
+        initialDelay: 1h
         provider:
           kayenta:
             address: https://kayenta.example.com
@@ -134,6 +136,7 @@ This example demonstrates:
       analyses:
       - name: mann-whitney
         templateName: mann-whitney
+        requiredForCompletion: true
         args:
         - name: start-time
           value: "{{experiment.availableAt}}"
