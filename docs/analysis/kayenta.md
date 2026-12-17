@@ -36,6 +36,10 @@ This example demonstrates:
               - name: mann-whitney
                 templateName: mann-whitney
                 args:
+                - name: start-time
+                  value: "{{experiment.availableAt}}"
+                - name: end-time
+                  value: "{{experiment.finishedAt}}"
                 - name: stable-hash
                   valueFrom:
                     podTemplateHashValue: Stable
