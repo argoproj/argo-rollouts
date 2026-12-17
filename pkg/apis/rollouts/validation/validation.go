@@ -90,6 +90,8 @@ const (
 	// InvalideStepRouteNameNotFoundInManagedRoutes A step has been configured that requires managedRoutes and the route name
 	// is missing from managedRoutes
 	InvalideStepRouteNameNotFoundInManagedRoutes = "Steps define a route that does not exist in spec.strategy.canary.trafficRouting.managedRoutes"
+	// InvalidIstioInheritRouteMultipleRoutes indicates that inheritRoute is set on an Istio VirtualService with multiple HTTP routes
+	InvalidIstioInheritRouteMultipleRoutes = "inheritRoute can only be used when virtualService.routes has at most one route"
 	// DuplicateEphemeralMetadataWarning indicates that a label/annotation is defined both in the pod template and in ephemeral metadata.
 	// TODO: turn this into a validation error in a future version
 	DuplicateEphemeralMetadataWarning = "Rollout %q defines %s %q in both spec.template.metadata.%s and %s.%s. Overriding pod template metadata with ephemeral metadata is deprecated and will be prohibited in a future version of Argo Rollouts. Define it in only one place."
@@ -468,7 +470,27 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 		}
 
 	}
+	if canary.TrafficRouting != nil && canary.TrafficRouting.Istio != nil {
+		allErrs = append(allErrs, ValidateIstioInheritRoute(canary.TrafficRouting.Istio, fldPath.Child("trafficRouting", "istio"))...)
+	}
 	allErrs = append(allErrs, ValidateRolloutStrategyAntiAffinity(canary.AntiAffinity, fldPath.Child("antiAffinity"))...)
+	return allErrs
+}
+
+// ValidateIstioInheritRoute ensures that inheritRoute is only enabled on VirtualService entries targeting at most one HTTP route.
+func ValidateIstioInheritRoute(istio *v1alpha1.IstioTrafficRouting, fldPath *field.Path) field.ErrorList {
+	allErrs := field.ErrorList{}
+	if istio == nil {
+		return allErrs
+	}
+	if istio.VirtualService != nil && istio.VirtualService.InheritRoute && len(istio.VirtualService.Routes) > 1 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("virtualService", "inheritRoute"), istio.VirtualService.InheritRoute, InvalidIstioInheritRouteMultipleRoutes))
+	}
+	for i, vs := range istio.VirtualServices {
+		if vs.InheritRoute && len(vs.Routes) > 1 {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("virtualServices").Index(i).Child("inheritRoute"), vs.InheritRoute, InvalidIstioInheritRouteMultipleRoutes))
+		}
+	}
 	return allErrs
 }
 

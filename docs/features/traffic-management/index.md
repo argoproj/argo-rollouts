@@ -86,6 +86,87 @@ spec:
           - name: priority-route-3
 ```
 
+### Inheriting the Configuration of the Base Route
+
+**Traffic Router Support: Istio**
+
+By default a managed route only contains the match conditions defined in the `setHeaderRoute` or `setMirrorRoute` step.
+When managed routes should inherit the configuration of the VirtualService's base HTTP route, set `inheritRoute: true`
+on the `istio.virtualService` or `istio.virtualServices[]` entry.
+
+Each managed route in that VirtualService starts with a copy of every field of the base route (e.g. `rewrite`,
+`corsPolicy`, `timeout`, `retries`, `headers`). The `route` field (and `mirror`/`mirrorPercentage` for mirror routes)
+that Argo Rollouts sets on the managed route replaces the inherited values; for mirror routes, any inherited `mirrors`
+field is removed so the resulting VirtualService remains valid. For header routes, any `mirror` or `mirrors` fields on
+the base route are preserved. Match conditions from the step are combined (AND) with each match condition of the base
+route, and the base route itself is not modified.
+
+When `inheritRoute: true` is set, the VirtualService entry must target a single HTTP route (either one route listed in
+`routes`, or `routes` omitted when the VirtualService has a single non-managed HTTP route). A match condition of the
+step that is already set differently on the base route (e.g. another `uri`, or another value for the same header) is
+rejected, since both conditions can not be required at once.
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+spec:
+  strategy:
+    canary:
+      trafficRouting:
+        managedRoutes:
+          - name: set-header-1
+        istio:
+          virtualService:
+            name: rollouts-demo-vsvc
+            routes:
+              - api
+            inheritRoute: true # copies the configuration of the "api" base route into managed routes
+      steps:
+        - setHeaderRoute:
+            name: set-header-1
+            match:
+              - headerName: x-canary
+                headerValue:
+                  exact: "true"
+```
+
+With the following route defined in the VirtualService:
+
+```yaml
+  http:
+  - name: api
+    match:
+    - uri:
+        prefix: /api
+    rewrite:
+      uri: /
+    route:
+    - destination:
+        host: stable-service
+      weight: 100
+    - destination:
+        host: canary-service
+      weight: 0
+```
+
+Argo Rollouts creates the header route below, which only sends the `/api` requests with the `x-canary: true` header to the canary:
+
+```yaml
+  - name: set-header-1
+    match:
+    - uri:
+        prefix: /api
+      headers:
+        x-canary:
+          exact: "true"
+    rewrite:
+      uri: /
+    route:
+    - destination:
+        host: canary-service
+      weight: 100
+```
+
 ## Traffic Routing Based on Header Values for Canary
 
 **Traffic Router Support: Istio, Apache APISIX, AWS ALB, Gateway API (via plugin)**

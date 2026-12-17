@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamiclister"
 
@@ -844,7 +846,12 @@ func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1
 		return err
 	}
 
-	httpRoutesI = append(httpRoutesI, createHeaderRoute(virtualService, obj, headerRouting, canarySvc, canarySubset))
+	headerRoute := createHeaderRoute(virtualService, obj, headerRouting, canarySvc, canarySubset)
+	headerRoute, err = r.inheritManagedRoute(virtualService, headerRoute, httpRoutesI)
+	if err != nil {
+		return fmt.Errorf("[reconcileVirtualServiceHeaderRoutes] failed to inherit route: %w", err)
+	}
+	httpRoutesI = append(httpRoutesI, headerRoute)
 
 	err = unstructured.SetNestedSlice(obj.Object, httpRoutesI, "spec", Http)
 	if err != nil {
@@ -1333,6 +1340,10 @@ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1
 	if !found {
 		return fmt.Errorf(SpecHttpNotFound)
 	}
+	mR, err = r.inheritManagedRoute(virtualService, mR, vsRoutes)
+	if err != nil {
+		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to inherit route: %w", err)
+	}
 	vsRoutes = append([]any{mR}, vsRoutes...)
 	if err := unstructured.SetNestedSlice(istioVirtualService.Object, vsRoutes, "spec", Http); err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to update virtual service routes via set nested slice: %w", err)
@@ -1408,6 +1419,153 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
 	}
 
 	return mirrorRouteI, nil
+}
+
+// inheritManagedRoute returns a copy of the VirtualService's base HTTP route with the managed route fields applied on
+// top when inheritRoute is enabled on virtualService. The match conditions of both routes are combined with AND.
+func (r *Reconciler) inheritManagedRoute(virtualService v1alpha1.IstioVirtualService, managedRoute map[string]any, httpRoutesI []any) (map[string]any, error) {
+	if !virtualService.InheritRoute {
+		return managedRoute, nil
+	}
+	baseRoute, err := findBaseHttpRoute(virtualService.Routes, r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, httpRoutesI)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateInheritableRoute(baseRoute); err != nil {
+		return nil, err
+	}
+	route := runtime.DeepCopyJSON(baseRoute)
+	for key, value := range managedRoute {
+		route[key] = value
+	}
+	// Istio rejects routes that define both mirror and mirrors (Istio 1.20+); setMirrorRoute replaces mirroring.
+	if _, hasMirror := managedRoute["mirror"]; hasMirror {
+		delete(route, "mirrors")
+	}
+	baseMatches, _ := baseRoute["match"].([]any)
+	matches, _ := managedRoute["match"].([]any)
+	route["match"], err = combineRouteMatches(baseMatches, matches)
+	if err != nil {
+		return nil, err
+	}
+	return route, nil
+}
+
+// findBaseHttpRoute returns the single base HTTP route that a managed route should inherit from.
+func findBaseHttpRoute(routeNames []string, managedRoutes []v1alpha1.MangedRoutes, httpRoutesI []any) (map[string]any, error) {
+	if len(routeNames) > 1 {
+		return nil, fmt.Errorf("inheritRoute requires at most one route in VirtualService routes")
+	}
+	if len(routeNames) == 1 {
+		return findHttpRoute(routeNames[0], httpRoutesI)
+	}
+	return findSingleNonManagedHttpRoute(managedRoutes, httpRoutesI)
+}
+
+// findSingleNonManagedHttpRoute returns the single HTTP route in httpRoutesI that is not listed in managedRoutes.
+func findSingleNonManagedHttpRoute(managedRoutes []v1alpha1.MangedRoutes, httpRoutesI []any) (map[string]any, error) {
+	var baseRoute map[string]any
+	for _, routeI := range httpRoutesI {
+		route, ok := routeI.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("could not cast type to map[string]any to find route name in Istio Virtual Service")
+		}
+		name, _ := route["name"].(string)
+		if isManagedRouteName(name, managedRoutes) {
+			continue
+		}
+		if baseRoute != nil {
+			return nil, fmt.Errorf("VirtualService must have a single non-managed HTTP route when inheritRoute is enabled and routes is omitted")
+		}
+		baseRoute = route
+	}
+	if baseRoute == nil {
+		return nil, fmt.Errorf("no non-managed HTTP route found in Istio Virtual Service")
+	}
+	return baseRoute, nil
+}
+
+// isManagedRouteName reports whether name matches any route in managedRoutes.
+func isManagedRouteName(name string, managedRoutes []v1alpha1.MangedRoutes) bool {
+	if name == "" {
+		return false
+	}
+	return slices.ContainsFunc(managedRoutes, func(mr v1alpha1.MangedRoutes) bool {
+		return mr.Name == name
+	})
+}
+
+// validateInheritableRoute ensures the route forwards traffic, as Istio does not allow the route destinations of the
+// managed route to be set together with any of the other route actions.
+func validateInheritableRoute(route map[string]any) error {
+	routeName, _ := route["name"].(string)
+	for _, action := range []string{"redirect", "directResponse", "delegate"} {
+		if _, found := route[action]; found {
+			return fmt.Errorf("route '%s' uses %s, which can not be inherited by a managed route", routeName, action)
+		}
+	}
+	return nil
+}
+
+// findHttpRoute returns the http route named routeName from httpRoutesI.
+func findHttpRoute(routeName string, httpRoutesI []any) (map[string]any, error) {
+	for _, routeI := range httpRoutesI {
+		route, ok := routeI.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("could not cast type to map[string]any to find route name in Istio Virtual Service")
+		}
+		if route["name"] == routeName {
+			return route, nil
+		}
+	}
+	return nil, fmt.Errorf("route '%s' not found in Istio Virtual Service", routeName)
+}
+
+// combineRouteMatches returns every combination of the base matches with the matches, so that each resulting match
+// requires the conditions of both. It fails when a match sets a condition that the base match already sets differently.
+func combineRouteMatches(baseMatches, matches []any) ([]any, error) {
+	if len(baseMatches) == 0 {
+		return matches, nil
+	}
+	if len(matches) == 0 {
+		return runtime.DeepCopyJSONValue(baseMatches).([]any), nil
+	}
+	var combined []any
+	for _, baseMatchI := range baseMatches {
+		for _, matchI := range matches {
+			baseMatch, _ := runtime.DeepCopyJSONValue(baseMatchI).(map[string]any)
+			if baseMatch == nil {
+				baseMatch = map[string]any{}
+			}
+			match, _ := matchI.(map[string]any)
+			if err := addMatchConditions(baseMatch, match, ""); err != nil {
+				return nil, err
+			}
+			combined = append(combined, baseMatch)
+		}
+	}
+	return combined, nil
+}
+
+// addMatchConditions adds the conditions to the match. Headers are added to the existing headers, while any condition
+// already set to a different value is a conflict, as both conditions can not be required at once.
+func addMatchConditions(match, conditions map[string]any, prefix string) error {
+	for key, value := range conditions {
+		existing, found := match[key]
+		if !found || existing == nil || reflect.DeepEqual(existing, value) {
+			match[key] = runtime.DeepCopyJSONValue(value)
+			continue
+		}
+		existingHeaders, isExistingMap := existing.(map[string]any)
+		headers, isMap := value.(map[string]any)
+		if prefix != "" || key != "headers" || !isExistingMap || !isMap {
+			return fmt.Errorf("match condition '%s%s' conflicts with the inherited route", prefix, key)
+		}
+		if err := addMatchConditions(existingHeaders, headers, "headers."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // getVirtualServiceSetWeightRoute This functions goes through the list of Istio Virtual service routes and finds the first

@@ -435,11 +435,15 @@ spec:
             name: rollout-vsvc # required
             routes:
               - primary # optional if there is a single route in VirtualService, required otherwise
+            # Optional: copies the base HTTP route configuration into managed routes (header and mirror routes)
+            # and combines their match conditions. Requires targeting a single HTTP route.
+            inheritRoute: true
           virtualServices:
             # One or more virtualServices can be configured
             - name: rollouts-vsvc1 # required
               routes:
                 - primary # optional if there is a single route in VirtualService, required otherwise
+              inheritRoute: true
             - name: rollouts-vsvc2 # required
               routes:
                 - secondary # optional if there is a single route in VirtualService, required otherwise

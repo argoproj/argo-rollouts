@@ -1534,6 +1534,11 @@ spec:
                                 description: VirtualService references an Istio VirtualService
                                   to modify to shape traffic
                                 properties:
+                                  inheritRoute:
+                                    description: |-
+                                      InheritRoute copies the configuration of the base HTTP route into managed routes (header and mirror routes)
+                                      and combines their match conditions. Requires the VirtualService entry to target a single HTTP route.
+                                    type: boolean
                                   name:
                                     description: Name holds the name of the VirtualService
                                     type: string
@@ -1596,6 +1601,11 @@ spec:
                                   description: IstioVirtualService holds information
                                     on the virtual service the rollout needs to modify
                                   properties:
+                                    inheritRoute:
+                                      description: |-
+                                        InheritRoute copies the configuration of the base HTTP route into managed routes (header and mirror routes)
+                                        and combines their match conditions. Requires the VirtualService entry to target a single HTTP route.
+                                      type: boolean
                                     name:
                                       description: Name holds the name of the VirtualService
                                       type: string

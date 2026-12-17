@@ -1247,6 +1247,73 @@ func TestCanaryExperimentStepWithWeight(t *testing.T) {
 	})
 }
 
+func TestValidateIstioInheritRoute(t *testing.T) {
+	fldPath := field.NewPath("trafficRouting", "istio")
+
+	t.Run("nil istio config", func(t *testing.T) {
+		assert.Empty(t, ValidateIstioInheritRoute(nil, fldPath))
+	})
+
+	t.Run("inheritRoute with single route on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary"},
+				InheritRoute: true,
+			},
+		}
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
+	})
+
+	t.Run("inheritRoute with omitted routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				InheritRoute: true,
+			},
+		}
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
+	})
+
+	t.Run("inheritRoute false with multiple routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary", "secondary"},
+				InheritRoute: false,
+			},
+		}
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
+	})
+
+	t.Run("inheritRoute true with multiple routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary", "secondary"},
+				InheritRoute: true,
+			},
+		}
+		allErrs := ValidateIstioInheritRoute(istio, fldPath)
+		assert.Len(t, allErrs, 1)
+		assert.Equal(t, InvalidIstioInheritRouteMultipleRoutes, allErrs[0].Detail)
+		assert.Equal(t, "trafficRouting.istio.virtualService.inheritRoute", allErrs[0].Field)
+	})
+
+	t.Run("inheritRoute true with multiple routes in virtualServices list", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualServices: []v1alpha1.IstioVirtualService{
+				{Name: "vsvc-1", Routes: []string{"primary"}, InheritRoute: true},
+				{Name: "vsvc-2", Routes: []string{"primary", "secondary"}, InheritRoute: true},
+			},
+		}
+		allErrs := ValidateIstioInheritRoute(istio, fldPath)
+		assert.Len(t, allErrs, 1)
+		assert.Equal(t, InvalidIstioInheritRouteMultipleRoutes, allErrs[0].Detail)
+		assert.Equal(t, "trafficRouting.istio.virtualServices[1].inheritRoute", allErrs[0].Field)
+	})
+}
+
 func TestGetRolloutWarnings(t *testing.T) {
 	newRollout := func(labels, annotations map[string]string) *v1alpha1.Rollout {
 		return &v1alpha1.Rollout{
