@@ -416,10 +416,6 @@ type RolloutTrafficRouting struct {
 
 type MangedRoutes struct {
 	Name string `json:"name" protobuf:"bytes,1,opt,name=name"`
-	// InheritFrom is the name of an existing route whose configuration is copied into this managed route.
-	// The match conditions of the managed route are added to the match conditions of the inherited route.
-	// +optional
-	InheritFrom string `json:"inheritFrom,omitempty" protobuf:"bytes,2,opt,name=inheritFrom"`
 	//Possibly name for future use
 	//canaryRoute bool
 }
@@ -498,6 +494,10 @@ type IstioVirtualService struct {
 	TLSRoutes []TLSRoute `json:"tlsRoutes,omitempty" protobuf:"bytes,3,rep,name=tlsRoutes"`
 	// A list of TCP routes within VirtualService to edit. If omitted, VirtualService must have a single route of this type.
 	TCPRoutes []TCPRoute `json:"tcpRoutes,omitempty" protobuf:"bytes,4,rep,name=tcpRoutes"`
+	// InheritRoute copies the configuration of the base HTTP route into managed routes (header and mirror routes)
+	// and combines their match conditions. Requires the VirtualService entry to target a single HTTP route.
+	// +optional
+	InheritRoute bool `json:"inheritRoute,omitempty" protobuf:"varint,5,opt,name=inheritRoute"`
 }
 
 // TLSRoute holds the information on the virtual service's TLS/HTTPS routes that are desired to be matched for changing weights.

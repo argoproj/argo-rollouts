@@ -847,7 +847,7 @@ func (r *Reconciler) reconcileVirtualServiceHeaderRoutes(virtualService v1alpha1
 	}
 
 	headerRoute := createHeaderRoute(virtualService, obj, headerRouting, canarySvc, canarySubset)
-	headerRoute, err = r.inheritManagedRoute(headerRoute, httpRoutesI)
+	headerRoute, err = r.inheritManagedRoute(virtualService, headerRoute, httpRoutesI)
 	if err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceHeaderRoutes] failed to inherit route: %w", err)
 	}
@@ -1163,18 +1163,6 @@ func ValidateHTTPRoutes(r *v1alpha1.Rollout, routeNames []string, httpRoutes []V
 	if len(routeNames) == 0 && len(httpRoutesNotWithinManagedRoutes) > 1 {
 		return fmt.Errorf("spec.http[] should be set in VirtualService and it must have exactly one route when omitting spec.strategy.canary.trafficRouting.istio.virtualService.routes")
 	}
-
-	for _, managedRoute := range r.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
-		if managedRoute.InheritFrom == "" {
-			continue
-		}
-		found := slices.ContainsFunc(httpRoutes, func(route VirtualServiceHTTPRoute) bool {
-			return route.Name == managedRoute.InheritFrom
-		})
-		if !found {
-			return fmt.Errorf("managed route '%s' inherits from route '%s' which does not exist in VirtualService", managedRoute.Name, managedRoute.InheritFrom)
-		}
-	}
 	return nil
 }
 
@@ -1352,7 +1340,7 @@ func (r *Reconciler) reconcileVirtualServiceMirrorRoutes(virtualService v1alpha1
 	if !found {
 		return fmt.Errorf(SpecHttpNotFound)
 	}
-	mR, err = r.inheritManagedRoute(mR, vsRoutes)
+	mR, err = r.inheritManagedRoute(virtualService, mR, vsRoutes)
 	if err != nil {
 		return fmt.Errorf("[reconcileVirtualServiceMirrorRoutes] failed to inherit route: %w", err)
 	}
@@ -1433,24 +1421,26 @@ func createMirrorRoute(virtualService v1alpha1.IstioVirtualService, httpRoutes [
 	return mirrorRouteI, nil
 }
 
-// inheritManagedRoute When the managed route has the inheritFrom field set, this returns a copy of the inherited route
-// from httpRoutesI with the fields of the managed route on top of it. The match conditions of both routes are combined,
-// so the managed route only matches requests that also match the inherited route.
-func (r *Reconciler) inheritManagedRoute(managedRoute map[string]any, httpRoutesI []any) (map[string]any, error) {
-	inheritFrom := getManagedRouteInheritFrom(r.rollout, managedRoute["name"])
-	if inheritFrom == "" {
+// inheritManagedRoute returns a copy of the VirtualService's base HTTP route with the managed route fields applied on
+// top when inheritRoute is enabled on virtualService. The match conditions of both routes are combined with AND.
+func (r *Reconciler) inheritManagedRoute(virtualService v1alpha1.IstioVirtualService, managedRoute map[string]any, httpRoutesI []any) (map[string]any, error) {
+	if !virtualService.InheritRoute {
 		return managedRoute, nil
 	}
-	baseRoute, err := findHttpRoute(inheritFrom, httpRoutesI)
+	baseRoute, err := findBaseHttpRoute(virtualService.Routes, r.rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, httpRoutesI)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateInheritableRoute(inheritFrom, baseRoute); err != nil {
+	if err := validateInheritableRoute(baseRoute); err != nil {
 		return nil, err
 	}
 	route := runtime.DeepCopyJSON(baseRoute)
 	for key, value := range managedRoute {
 		route[key] = value
+	}
+	// Istio rejects routes that define both mirror and mirrors (Istio 1.20+); setMirrorRoute replaces mirroring.
+	if _, hasMirror := managedRoute["mirror"]; hasMirror {
+		delete(route, "mirrors")
 	}
 	baseMatches, _ := baseRoute["match"].([]any)
 	matches, _ := managedRoute["match"].([]any)
@@ -1461,9 +1451,54 @@ func (r *Reconciler) inheritManagedRoute(managedRoute map[string]any, httpRoutes
 	return route, nil
 }
 
+// findBaseHttpRoute returns the single base HTTP route that a managed route should inherit from.
+func findBaseHttpRoute(routeNames []string, managedRoutes []v1alpha1.MangedRoutes, httpRoutesI []any) (map[string]any, error) {
+	if len(routeNames) > 1 {
+		return nil, fmt.Errorf("inheritRoute requires at most one route in VirtualService routes")
+	}
+	if len(routeNames) == 1 {
+		return findHttpRoute(routeNames[0], httpRoutesI)
+	}
+	return findSingleNonManagedHttpRoute(managedRoutes, httpRoutesI)
+}
+
+// findSingleNonManagedHttpRoute returns the single HTTP route in httpRoutesI that is not listed in managedRoutes.
+func findSingleNonManagedHttpRoute(managedRoutes []v1alpha1.MangedRoutes, httpRoutesI []any) (map[string]any, error) {
+	var baseRoute map[string]any
+	for _, routeI := range httpRoutesI {
+		route, ok := routeI.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("could not cast type to map[string]any to find route name in Istio Virtual Service")
+		}
+		name, _ := route["name"].(string)
+		if isManagedRouteName(name, managedRoutes) {
+			continue
+		}
+		if baseRoute != nil {
+			return nil, fmt.Errorf("VirtualService must have a single non-managed HTTP route when inheritRoute is enabled and routes is omitted")
+		}
+		baseRoute = route
+	}
+	if baseRoute == nil {
+		return nil, fmt.Errorf("no non-managed HTTP route found in Istio Virtual Service")
+	}
+	return baseRoute, nil
+}
+
+// isManagedRouteName reports whether name matches any route in managedRoutes.
+func isManagedRouteName(name string, managedRoutes []v1alpha1.MangedRoutes) bool {
+	if name == "" {
+		return false
+	}
+	return slices.ContainsFunc(managedRoutes, func(mr v1alpha1.MangedRoutes) bool {
+		return mr.Name == name
+	})
+}
+
 // validateInheritableRoute ensures the route forwards traffic, as Istio does not allow the route destinations of the
-// managed route to be set together with any of the other route actions
-func validateInheritableRoute(routeName string, route map[string]any) error {
+// managed route to be set together with any of the other route actions.
+func validateInheritableRoute(route map[string]any) error {
+	routeName, _ := route["name"].(string)
 	for _, action := range []string{"redirect", "directResponse", "delegate"} {
 		if _, found := route[action]; found {
 			return fmt.Errorf("route '%s' uses %s, which can not be inherited by a managed route", routeName, action)
@@ -1472,17 +1507,7 @@ func validateInheritableRoute(routeName string, route map[string]any) error {
 	return nil
 }
 
-// getManagedRouteInheritFrom returns the inheritFrom field of the managed route named routeName
-func getManagedRouteInheritFrom(ro *v1alpha1.Rollout, routeName any) string {
-	for _, managedRoute := range ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
-		if managedRoute.Name == routeName {
-			return managedRoute.InheritFrom
-		}
-	}
-	return ""
-}
-
-// findHttpRoute returns the http route named routeName from httpRoutesI
+// findHttpRoute returns the http route named routeName from httpRoutesI.
 func findHttpRoute(routeName string, httpRoutesI []any) (map[string]any, error) {
 	for _, routeI := range httpRoutesI {
 		route, ok := routeI.(map[string]any)
@@ -1527,8 +1552,8 @@ func combineRouteMatches(baseMatches, matches []any) ([]any, error) {
 func addMatchConditions(match, conditions map[string]any, prefix string) error {
 	for key, value := range conditions {
 		existing, found := match[key]
-		if !found || reflect.DeepEqual(existing, value) {
-			match[key] = value
+		if !found || existing == nil || reflect.DeepEqual(existing, value) {
+			match[key] = runtime.DeepCopyJSONValue(value)
 			continue
 		}
 		existingHeaders, isExistingMap := existing.(map[string]any)

@@ -1398,6 +1398,10 @@
             "$ref": "#/definitions/github.com.argoproj.argo_rollouts.pkg.apis.rollouts.v1alpha1.TCPRoute"
           },
           "description": "A list of TCP routes within VirtualService to edit. If omitted, VirtualService must have a single route of this type."
+        },
+        "inheritRoute": {
+          "type": "boolean",
+          "title": "InheritRoute copies the configuration of the base HTTP route into managed routes (header and mirror routes)\nand combines their match conditions. Requires the VirtualService entry to target a single HTTP route.\n+optional"
         }
       },
       "title": "IstioVirtualService holds information on the virtual service the rollout needs to modify"
@@ -1481,10 +1485,6 @@
       "properties": {
         "name": {
           "type": "string"
-        },
-        "inheritFrom": {
-          "type": "string",
-          "title": "InheritFrom is the name of an existing route whose configuration is copied into this managed route.\nThe match conditions of the managed route are added to the match conditions of the inherited route.\n+optional"
         }
       }
     },

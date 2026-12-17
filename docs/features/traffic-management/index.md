@@ -86,20 +86,25 @@ spec:
           - name: priority-route-3
 ```
 
-### Inheriting the Configuration of an Existing Route
+### Inheriting the Configuration of the Base Route
 
 **Traffic Router Support: Istio**
 
 By default a managed route only contains the match conditions defined in the `setHeaderRoute` or `setMirrorRoute` step.
-When the managed route should only apply to the traffic of an existing route, set `inheritFrom` to the name of that route.
-The managed route starts with a copy of every field of the inherited route (e.g. `rewrite`, `corsPolicy`, `timeout`, `retries`).
-The `route` and `mirror` fields that Argo Rollouts sets on the managed route replace the inherited values.
-Its match conditions are added to each match condition of the inherited route. The inherited route itself is not modified.
+When managed routes should inherit the configuration of the VirtualService's base HTTP route, set `inheritRoute: true`
+on the `istio.virtualService` or `istio.virtualServices[]` entry.
 
-The route referenced by `inheritFrom` must exist in the VirtualService, must not be a managed route and must forward
-traffic, since a route using `redirect`, `directResponse` or `delegate` can not be inherited. A match condition
-of the step that is already set differently on the inherited route (e.g. another `uri`, or another value for the same header)
-is rejected, since both conditions can not be required at once. `inheritFrom` can not be used together with AWS ALB.
+Each managed route in that VirtualService starts with a copy of every field of the base route (e.g. `rewrite`,
+`corsPolicy`, `timeout`, `retries`, `headers`). The `route` field (and `mirror`/`mirrorPercentage` for mirror routes)
+that Argo Rollouts sets on the managed route replaces the inherited values; for mirror routes, any inherited `mirrors`
+field is removed so the resulting VirtualService remains valid. For header routes, any `mirror` or `mirrors` fields on
+the base route are preserved. Match conditions from the step are combined (AND) with each match condition of the base
+route, and the base route itself is not modified.
+
+When `inheritRoute: true` is set, the VirtualService entry must target a single HTTP route (either one route listed in
+`routes`, or `routes` omitted when the VirtualService has a single non-managed HTTP route). A match condition of the
+step that is already set differently on the base route (e.g. another `uri`, or another value for the same header) is
+rejected, since both conditions can not be required at once.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -110,12 +115,12 @@ spec:
       trafficRouting:
         managedRoutes:
           - name: set-header-1
-            inheritFrom: api # copies the configuration of the "api" route
         istio:
           virtualService:
             name: rollouts-demo-vsvc
             routes:
               - api
+            inheritRoute: true # copies the configuration of the "api" base route into managed routes
       steps:
         - setHeaderRoute:
             name: set-header-1

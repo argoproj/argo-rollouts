@@ -427,9 +427,6 @@ spec:
         # setHeaderRoute and setMirrorRoute steps.
         managedRoutes:
           - name: set-header
-            # Supports Istio and plugins only: copies the configuration of an existing route (not a managed route)
-            # into this managed route, adding the setHeaderRoute or setMirrorRoute match conditions to its own.
-            inheritFrom: primary
           - name: mirror-route
         # Istio traffic routing configuration
         istio:
@@ -438,11 +435,15 @@ spec:
             name: rollout-vsvc # required
             routes:
               - primary # optional if there is a single route in VirtualService, required otherwise
+            # Optional: copies the base HTTP route configuration into managed routes (header and mirror routes)
+            # and combines their match conditions. Requires targeting a single HTTP route.
+            inheritRoute: true
           virtualServices:
             # One or more virtualServices can be configured
             - name: rollouts-vsvc1 # required
               routes:
                 - primary # optional if there is a single route in VirtualService, required otherwise
+              inheritRoute: true
             - name: rollouts-vsvc2 # required
               routes:
                 - secondary # optional if there is a single route in VirtualService, required otherwise

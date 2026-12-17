@@ -1247,65 +1247,70 @@ func TestCanaryExperimentStepWithWeight(t *testing.T) {
 	})
 }
 
-func TestValidateManagedRoutesInheritFrom(t *testing.T) {
-	fldPath := field.NewPath("trafficRouting", "managedRoutes")
+func TestValidateIstioInheritRoute(t *testing.T) {
+	fldPath := field.NewPath("trafficRouting", "istio")
 
-	t.Run("inheritFrom a route not managed by the rollout with Istio", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			Istio:         &v1alpha1.IstioTrafficRouting{},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "primary"}, {Name: "mirror-route"}},
-		}
-		assert.Empty(t, ValidateManagedRoutesInheritFrom(trafficRouting, fldPath))
+	t.Run("nil istio config", func(t *testing.T) {
+		assert.Empty(t, ValidateIstioInheritRoute(nil, fldPath))
 	})
 
-	t.Run("inheritFrom with plugins", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			Plugins:       map[string]json.RawMessage{"plugin": json.RawMessage(`{}`)},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "primary"}},
+	t.Run("inheritRoute with single route on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary"},
+				InheritRoute: true,
+			},
 		}
-		assert.Empty(t, ValidateManagedRoutesInheritFrom(trafficRouting, fldPath))
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
 	})
 
-	t.Run("inheritFrom a managed route", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			Istio:         &v1alpha1.IstioTrafficRouting{},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "mirror-route"}, {Name: "mirror-route"}},
+	t.Run("inheritRoute with omitted routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				InheritRoute: true,
+			},
 		}
-		allErrs := ValidateManagedRoutesInheritFrom(trafficRouting, fldPath)
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
+	})
+
+	t.Run("inheritRoute false with multiple routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary", "secondary"},
+				InheritRoute: false,
+			},
+		}
+		assert.Empty(t, ValidateIstioInheritRoute(istio, fldPath))
+	})
+
+	t.Run("inheritRoute true with multiple routes on virtualService", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualService: &v1alpha1.IstioVirtualService{
+				Name:         "vsvc",
+				Routes:       []string{"primary", "secondary"},
+				InheritRoute: true,
+			},
+		}
+		allErrs := ValidateIstioInheritRoute(istio, fldPath)
 		assert.Len(t, allErrs, 1)
-		assert.Equal(t, InvalidManagedRouteInheritFromManagedRoute, allErrs[0].Detail)
-		assert.Equal(t, "trafficRouting.managedRoutes[0].inheritFrom", allErrs[0].Field)
+		assert.Equal(t, InvalidIstioInheritRouteMultipleRoutes, allErrs[0].Detail)
+		assert.Equal(t, "trafficRouting.istio.virtualService.inheritRoute", allErrs[0].Field)
 	})
 
-	t.Run("inheritFrom itself", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			Istio:         &v1alpha1.IstioTrafficRouting{},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "header-route"}},
+	t.Run("inheritRoute true with multiple routes in virtualServices list", func(t *testing.T) {
+		istio := &v1alpha1.IstioTrafficRouting{
+			VirtualServices: []v1alpha1.IstioVirtualService{
+				{Name: "vsvc-1", Routes: []string{"primary"}, InheritRoute: true},
+				{Name: "vsvc-2", Routes: []string{"primary", "secondary"}, InheritRoute: true},
+			},
 		}
-		allErrs := ValidateManagedRoutesInheritFrom(trafficRouting, fldPath)
+		allErrs := ValidateIstioInheritRoute(istio, fldPath)
 		assert.Len(t, allErrs, 1)
-		assert.Equal(t, InvalidManagedRouteInheritFromManagedRoute, allErrs[0].Detail)
-	})
-
-	t.Run("inheritFrom with Istio and ALB", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			Istio:         &v1alpha1.IstioTrafficRouting{},
-			ALB:           &v1alpha1.ALBTrafficRouting{},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "primary"}},
-		}
-		allErrs := ValidateManagedRoutesInheritFrom(trafficRouting, fldPath)
-		assert.Len(t, allErrs, 1)
-		assert.Equal(t, InvalidManagedRouteInheritFromPolicy, allErrs[0].Detail)
-	})
-
-	t.Run("inheritFrom with unsupported traffic router", func(t *testing.T) {
-		trafficRouting := &v1alpha1.RolloutTrafficRouting{
-			ALB:           &v1alpha1.ALBTrafficRouting{},
-			ManagedRoutes: []v1alpha1.MangedRoutes{{Name: "header-route", InheritFrom: "primary"}},
-		}
-		allErrs := ValidateManagedRoutesInheritFrom(trafficRouting, fldPath)
-		assert.Len(t, allErrs, 1)
-		assert.Equal(t, InvalidManagedRouteInheritFromPolicy, allErrs[0].Detail)
+		assert.Equal(t, InvalidIstioInheritRouteMultipleRoutes, allErrs[0].Detail)
+		assert.Equal(t, "trafficRouting.istio.virtualServices[1].inheritRoute", allErrs[0].Field)
 	})
 }
 

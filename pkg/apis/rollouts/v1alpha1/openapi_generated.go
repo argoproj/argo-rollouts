@@ -2821,6 +2821,13 @@ func schema_pkg_apis_rollouts_v1alpha1_IstioVirtualService(ref common.ReferenceC
 							},
 						},
 					},
+					"inheritRoute": {
+						SchemaProps: spec.SchemaProps{
+							Description: "InheritRoute copies the configuration of the base HTTP route into managed routes (header and mirror routes) and combines their match conditions. Requires the VirtualService entry to target a single HTTP route.",
+							Type:        []string{"boolean"},
+							Format:      "",
+						},
+					},
 				},
 				Required: []string{"name"},
 			},
@@ -3012,13 +3019,6 @@ func schema_pkg_apis_rollouts_v1alpha1_MangedRoutes(ref common.ReferenceCallback
 							Default: "",
 							Type:    []string{"string"},
 							Format:  "",
-						},
-					},
-					"inheritFrom": {
-						SchemaProps: spec.SchemaProps{
-							Description: "InheritFrom is the name of an existing route whose configuration is copied into this managed route. The match conditions of the managed route are added to the match conditions of the inherited route.",
-							Type:        []string{"string"},
-							Format:      "",
 						},
 					},
 				},
