@@ -1,6 +1,6 @@
 # RolloutPlugin
 
-!!! warning "Alpha Feature (Since 1.11.0)"
+!!! warning "Alpha Feature (Since 1.12.0)"
 
     This is an experimental, [alpha-quality](https://github.com/argoproj/argoproj/blob/main/community/feature-status.md#alpha)
     feature. The API (`RolloutPlugin` CRD and the resource plugin interface) may change in future releases.
