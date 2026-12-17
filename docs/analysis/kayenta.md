@@ -33,7 +33,8 @@ This example demonstrates:
               - name: canary
                 specRef: canary
               analyses:
-              - templateName: mann-whitney
+              - name: mann-whitney
+                templateName: mann-whitney
                 args:
                 - name: stable-hash
                   valueFrom:
