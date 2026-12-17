@@ -141,7 +141,7 @@ spec:
           service:
             name: guestbook-root
             port:
-            number: 443
+              number: 443
 ```
 
 The above technique has a benefit in that it would not incur additional cost of allocating
