@@ -42,11 +42,9 @@ This example demonstrates:
                 - name: end-time
                   value: "{{experiment.finishedAt}}"
                 - name: stable-hash
-                  valueFrom:
-                    podTemplateHashValue: Stable
+                  value: "{{templates.baseline.podTemplateHash}}"
                 - name: canary-hash
-                  valueFrom:
-                    podTemplateHashValue: Latest
+                  value: "{{templates.canary.podTemplateHash}}"
     ```
 
 === "AnalysisTemplate"
@@ -143,9 +141,9 @@ This example demonstrates:
         - name: end-time
           value: "{{experiment.finishedAt}}"
         - name: stable-hash
-          value: 5c7d9f8b6a
+          value: "{{templates.baseline.podTemplateHash}}"
         - name: canary-hash
-          value: 6c54544bf9
+          value: "{{templates.canary.podTemplateHash}}"
     ```
 
 
