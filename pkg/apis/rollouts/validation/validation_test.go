@@ -963,6 +963,65 @@ func TestValidateRolloutStrategyCanarySetMirrorRouteIstio(t *testing.T) {
 		allErrs := ValidateRolloutStrategyCanary(invalidRo, field.NewPath(""))
 		assert.Len(t, allErrs, 0)
 	})
+
+	t.Run("using SetMirrorRoute step with an invalid header match", func(t *testing.T) {
+		invalidRo := ro.DeepCopy()
+		invalidRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetMirrorRoute: &v1alpha1.SetMirrorRoute{
+				Name: "test-mirror-1",
+				Match: []v1alpha1.RouteMatch{{
+					Headers: map[string]v1alpha1.StringMatch{
+						"x-test": {Exact: "test", Prefix: "test"},
+					},
+				}},
+			},
+		}}
+		invalidRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = append(invalidRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, v1alpha1.MangedRoutes{
+			Name: "test-mirror-1",
+		})
+		allErrs := ValidateRolloutStrategyCanary(invalidRo, field.NewPath(""))
+		assert.Len(t, allErrs, 1)
+		assert.Equal(t, InvalidStringMatchMultipleValuePolicy, allErrs[0].Detail)
+	})
+
+	t.Run("using SetMirrorRoute step with an empty header match", func(t *testing.T) {
+		invalidRo := ro.DeepCopy()
+		invalidRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetMirrorRoute: &v1alpha1.SetMirrorRoute{
+				Name: "test-mirror-1",
+				Match: []v1alpha1.RouteMatch{{
+					Headers: map[string]v1alpha1.StringMatch{
+						"x-test": {},
+					},
+				}},
+			},
+		}}
+		invalidRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = append(invalidRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, v1alpha1.MangedRoutes{
+			Name: "test-mirror-1",
+		})
+		allErrs := ValidateRolloutStrategyCanary(invalidRo, field.NewPath(""))
+		assert.Len(t, allErrs, 1)
+		assert.Equal(t, InvalidStringMatchMissedValuePolicy, allErrs[0].Detail)
+	})
+
+	t.Run("using SetMirrorRoute step with a valid header match", func(t *testing.T) {
+		validRo := ro.DeepCopy()
+		validRo.Spec.Strategy.Canary.Steps = []v1alpha1.CanaryStep{{
+			SetMirrorRoute: &v1alpha1.SetMirrorRoute{
+				Name: "test-mirror-1",
+				Match: []v1alpha1.RouteMatch{{
+					Headers: map[string]v1alpha1.StringMatch{
+						"x-test": {Exact: "test"},
+					},
+				}},
+			},
+		}}
+		validRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = append(validRo.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes, v1alpha1.MangedRoutes{
+			Name: "test-mirror-1",
+		})
+		allErrs := ValidateRolloutStrategyCanary(validRo, field.NewPath(""))
+		assert.Len(t, allErrs, 0)
+	})
 }
 
 func TestInvalidMaxSurgeMaxUnavailable(t *testing.T) {
