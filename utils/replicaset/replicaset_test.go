@@ -526,6 +526,15 @@ func TestResolveFenceposts(t *testing.T) {
 			expectError:       false,
 		},
 		{
+			// An absolute count that does not fit in an int32 is rejected.
+			maxSurge:          newString("2147483648"),
+			maxUnavailable:    newString("1"),
+			desired:           10,
+			expectSurge:       0,
+			expectUnavailable: 0,
+			expectError:       true,
+		},
+		{
 			maxSurge:          newString("3"),
 			maxUnavailable:    newString("2"),
 			desired:           1,

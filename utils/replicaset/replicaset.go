@@ -402,11 +402,13 @@ func GetReadyReplicaCountForReplicaSets(replicaSets []*appsv1.ReplicaSet) int32 
 // would otherwise resolve to 1% of the replicas instead of 1 pod.
 func resolveIntOrPercent(value *intstrutil.IntOrString, total int, roundUp bool) (int, error) {
 	if value != nil && value.Type == intstrutil.String && !strings.HasSuffix(value.StrVal, "%") {
-		n, err := strconv.Atoi(value.StrVal)
+		// Parse as int32 so a count that does not fit is an error, not a wrapped value
+		// when the result is narrowed to int32 by the callers.
+		n, err := strconv.ParseInt(value.StrVal, 10, 32)
 		if err != nil {
 			return 0, fmt.Errorf("invalid value for IntOrString: invalid value %q: %w", value.StrVal, err)
 		}
-		return n, nil
+		return int(n), nil
 	}
 	return intstrutil.GetValueFromIntOrPercent(value, total, roundUp)
 }
