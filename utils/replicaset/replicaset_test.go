@@ -535,6 +535,15 @@ func TestResolveFenceposts(t *testing.T) {
 			expectError:       true,
 		},
 		{
+			// A negative absolute count is rejected.
+			maxSurge:          newString("-1"),
+			maxUnavailable:    newString("1"),
+			desired:           10,
+			expectSurge:       0,
+			expectUnavailable: 0,
+			expectError:       true,
+		},
+		{
 			maxSurge:          newString("3"),
 			maxUnavailable:    newString("2"),
 			desired:           1,

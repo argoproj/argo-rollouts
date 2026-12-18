@@ -408,6 +408,9 @@ func resolveIntOrPercent(value *intstrutil.IntOrString, total int, roundUp bool)
 		if err != nil {
 			return 0, fmt.Errorf("invalid value for IntOrString: invalid value %q: %w", value.StrVal, err)
 		}
+		if n < 0 {
+			return 0, fmt.Errorf("invalid value for IntOrString: invalid value %q: must not be negative", value.StrVal)
+		}
 		return int(n), nil
 	}
 	return intstrutil.GetValueFromIntOrPercent(value, total, roundUp)
