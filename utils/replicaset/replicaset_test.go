@@ -516,6 +516,23 @@ func TestResolveFenceposts(t *testing.T) {
 			expectUnavailable: 1,
 			expectError:       false,
 		},
+		{
+			// A numeric string without "%" is an absolute count, not a percentage (#4567).
+			maxSurge:          newString("1"),
+			maxUnavailable:    newString("1"),
+			desired:           10,
+			expectSurge:       1,
+			expectUnavailable: 1,
+			expectError:       false,
+		},
+		{
+			maxSurge:          newString("3"),
+			maxUnavailable:    newString("2"),
+			desired:           1,
+			expectSurge:       3,
+			expectUnavailable: 2,
+			expectError:       false,
+		},
 	}
 
 	for num, test := range tests {

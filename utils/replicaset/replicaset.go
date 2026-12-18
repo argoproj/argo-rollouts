@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -395,6 +396,21 @@ func GetReadyReplicaCountForReplicaSets(replicaSets []*appsv1.ReplicaSet) int32 
 	return totalReadyReplicas
 }
 
+// resolveIntOrPercent resolves a maxSurge or maxUnavailable value against the desired replica count.
+// A string without a trailing "%" (for example "1") is an absolute number, which matches how rollout
+// validation reads it. intstr.GetValueFromIntOrPercent treats every string as a percentage, so "1"
+// would otherwise resolve to 1% of the replicas instead of 1 pod.
+func resolveIntOrPercent(value *intstrutil.IntOrString, total int, roundUp bool) (int, error) {
+	if value != nil && value.Type == intstrutil.String && !strings.HasSuffix(value.StrVal, "%") {
+		n, err := strconv.Atoi(value.StrVal)
+		if err != nil {
+			return 0, fmt.Errorf("invalid value for IntOrString: invalid value %q: %w", value.StrVal, err)
+		}
+		return n, nil
+	}
+	return intstrutil.GetValueFromIntOrPercent(value, total, roundUp)
+}
+
 // ResolveFenceposts resolves both maxSurge and maxUnavailable. This needs to happen in one
 // step. For example:
 //
@@ -405,11 +421,11 @@ func GetReadyReplicaCountForReplicaSets(replicaSets []*appsv1.ReplicaSet) int32 
 // 2 desired, max unavailable 0%, surge 1% - should scale new(+1), then old(-1), then new(+1), then old(-1)
 // 1 desired, max unavailable 0%, surge 1% - should scale new(+1), then old(-1)
 func resolveFenceposts(maxSurge, maxUnavailable *intstrutil.IntOrString, desired int32) (int32, int32, error) {
-	surge, err := intstrutil.GetValueFromIntOrPercent(intstrutil.ValueOrDefault(maxSurge, intstrutil.FromInt(0)), int(desired), true)
+	surge, err := resolveIntOrPercent(intstrutil.ValueOrDefault(maxSurge, intstrutil.FromInt(0)), int(desired), true)
 	if err != nil {
 		return 0, 0, err
 	}
-	unavailable, err := intstrutil.GetValueFromIntOrPercent(intstrutil.ValueOrDefault(maxUnavailable, intstrutil.FromInt(0)), int(desired), false)
+	unavailable, err := resolveIntOrPercent(intstrutil.ValueOrDefault(maxUnavailable, intstrutil.FromInt(0)), int(desired), false)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -437,7 +453,7 @@ func MaxUnavailable(rollout *v1alpha1.Rollout) int32 {
 	if rollout.Spec.Strategy.Canary != nil {
 		_, maxUnavailable, _ = resolveFenceposts(defaults.GetMaxSurgeOrDefault(rollout), defaults.GetMaxUnavailableOrDefault(rollout), rolloutReplicas)
 	} else {
-		unavailable, _ := intstrutil.GetValueFromIntOrPercent(intstrutil.ValueOrDefault(defaults.GetMaxUnavailableOrDefault(rollout), intstrutil.FromInt(0)), int(rolloutReplicas), false)
+		unavailable, _ := resolveIntOrPercent(intstrutil.ValueOrDefault(defaults.GetMaxUnavailableOrDefault(rollout), intstrutil.FromInt(0)), int(rolloutReplicas), false)
 		maxUnavailable = int32(unavailable)
 	}
 
