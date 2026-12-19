@@ -218,11 +218,6 @@ controller: ## build controller binary
 	CGO_ENABLED=0 go build -v -ldflags '${LDFLAGS}' -o ${DIST_DIR}/rollouts-controller ./cmd/rollouts-controller
 
 
-.PHONY: builder-image
-builder-image: ## build builder image
-	DOCKER_BUILDKIT=1 docker build  -t $(IMAGE_PREFIX)argo-rollouts-ci-builder:$(IMAGE_TAG) --target builder .
-		@if [ "$(DOCKER_PUSH)" = "true" ] ; then docker push $(IMAGE_PREFIX)argo-rollouts:$(IMAGE_TAG) ; fi
-
 .PHONY: image
 image:
 ifeq ($(DEV_IMAGE), true)
