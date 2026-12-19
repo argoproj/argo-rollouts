@@ -176,6 +176,81 @@ rollout_info_replicas_updated{name="guestbook-canary",namespace="default"} 0`,
 	}
 }
 
+func TestCollectRolloutPauseReasons(t *testing.T) {
+	newPausedRollout := func(mutate func(r *v1alpha1.Rollout)) *v1alpha1.Rollout {
+		var rollout v1alpha1.Rollout
+		if err := yaml.Unmarshal([]byte(fakeCanaryRollout), &rollout); err != nil {
+			panic(err)
+		}
+		mutate(&rollout)
+		return &rollout
+	}
+
+	tests := []struct {
+		name     string
+		rollout  *v1alpha1.Rollout
+		expected []string
+		// absent lines must not appear in the exposition output
+		absent []string
+	}{
+		{
+			name: "not paused reports no series",
+			rollout: newPausedRollout(func(r *v1alpha1.Rollout) {
+			}),
+			absent: []string{`rollout_info_paused{`},
+		},
+		{
+			name: "controller pause step",
+			rollout: newPausedRollout(func(r *v1alpha1.Rollout) {
+				r.Status.PauseConditions = []v1alpha1.PauseCondition{
+					{Reason: v1alpha1.PauseReasonCanaryPauseStep, StartTime: metav1.Now()},
+				}
+			}),
+			expected: []string{
+				`rollout_info_paused{name="guestbook-canary",namespace="default",reason="CanaryPauseStep"} 1`,
+			},
+		},
+		{
+			name: "manual pause via spec.paused",
+			rollout: newPausedRollout(func(r *v1alpha1.Rollout) {
+				r.Spec.Paused = true
+			}),
+			expected: []string{
+				`rollout_info_paused{name="guestbook-canary",namespace="default",reason="Manual"} 1`,
+			},
+		},
+		{
+			name: "controller pause and manual pause together",
+			rollout: newPausedRollout(func(r *v1alpha1.Rollout) {
+				r.Spec.Paused = true
+				r.Status.PauseConditions = []v1alpha1.PauseCondition{
+					{Reason: v1alpha1.PauseReasonInconclusiveAnalysis, StartTime: metav1.Now()},
+				}
+			}),
+			expected: []string{
+				`rollout_info_paused{name="guestbook-canary",namespace="default",reason="InconclusiveAnalysisRun"} 1`,
+				`rollout_info_paused{name="guestbook-canary",namespace="default",reason="Manual"} 1`,
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			config := newFakeServerConfig(test.rollout)
+			registry.MustRegister(NewRolloutCollector(config.RolloutLister))
+			mux := http.NewServeMux()
+			mux.Handle(MetricsPath, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+			for _, line := range test.expected {
+				testHttpResponse(t, mux, line, assert.Contains)
+			}
+			for _, line := range test.absent {
+				testHttpResponse(t, mux, line, assert.NotContains)
+			}
+		})
+	}
+}
+
 func testRolloutDescribe(t *testing.T, fakeRollout string, cond *v1alpha1.RolloutCondition, expectedResponse string) {
 	registry := prometheus.NewRegistry()
 	config := newFakeServerConfig(newFakeRollout(fakeRollout, cond))

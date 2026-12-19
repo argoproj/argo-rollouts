@@ -38,6 +38,13 @@ var (
 		nil,
 	)
 
+	MetricRolloutInfoPaused = prometheus.NewDesc(
+		"rollout_info_paused",
+		"Whether a rollout is currently paused, and the reason for the pause. A value of 1 is reported for each active pause reason (e.g. Manual, CanaryPauseStep, BlueGreenPause, InconclusiveAnalysisRun, InconclusiveExperiment); no series is reported while the rollout is not paused.",
+		append(namespaceNameLabels, "reason"),
+		nil,
+	)
+
 	MetricRolloutInfoReplicasAvailable = prometheus.NewDesc(
 		"rollout_info_replicas_available",
 		"The number of available replicas per rollout.",
