@@ -32,6 +32,10 @@ const (
 	RolloutAbort RolloutPhase = "Abort"
 )
 
+// pauseReasonManual is the reason reported by the rollout_info_paused metric when a rollout is
+// paused manually via spec.paused (as opposed to a controller-driven pause condition).
+const pauseReasonManual = "Manual"
+
 type rolloutCollector struct {
 	store rolloutlister.RolloutLister
 }
@@ -46,6 +50,7 @@ func NewRolloutCollector(rolloutLister rolloutlister.RolloutLister) prometheus.C
 // Describe implements the prometheus.Collector interface
 func (c *rolloutCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- MetricRolloutInfo
+	ch <- MetricRolloutInfoPaused
 }
 
 // Collect implements the prometheus.Collector interface
@@ -88,6 +93,28 @@ func calculatePhase(rollout *v1alpha1.Rollout) RolloutPhase {
 	return phase
 }
 
+// pauseReasons returns the distinct reasons a rollout is currently paused, combining controller-driven
+// pause conditions (status.pauseConditions) with a manual pause requested via spec.paused. The returned
+// order is deterministic: controller pause reasons in status order, followed by the manual reason.
+func pauseReasons(rollout *v1alpha1.Rollout) []string {
+	var reasons []string
+	seen := make(map[string]bool)
+	add := func(reason string) {
+		if reason == "" || seen[reason] {
+			return
+		}
+		seen[reason] = true
+		reasons = append(reasons, reason)
+	}
+	for _, cond := range rollout.Status.PauseConditions {
+		add(string(cond.Reason))
+	}
+	if rollout.Spec.Paused {
+		add(pauseReasonManual)
+	}
+	return reasons
+}
+
 func getStrategyAndTrafficRouter(rollout *v1alpha1.Rollout) (string, string) {
 	strategy := "none"
 	trafficRouter := ""
@@ -128,6 +155,9 @@ func collectRollouts(ch chan<- prometheus.Metric, rollout *v1alpha1.Rollout) {
 		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v, lv...)
 	}
 	addGauge(MetricRolloutInfo, 1, strategyType, trafficRouter, string(calculatedPhase))
+	for _, reason := range pauseReasons(rollout) {
+		addGauge(MetricRolloutInfoPaused, 1, reason)
+	}
 	addGauge(MetricRolloutInfoReplicasAvailable, float64(rollout.Status.AvailableReplicas))
 	addGauge(MetricRolloutInfoReplicasUnavailable, float64(rollout.Status.Replicas-rollout.Status.AvailableReplicas))
 	addGauge(MetricRolloutInfoReplicasDesired, float64(defaults.GetReplicasOrDefault(rollout.Spec.Replicas)))

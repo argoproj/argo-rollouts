@@ -46,6 +46,7 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | Name                                    | Description                                                                                                 |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `rollout_info`                          | Information about rollout.                                                                                  |
+| `rollout_info_paused`                   | Whether a rollout is currently paused and why. A value of `1` is reported per active pause `reason` (`Manual`, `CanaryPauseStep`, `BlueGreenPause`, `InconclusiveAnalysisRun`, `InconclusiveExperiment`); no series is reported while the rollout is not paused. |
 | `rollout_info_replicas_available`       | The number of available replicas per rollout.                                                               |
 | `rollout_info_replicas_unavailable`     | The number of unavailable replicas per rollout.                                                             |
 | `rollout_info_replicas_desired`         | The number of desired replicas per rollout.                                                                 |
