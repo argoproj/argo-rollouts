@@ -409,8 +409,9 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 					if match.Path != nil {
 						allErrs = append(allErrs, hasMultipleMatchValues(match.Path, matchFld)...)
 					}
-					if match.Method != nil {
-						allErrs = append(allErrs, hasMultipleMatchValues(match.Method, matchFld)...)
+					for name := range match.Headers {
+						headerMatch := match.Headers[name]
+						allErrs = append(allErrs, hasMultipleMatchValues(&headerMatch, matchFld.Child("headers").Key(name))...)
 					}
 				}
 			}
