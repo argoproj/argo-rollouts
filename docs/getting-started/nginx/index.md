@@ -133,7 +133,7 @@ are added to the annotations.
 
 
 ```yaml
-apiVersion: extensions/v1beta1
+apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: rollouts-demo-rollouts-demo-stable-canary
@@ -146,9 +146,13 @@ spec:
   - host: rollouts-demo.local
     http:
       paths:
-      - backend:
-          serviceName: rollouts-demo-canary
-          servicePort: 80
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: rollouts-demo-canary
+            port:
+              number: 80
 ```
 
 As the Rollout progresses through steps, the `canary-weight` annotation will be adjusted to match
