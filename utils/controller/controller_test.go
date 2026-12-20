@@ -112,7 +112,20 @@ func TestProcessNextWorkItemSyncHandlerReturnError(t *testing.T) {
 	syncHandler := func(ctx context.Context, key string) error {
 		return fmt.Errorf("error message")
 	}
+
+	// The sync error is logged by processNextWorkItem itself, so it must not also be passed to
+	// runtime.HandleError, which would log it a second time (https://github.com/argoproj/argo-rollouts/issues/3411)
+	origErrorHandlers := utilruntime.ErrorHandlers
+	defer func() { utilruntime.ErrorHandlers = origErrorHandlers }()
+	handledErrors := 0
+	utilruntime.ErrorHandlers = []utilruntime.ErrorHandler{func(ctx context.Context, err error, _ string, _ ...interface{}) {
+		handledErrors++
+	}}
+
 	assert.True(t, processNextWorkItem(context.Background(), q, log.RolloutKey, syncHandler, metricServer))
+	assert.Equal(t, 0, handledErrors)
+	// The item must still be requeued with rate limiting
+	assert.Equal(t, 1, q.NumRequeues("valid/key"))
 }
 
 func TestEnqueue(t *testing.T) {
