@@ -2279,6 +2279,69 @@ func TestRemoveManagedRoutesMultiIngress(t *testing.T) {
 	assert.Len(t, client.Actions(), 4)
 }
 
+// TestUnchangedIngressDoesNotStopMultiIngress verifies that an ingress which needs no change
+// does not keep the ingresses after it in the list from being patched.
+func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
+	setWeight := func(r *Reconciler) error { return r.SetWeight(10) }
+	setHeaderRoute := func(r *Reconciler) error {
+		return r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+			Name: "header-route",
+			Match: []v1alpha1.HeaderRoutingMatch{{
+				HeaderName:  "Agent",
+				HeaderValue: &v1alpha1.StringMatch{Prefix: "Chrome"},
+			}},
+		})
+	}
+	removeManagedRoutes := func(r *Reconciler) error { return r.RemoveManagedRoutes() }
+
+	tests := []struct {
+		name string
+		// prepare runs with only prepareIngress in the list, so that the first ingress needs no change afterwards
+		prepare        func(r *Reconciler) error
+		prepareIngress string
+		run            func(r *Reconciler) error
+	}{
+		{"SetWeight", setWeight, "ingress", setWeight},
+		{"SetHeaderRoute", setHeaderRoute, "ingress", setHeaderRoute},
+		{"RemoveManagedRoutes", setHeaderRoute, "multi-ingress", removeManagedRoutes},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ro := fakeRolloutWithMultiIngress(STABLE_SVC, CANARY_SVC, nil, []string{test.prepareIngress}, 443)
+			ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "header-route"}}
+			i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			mi := ingress("multi-ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			client := fake.NewSimpleClientset(i, mi)
+			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+			indexer := k8sI.Networking().V1().Ingresses().Informer().GetIndexer()
+			indexer.Add(i)
+			indexer.Add(mi)
+			ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+			assert.NoError(t, err)
+			r, err := NewReconciler(ReconcilerConfig{
+				Rollout:        ro,
+				Client:         client,
+				Recorder:       record.NewFakeEventRecorder(),
+				ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+				IngressWrapper: ingressWrapper,
+			})
+			assert.NoError(t, err)
+
+			assert.NoError(t, test.prepare(r))
+			prepared, err := client.NetworkingV1().Ingresses(ro.Namespace).Get(context.TODO(), test.prepareIngress, metav1.GetOptions{})
+			assert.NoError(t, err)
+			indexer.Update(prepared)
+			client.ClearActions()
+
+			ro.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses = []string{"ingress", "multi-ingress"}
+			assert.NoError(t, test.run(r))
+			if assert.Len(t, client.Actions(), 1) {
+				assert.Equal(t, "multi-ingress", client.Actions()[0].(k8stesting.PatchAction).GetName())
+			}
+		})
+	}
+}
+
 func TestSetMirrorRoute(t *testing.T) {
 	ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
 	i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 10, ro.Name, false)
