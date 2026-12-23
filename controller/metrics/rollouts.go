@@ -1,6 +1,10 @@
 package metrics
 
 import (
+	"encoding/json"
+	"sort"
+	"strings"
+
 	"github.com/prometheus/client_golang/prometheus"
 	log "github.com/sirupsen/logrus"
 	"k8s.io/apimachinery/pkg/labels"
@@ -114,9 +118,33 @@ func getStrategyAndTrafficRouter(rollout *v1alpha1.Rollout) (string, string) {
 			if rollout.Spec.Strategy.Canary.TrafficRouting.AppMesh != nil {
 				trafficRouter = "AppMesh"
 			}
+			if rollout.Spec.Strategy.Canary.TrafficRouting.Traefik != nil {
+				trafficRouter = "Traefik"
+			}
+			if rollout.Spec.Strategy.Canary.TrafficRouting.Apisix != nil {
+				trafficRouter = "Apisix"
+			}
+			if len(rollout.Spec.Strategy.Canary.TrafficRouting.Plugins) > 0 {
+				trafficRouter = trafficRouterPluginName(rollout.Spec.Strategy.Canary.TrafficRouting.Plugins)
+			}
 		}
 	}
 	return strategy, trafficRouter
+}
+
+// trafficRouterPluginName returns a deterministic name for the configured traffic router
+// plugin(s). A Rollout normally configures a single traffic router plugin, in which case its
+// name (the plugins map key, e.g. "argoproj-labs/rollouts-plugin-trafficrouter-consul") is
+// reported so the rollout_info metric identifies which plugin is routing traffic. In the rare
+// case that more than one is configured, the names are sorted and joined so the label stays
+// stable across reconciles.
+func trafficRouterPluginName(plugins map[string]json.RawMessage) string {
+	names := make([]string, 0, len(plugins))
+	for name := range plugins {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
 }
 
 func collectRollouts(ch chan<- prometheus.Metric, rollout *v1alpha1.Rollout) {

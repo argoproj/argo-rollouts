@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -300,6 +301,55 @@ func TestGetStrategyAndTrafficRouter(t *testing.T) {
 			},
 			expectedStrategy:      "canary",
 			expectedTrafficRouter: "AppMesh",
+		},
+		{
+			strategy: v1alpha1.RolloutStrategy{
+				Canary: &v1alpha1.CanaryStrategy{
+					TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+						Traefik: &v1alpha1.TraefikTrafficRouting{},
+					},
+				},
+			},
+			expectedStrategy:      "canary",
+			expectedTrafficRouter: "Traefik",
+		},
+		{
+			strategy: v1alpha1.RolloutStrategy{
+				Canary: &v1alpha1.CanaryStrategy{
+					TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+						Apisix: &v1alpha1.ApisixTrafficRouting{},
+					},
+				},
+			},
+			expectedStrategy:      "canary",
+			expectedTrafficRouter: "Apisix",
+		},
+		{
+			strategy: v1alpha1.RolloutStrategy{
+				Canary: &v1alpha1.CanaryStrategy{
+					TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+						Plugins: map[string]json.RawMessage{
+							"argoproj-labs/rollouts-plugin-trafficrouter-consul": json.RawMessage(`{}`),
+						},
+					},
+				},
+			},
+			expectedStrategy:      "canary",
+			expectedTrafficRouter: "argoproj-labs/rollouts-plugin-trafficrouter-consul",
+		},
+		{
+			strategy: v1alpha1.RolloutStrategy{
+				Canary: &v1alpha1.CanaryStrategy{
+					TrafficRouting: &v1alpha1.RolloutTrafficRouting{
+						Plugins: map[string]json.RawMessage{
+							"b-plugin": json.RawMessage(`{}`),
+							"a-plugin": json.RawMessage(`{}`),
+						},
+					},
+				},
+			},
+			expectedStrategy:      "canary",
+			expectedTrafficRouter: "a-plugin,b-plugin",
 		},
 	}
 
