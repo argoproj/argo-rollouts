@@ -1119,6 +1119,12 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
 		return err
 	}
 
+	// Progress was persisted: a later stuck requeue starts a new backoff sequence instead of
+	// inheriting the delay from a previous stuck period.
+	if progressingConditionUpdated(&prevStatus, newStatus) {
+		c.resetStuckRequeueBackoff()
+	}
+
 	c.sendStateChangeEvents(&prevStatus, newStatus)
 	// Emit spec warnings only on the reconcile that persists a new observedGeneration, so they are emitted once per spec change
 	if prevStatus.ObservedGeneration != newStatus.ObservedGeneration {
@@ -1161,6 +1167,17 @@ func (c *rolloutContext) resetStuckRequeueBackoff() {
 	if c.stuckRequeueLimiter != nil {
 		c.stuckRequeueLimiter.Forget(c.stuckRequeueKey())
 	}
+}
+
+// progressingConditionUpdated returns true if the Progressing condition's LastUpdateTime moved
+// between the previous and the new status, i.e. the rollout recorded progress.
+func progressingConditionUpdated(prevStatus, newStatus *v1alpha1.RolloutStatus) bool {
+	newCond := conditions.GetRolloutCondition(*newStatus, v1alpha1.RolloutProgressing)
+	if newCond == nil {
+		return false
+	}
+	prevCond := conditions.GetRolloutCondition(*prevStatus, v1alpha1.RolloutProgressing)
+	return prevCond == nil || !prevCond.LastUpdateTime.Equal(&newCond.LastUpdateTime)
 }
 
 // requeueStuckRollout checks whether the provided rollout needs to be synced for a progress

@@ -304,6 +304,11 @@ func NewController(cfg ControllerConfig) *Controller {
 			controller.enqueueRollout(new)
 		},
 		DeleteFunc: func(obj any) {
+			// Drop any stuck-requeue backoff state for the deleted rollout. The key function also
+			// handles DeletedFinalStateUnknown tombstones.
+			if key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj); err == nil && controller.stuckRequeueLimiter != nil {
+				controller.stuckRequeueLimiter.Forget(key)
+			}
 			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
 				logCtx := logutil.WithRollout(ro)
 				logCtx.Info("rollout enqueue due to delete event")
@@ -450,6 +455,9 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 
 	if r.ObjectMeta.DeletionTimestamp != nil {
 		logCtx.Info("No reconciliation as rollout marked for deletion")
+		if c.stuckRequeueLimiter != nil {
+			c.stuckRequeueLimiter.Forget(key)
+		}
 		return nil
 	}
 
