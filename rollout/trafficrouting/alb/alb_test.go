@@ -2342,6 +2342,50 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 	}
 }
 
+// TestHeaderRouteIngressWithoutAnnotations verifies that header routing works for an ingress that has no
+// annotations yet, for example one that only sets spec.ingressClassName.
+func TestHeaderRouteIngressWithoutAnnotations(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(r *Reconciler) error
+	}{
+		{"SetHeaderRoute", func(r *Reconciler) error {
+			return r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+				Name: "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{{
+					HeaderName:  "Agent",
+					HeaderValue: &v1alpha1.StringMatch{Prefix: "Chrome"},
+				}},
+			})
+		}},
+		{"RemoveManagedRoutes", func(r *Reconciler) error { return r.RemoveManagedRoutes() }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
+			ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "header-route"}}
+			i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			i.Annotations = nil
+			client := fake.NewSimpleClientset(i)
+			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+			k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(i)
+			ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+			assert.NoError(t, err)
+			r, err := NewReconciler(ReconcilerConfig{
+				Rollout:        ro,
+				Client:         client,
+				Recorder:       record.NewFakeEventRecorder(),
+				ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+				IngressWrapper: ingressWrapper,
+			})
+			assert.NoError(t, err)
+
+			assert.NotPanics(t, func() { assert.NoError(t, test.run(r)) })
+			assert.Len(t, client.Actions(), 1)
+		})
+	}
+}
+
 func TestSetMirrorRoute(t *testing.T) {
 	ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
 	i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 10, ro.Name, false)

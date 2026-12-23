@@ -419,6 +419,9 @@ func getDesiredAnnotations(current *ingressutil.Ingress, r *v1alpha1.Rollout, po
 
 func getDesiredHeaderAnnotations(current *ingressutil.Ingress, r *v1alpha1.Rollout, port int32, headerRoute *v1alpha1.SetHeaderRoute) (map[string]string, error) {
 	desired := current.DeepCopy().GetAnnotations()
+	if desired == nil {
+		desired = make(map[string]string)
+	}
 	actionKey := ingressutil.ALBHeaderBasedActionAnnotationKey(r, headerRoute.Name)
 	conditionKey := ingressutil.ALBHeaderBasedConditionAnnotationKey(r, headerRoute.Name)
 	add := headerRoute.Match != nil
@@ -579,6 +582,9 @@ func (r *Reconciler) RemoveManagedRoutesPerIngress(ingresses []string) error {
 		}
 
 		desiredAnnotations := ingress.DeepCopy().GetAnnotations()
+		if desiredAnnotations == nil {
+			desiredAnnotations = make(map[string]string)
+		}
 		var actionKeys []string
 		for _, managedRoute := range rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes {
 			actionKey := ingressutil.ALBHeaderBasedActionAnnotationKey(rollout, managedRoute.Name)
