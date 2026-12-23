@@ -263,6 +263,8 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 		}
 		c.newRollout = updatedRollout.DeepCopy()
 		c.rollout = updatedRollout
+		// A new ReplicaSet was recorded as progress, so a later stuck period starts a new backoff.
+		c.resetStuckRequeueBackoff()
 		if err := c.refResolver.Resolve(c.rollout); err != nil {
 			return nil, err
 		}
