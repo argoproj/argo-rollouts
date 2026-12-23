@@ -2279,6 +2279,137 @@ func TestRemoveManagedRoutesMultiIngress(t *testing.T) {
 	assert.Len(t, client.Actions(), 4)
 }
 
+// headerRoutePatch is what a patch that adds the header route "Agent: Chrome" contains.
+var headerRoutePatch = []string{
+	`"alb.ingress.kubernetes.io/actions.header-route":`,
+	`"alb.ingress.kubernetes.io/conditions.header-route":`,
+	`\"httpHeaderName\":\"Agent\",\"values\":[\"Chrome\"]`,
+}
+
+// TestUnchangedIngressDoesNotStopMultiIngress verifies that an ingress which needs no change
+// does not keep the ingresses after it in the list from being patched.
+func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
+	setWeight := func(r *Reconciler) error { return r.SetWeight(10) }
+	setHeaderRoute := func(r *Reconciler) error {
+		return r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+			Name: "header-route",
+			Match: []v1alpha1.HeaderRoutingMatch{{
+				HeaderName:  "Agent",
+				HeaderValue: &v1alpha1.StringMatch{Exact: "Chrome"},
+			}},
+		})
+	}
+	removeManagedRoutes := func(r *Reconciler) error { return r.RemoveManagedRoutes() }
+
+	tests := []struct {
+		name string
+		// prepare runs with only prepareIngress in the list, so that the first ingress needs no change afterwards
+		prepare        func(r *Reconciler) error
+		prepareIngress string
+		run            func(r *Reconciler) error
+		// noAnnotations removes the annotations of the second ingress, as with only spec.ingressClassName
+		noAnnotations bool
+		wantInPatch   []string
+	}{
+		{"SetWeight", setWeight, "ingress", setWeight, false, nil},
+		{"SetHeaderRoute", setHeaderRoute, "ingress", setHeaderRoute, false, headerRoutePatch},
+		{"SetHeaderRoute without annotations", setHeaderRoute, "ingress", setHeaderRoute, true, headerRoutePatch},
+		{"RemoveManagedRoutes", setHeaderRoute, "multi-ingress", removeManagedRoutes, false, nil},
+		{"RemoveManagedRoutes without annotations", removeManagedRoutes, "ingress", removeManagedRoutes, true, nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ro := fakeRolloutWithMultiIngress(STABLE_SVC, CANARY_SVC, nil, []string{test.prepareIngress}, 443)
+			ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "header-route"}}
+			i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			mi := ingress("multi-ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			if test.noAnnotations {
+				mi.Annotations = nil
+			}
+			client := fake.NewSimpleClientset(i, mi)
+			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+			indexer := k8sI.Networking().V1().Ingresses().Informer().GetIndexer()
+			indexer.Add(i)
+			indexer.Add(mi)
+			ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+			assert.NoError(t, err)
+			r, err := NewReconciler(ReconcilerConfig{
+				Rollout:        ro,
+				Client:         client,
+				Recorder:       record.NewFakeEventRecorder(),
+				ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+				IngressWrapper: ingressWrapper,
+			})
+			assert.NoError(t, err)
+
+			assert.NoError(t, test.prepare(r))
+			prepared, err := client.NetworkingV1().Ingresses(ro.Namespace).Get(context.TODO(), test.prepareIngress, metav1.GetOptions{})
+			assert.NoError(t, err)
+			indexer.Update(prepared)
+			client.ClearActions()
+
+			ro.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses = []string{"ingress", "multi-ingress"}
+			assert.NoError(t, test.run(r))
+			if assert.Len(t, client.Actions(), 1) {
+				patch := client.Actions()[0].(k8stesting.PatchAction)
+				assert.Equal(t, "multi-ingress", patch.GetName())
+				for _, want := range test.wantInPatch {
+					assert.Contains(t, string(patch.GetPatch()), want)
+				}
+			}
+		})
+	}
+}
+
+// TestHeaderRouteIngressWithoutAnnotations verifies that header routing works for an ingress that has no
+// annotations yet, for example one that only sets spec.ingressClassName.
+func TestHeaderRouteIngressWithoutAnnotations(t *testing.T) {
+	tests := []struct {
+		name        string
+		run         func(r *Reconciler) error
+		wantInPatch []string
+	}{
+		{"SetHeaderRoute", func(r *Reconciler) error {
+			return r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
+				Name: "header-route",
+				Match: []v1alpha1.HeaderRoutingMatch{{
+					HeaderName:  "Agent",
+					HeaderValue: &v1alpha1.StringMatch{Exact: "Chrome"},
+				}},
+			})
+		}, headerRoutePatch},
+		{"RemoveManagedRoutes", func(r *Reconciler) error { return r.RemoveManagedRoutes() }, nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
+			ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "header-route"}}
+			i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			i.Annotations = nil
+			client := fake.NewSimpleClientset(i)
+			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
+			k8sI.Networking().V1().Ingresses().Informer().GetIndexer().Add(i)
+			ingressWrapper, err := ingressutil.NewIngressWrapper(ingressutil.IngressModeNetworking, client, k8sI)
+			assert.NoError(t, err)
+			r, err := NewReconciler(ReconcilerConfig{
+				Rollout:        ro,
+				Client:         client,
+				Recorder:       record.NewFakeEventRecorder(),
+				ControllerKind: schema.GroupVersionKind{Group: "foo", Version: "v1", Kind: "Bar"},
+				IngressWrapper: ingressWrapper,
+			})
+			assert.NoError(t, err)
+
+			assert.NotPanics(t, func() { assert.NoError(t, test.run(r)) })
+			if assert.Len(t, client.Actions(), 1) {
+				for _, want := range test.wantInPatch {
+					assert.Contains(t, string(client.Actions()[0].(k8stesting.PatchAction).GetPatch()), want)
+				}
+			}
+		})
+	}
+}
+
 func TestSetMirrorRoute(t *testing.T) {
 	ro := fakeRollout(STABLE_SVC, CANARY_SVC, nil, "ingress", 443)
 	i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 10, ro.Name, false)
