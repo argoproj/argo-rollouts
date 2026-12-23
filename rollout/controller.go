@@ -52,6 +52,7 @@ import (
 	ingressutil "github.com/argoproj/argo-rollouts/utils/ingress"
 	istioutil "github.com/argoproj/argo-rollouts/utils/istio"
 	logutil "github.com/argoproj/argo-rollouts/utils/log"
+	"github.com/argoproj/argo-rollouts/utils/queue"
 	"github.com/argoproj/argo-rollouts/utils/record"
 	replicasetutil "github.com/argoproj/argo-rollouts/utils/replicaset"
 	resourceversionutil "github.com/argoproj/argo-rollouts/utils/resourceversion"
@@ -166,6 +167,12 @@ type reconcilerBase struct {
 	enqueueRolloutAfter         func(obj any, duration time.Duration)                                          //nolint:structcheck
 	newTrafficRoutingReconciler func(roCtx *rolloutContext) ([]trafficrouting.TrafficRoutingReconciler, error) //nolint:structcheck
 
+	// stuckRequeueLimiter tracks, per rollout key, how many consecutive times the rollout has been
+	// requeued by requeueStuckRollout for an immediate progress check. It is deliberately separate
+	// from the workqueue's rate limiter: the generic worker calls Forget on every successful sync,
+	// which resets the workqueue backoff to its 1ms base each cycle and lets a stuck rollout hot-loop.
+	stuckRequeueLimiter workqueue.RateLimiter
+
 	// recorder is an event recorder for recording Event resources to the Kubernetes API.
 	recorder                    record.EventRecorder
 	resyncPeriod                time.Duration
@@ -225,6 +232,7 @@ func NewController(cfg ControllerConfig) *Controller {
 		resyncPeriod:                  cfg.ResyncPeriod,
 		podRestarter:                  podRestarter,
 		refResolver:                   cfg.RefResolver,
+		stuckRequeueLimiter:           queue.DefaultArgoRolloutsRateLimiter(),
 		ephemeralMetadataThreads:      cfg.EphemeralMetadataThreads,
 		ephemeralMetadataPodRetries:   cfg.EphemeralMetadataPodRetries,
 		metricsServer:                 cfg.MetricsServer,
@@ -296,6 +304,11 @@ func NewController(cfg ControllerConfig) *Controller {
 			controller.enqueueRollout(new)
 		},
 		DeleteFunc: func(obj any) {
+			// Drop any stuck-requeue backoff state for the deleted rollout. The key function also
+			// handles DeletedFinalStateUnknown tombstones.
+			if key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj); err == nil && controller.stuckRequeueLimiter != nil {
+				controller.stuckRequeueLimiter.Forget(key)
+			}
 			if ro := unstructuredutil.ObjectToRollout(obj); ro != nil {
 				logCtx := logutil.WithRollout(ro)
 				logCtx.Info("rollout enqueue due to delete event")
@@ -419,6 +432,9 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 	rollout, err := c.rolloutsLister.Rollouts(namespace).Get(name)
 	if k8serrors.IsNotFound(err) {
 		c.rolloutVersionTracker.Forget(key)
+		if c.stuckRequeueLimiter != nil {
+			c.stuckRequeueLimiter.Forget(key)
+		}
 		return nil
 	}
 	if err != nil {
@@ -439,6 +455,9 @@ func (c *Controller) syncHandler(ctx context.Context, key string) error {
 
 	if r.ObjectMeta.DeletionTimestamp != nil {
 		logCtx.Info("No reconciliation as rollout marked for deletion")
+		if c.stuckRequeueLimiter != nil {
+			c.stuckRequeueLimiter.Forget(key)
+		}
 		return nil
 	}
 

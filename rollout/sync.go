@@ -263,6 +263,8 @@ func (c *rolloutContext) createDesiredReplicaSet() (*appsv1.ReplicaSet, error) {
 		}
 		c.newRollout = updatedRollout.DeepCopy()
 		c.rollout = updatedRollout
+		// A new ReplicaSet was recorded as progress, so a later stuck period starts a new backoff.
+		c.resetStuckRequeueBackoff()
 		if err := c.refResolver.Resolve(c.rollout); err != nil {
 			return nil, err
 		}
@@ -1119,6 +1121,12 @@ func (c *rolloutContext) persistRolloutStatus(newStatus *v1alpha1.RolloutStatus)
 		return err
 	}
 
+	// Progress was persisted: a later stuck requeue starts a new backoff sequence instead of
+	// inheriting the delay from a previous stuck period.
+	if progressingConditionUpdated(&prevStatus, newStatus) {
+		c.resetStuckRequeueBackoff()
+	}
+
 	c.sendStateChangeEvents(&prevStatus, newStatus)
 	// Emit spec warnings only on the reconcile that persists a new observedGeneration, so they are emitted once per spec change
 	if prevStatus.ObservedGeneration != newStatus.ObservedGeneration {
@@ -1151,6 +1159,29 @@ func (c *rolloutContext) sendStateChangeEvents(prevStatus, newStatus *v1alpha1.R
 // used for unit testing
 var nowFn = func() time.Time { return time.Now() }
 
+func (c *rolloutContext) stuckRequeueKey() string {
+	return c.rollout.Namespace + "/" + c.rollout.Name
+}
+
+// resetStuckRequeueBackoff clears the immediate-progress-check backoff once the rollout is no longer
+// in the "deadline reached, re-check now" state.
+func (c *rolloutContext) resetStuckRequeueBackoff() {
+	if c.stuckRequeueLimiter != nil {
+		c.stuckRequeueLimiter.Forget(c.stuckRequeueKey())
+	}
+}
+
+// progressingConditionUpdated returns true if the Progressing condition's LastUpdateTime moved
+// between the previous and the new status, i.e. the rollout recorded progress.
+func progressingConditionUpdated(prevStatus, newStatus *v1alpha1.RolloutStatus) bool {
+	newCond := conditions.GetRolloutCondition(*newStatus, v1alpha1.RolloutProgressing)
+	if newCond == nil {
+		return false
+	}
+	prevCond := conditions.GetRolloutCondition(*prevStatus, v1alpha1.RolloutProgressing)
+	return prevCond == nil || !prevCond.LastUpdateTime.Equal(&newCond.LastUpdateTime)
+}
+
 // requeueStuckRollout checks whether the provided rollout needs to be synced for a progress
 // check. It returns the time after the rollout will be requeued for the progress check, 0 if it
 // will be requeued now, or -1 if it does not need to be requeued.
@@ -1158,11 +1189,13 @@ func (c *rolloutContext) requeueStuckRollout(newStatus v1alpha1.RolloutStatus) t
 	currentCond := conditions.GetRolloutCondition(c.rollout.Status, v1alpha1.RolloutProgressing)
 	// Can't estimate progress if there is no deadline in the spec or progressing condition in the current status.
 	if currentCond == nil {
+		c.resetStuckRequeueBackoff()
 		return time.Duration(-1)
 	}
 	// No need to estimate progress if the rollout is complete or already timed out.
 	isPaused := len(c.rollout.Status.PauseConditions) > 0 || c.rollout.Spec.Paused
 	if conditions.RolloutHealthy(c.rollout, &newStatus) || currentCond.Reason == conditions.TimedOutReason || isPaused || c.rollout.Status.Abort || isIndefiniteStep(c.rollout) {
+		c.resetStuckRequeueBackoff()
 		return time.Duration(-1)
 	}
 	// If there is no sign of progress at this point then there is a high chance that the
@@ -1185,12 +1218,25 @@ func (c *rolloutContext) requeueStuckRollout(newStatus v1alpha1.RolloutStatus) t
 	// If the remaining time is less than a second, then requeue the deployment immediately.
 	// Make it ratelimited so we stay on the safe side, eventually the Deployment should
 	// transition either to a Complete or to a TimedOut condition.
+	//
+	// The immediate requeue backs off exponentially per rollout (1ms doubling up to 10s). A rollout
+	// that stays in this state (e.g. the deadline has passed but the timeout is being held back)
+	// would otherwise be re-synced roughly every millisecond, because the workqueue's own backoff
+	// is reset by Forget after every successful sync.
 	if after < time.Second {
 		logCtx := logutil.WithRollout(c.rollout)
-		logCtx.Info("rollout enqueue due to stuck event")
-		c.enqueueRollout(c.rollout)
+		if c.stuckRequeueLimiter == nil {
+			logCtx.Info("rollout enqueue due to stuck event")
+			c.enqueueRollout(c.rollout)
+			return time.Duration(0)
+		}
+		key := c.stuckRequeueKey()
+		delay := c.stuckRequeueLimiter.When(key)
+		logCtx.Infof("rollout enqueue due to stuck event in %v (attempt %d)", delay, c.stuckRequeueLimiter.NumRequeues(key))
+		c.enqueueRolloutAfter(c.rollout, delay)
 		return time.Duration(0)
 	}
+	c.resetStuckRequeueBackoff()
 	logCtx := logutil.WithRollout(c.rollout)
 	logCtx.Infof("Queueing up rollout for a progress after %ds", int(after.Seconds()))
 	// Add a second to avoid milliseconds skew in AddAfter.

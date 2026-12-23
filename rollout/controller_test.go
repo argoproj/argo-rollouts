@@ -2880,3 +2880,86 @@ func TestDuplicateEphemeralMetadataWarningEvent(t *testing.T) {
 		})
 	}
 }
+
+// TestRequeueStuckRolloutBackoff verifies that a rollout stuck past its progress deadline is requeued
+// with a delay that grows exponentially (1ms doubling to a 10s cap) instead of re-enqueueing every ~1ms forever, and that the
+// backoff resets once the rollout leaves the stuck state.
+func TestRequeueStuckRolloutBackoff(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+	c, _, _ := f.newController(noResyncPeriodFunc)
+
+	r := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(0), intstr.FromInt(1))
+	r.Spec.ProgressDeadlineSeconds = ptr.To[int32](10)
+	r.Status.Conditions = []v1alpha1.RolloutCondition{{
+		Type:           v1alpha1.RolloutProgressing,
+		Reason:         conditions.ReplicaSetUpdatedReason,
+		LastUpdateTime: metav1.Time{Time: timeutil.MetaNow().Add(-time.Minute)},
+	}}
+
+	saved := r.DeepCopy()
+	f.client.PrependReactor("*", "rollouts", func(action core.Action) (bool, runtime.Object, error) {
+		return true, saved.DeepCopy(), nil
+	})
+	var delays []time.Duration
+	c.enqueueRolloutAfter = func(obj any, d time.Duration) { delays = append(delays, d) }
+	roCtx, err := c.newRolloutContext(r)
+	assert.NoError(t, err)
+
+	for i := 0; i < 20; i++ {
+		assert.Equal(t, time.Duration(0), roCtx.requeueStuckRollout(r.Status))
+	}
+	assert.Len(t, delays, 20)
+	assert.Equal(t, time.Millisecond, delays[0])
+	for i := 1; i < len(delays); i++ {
+		assert.Equal(t, min(2*delays[i-1], 10*time.Second), delays[i], "delay %d", i)
+	}
+	assert.Equal(t, 10*time.Second, delays[len(delays)-1])
+
+	// Leaving the stuck state (paused here) resets the backoff.
+	roCtx.rollout.Spec.Paused = true
+	assert.Equal(t, time.Duration(-1), roCtx.requeueStuckRollout(r.Status))
+	roCtx.rollout.Spec.Paused = false
+
+	delays = nil
+	assert.Equal(t, time.Duration(0), roCtx.requeueStuckRollout(r.Status))
+	assert.Equal(t, []time.Duration{time.Millisecond}, delays)
+}
+
+// TestStuckRequeueBackoffClearedForDeletingRollout verifies that the stuck-requeue backoff state is
+// dropped when a rollout marked for deletion is synced.
+func TestStuckRequeueBackoffClearedForDeletingRollout(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+
+	r := newRollout("foo", 1, nil, nil)
+	now := metav1.Now()
+	r.DeletionTimestamp = &now
+	f.rolloutLister = append(f.rolloutLister, r)
+	f.objects = append(f.objects, r)
+
+	c, i, k8sI := f.newController(noResyncPeriodFunc)
+	key := getKey(r, t)
+	c.stuckRequeueLimiter.When(key)
+	c.stuckRequeueLimiter.When(key)
+	assert.Equal(t, 2, c.stuckRequeueLimiter.NumRequeues(key))
+
+	f.runController(key, true, false, c, i, k8sI)
+	assert.Equal(t, 0, c.stuckRequeueLimiter.NumRequeues(key))
+}
+
+func TestProgressingConditionUpdated(t *testing.T) {
+	t0 := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	t1 := metav1.NewTime(t0.Add(30 * time.Second))
+	status := func(ts *metav1.Time) *v1alpha1.RolloutStatus {
+		s := &v1alpha1.RolloutStatus{}
+		if ts != nil {
+			s.Conditions = []v1alpha1.RolloutCondition{{Type: v1alpha1.RolloutProgressing, LastUpdateTime: *ts}}
+		}
+		return s
+	}
+	assert.False(t, progressingConditionUpdated(status(nil), status(nil)))
+	assert.False(t, progressingConditionUpdated(status(&t0), status(&t0)))
+	assert.True(t, progressingConditionUpdated(status(nil), status(&t0)))
+	assert.True(t, progressingConditionUpdated(status(&t0), status(&t1)))
+}
