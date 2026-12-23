@@ -2880,3 +2880,48 @@ func TestDuplicateEphemeralMetadataWarningEvent(t *testing.T) {
 		})
 	}
 }
+
+// TestRequeueStuckRolloutBackoff// exponentially (1ms doubling to a 10s cap) instead of re-enqueueing every ~1ms forever, and that the
+// backoff resets once the rollout leaves the stuck state.
+func TestRequeueStuckRolloutBackoff(t *testing.T) {
+	f := newFixture(t)
+	defer f.Close()
+	c, _, _ := f.newController(noResyncPeriodFunc)
+
+	r := newCanaryRollout("foo", 1, nil, nil, nil, intstr.FromInt(0), intstr.FromInt(1))
+	r.Spec.ProgressDeadlineSeconds = ptr.To[int32](10)
+	r.Status.Conditions = []v1alpha1.RolloutCondition{{
+		Type:           v1alpha1.RolloutProgressing,
+		Reason:         conditions.ReplicaSetUpdatedReason,
+		LastUpdateTime: metav1.Time{Time: timeutil.MetaNow().Add(-time.Minute)},
+	}}
+
+	saved := r.DeepCopy()
+	f.client.PrependReactor("*", "rollouts", func(action core.Action) (bool, runtime.Object, error) {
+		return true, saved.DeepCopy(), nil
+	})
+	var delays []time.Duration
+	c.enqueueRolloutAfter = func(obj any, d time.Duration) { delays = append(delays, d) }
+	roCtx, err := c.newRolloutContext(r)
+	assert.NoError(t, err)
+
+	for i := 0; i < 20; i++ {
+		assert.Equal(t, time.Duration(0), roCtx.requeueStuckRollout(r.Status))
+	}
+	assert.Len(t, delays, 20)
+	assert.Equal(t, time.Millisecond, delays[0])
+	assert.Equal(t, 2*time.Millisecond, delays[1])
+	for i := 1; i < len(delays); i++ {
+		assert.GreaterOrEqual(t, delays[i], delays[i-1])
+	}
+	assert.Equal(t, 10*time.Second, delays[len(delays)-1])
+
+	// Leaving the stuck state (paused here) resets the backoff.
+	roCtx.rollout.Spec.Paused = true
+	assert.Equal(t, time.Duration(-1), roCtx.requeueStuckRollout(r.Status))
+	roCtx.rollout.Spec.Paused = false
+
+	delays = nil
+	assert.Equal(t, time.Duration(0), roCtx.requeueStuckRollout(r.Status))
+	assert.Equal(t, []time.Duration{time.Millisecond}, delays)
+}
