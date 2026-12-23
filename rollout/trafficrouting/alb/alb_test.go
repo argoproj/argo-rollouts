@@ -2279,6 +2279,13 @@ func TestRemoveManagedRoutesMultiIngress(t *testing.T) {
 	assert.Len(t, client.Actions(), 4)
 }
 
+// headerRoutePatch is what a patch that adds the header route "Agent: Chrome" contains.
+var headerRoutePatch = []string{
+	`"alb.ingress.kubernetes.io/actions.header-route":`,
+	`"alb.ingress.kubernetes.io/conditions.header-route":`,
+	`\"httpHeaderName\":\"Agent\",\"values\":[\"Chrome\"]`,
+}
+
 // TestUnchangedIngressDoesNotStopMultiIngress verifies that an ingress which needs no change
 // does not keep the ingresses after it in the list from being patched.
 func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
@@ -2288,7 +2295,7 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 			Name: "header-route",
 			Match: []v1alpha1.HeaderRoutingMatch{{
 				HeaderName:  "Agent",
-				HeaderValue: &v1alpha1.StringMatch{Prefix: "Chrome"},
+				HeaderValue: &v1alpha1.StringMatch{Exact: "Chrome"},
 			}},
 		})
 	}
@@ -2300,10 +2307,15 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 		prepare        func(r *Reconciler) error
 		prepareIngress string
 		run            func(r *Reconciler) error
+		// noAnnotations removes the annotations of the second ingress, as with only spec.ingressClassName
+		noAnnotations bool
+		wantInPatch   []string
 	}{
-		{"SetWeight", setWeight, "ingress", setWeight},
-		{"SetHeaderRoute", setHeaderRoute, "ingress", setHeaderRoute},
-		{"RemoveManagedRoutes", setHeaderRoute, "multi-ingress", removeManagedRoutes},
+		{"SetWeight", setWeight, "ingress", setWeight, false, nil},
+		{"SetHeaderRoute", setHeaderRoute, "ingress", setHeaderRoute, false, headerRoutePatch},
+		{"SetHeaderRoute without annotations", setHeaderRoute, "ingress", setHeaderRoute, true, headerRoutePatch},
+		{"RemoveManagedRoutes", setHeaderRoute, "multi-ingress", removeManagedRoutes, false, nil},
+		{"RemoveManagedRoutes without annotations", removeManagedRoutes, "ingress", removeManagedRoutes, true, nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -2311,6 +2323,9 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 			ro.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{{Name: "header-route"}}
 			i := ingress("ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
 			mi := ingress("multi-ingress", STABLE_SVC, CANARY_SVC, STABLE_SVC, 443, 0, ro.Name, false)
+			if test.noAnnotations {
+				mi.Annotations = nil
+			}
 			client := fake.NewSimpleClientset(i, mi)
 			k8sI := kubeinformers.NewSharedInformerFactory(client, 0)
 			indexer := k8sI.Networking().V1().Ingresses().Informer().GetIndexer()
@@ -2336,7 +2351,11 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 			ro.Spec.Strategy.Canary.TrafficRouting.ALB.Ingresses = []string{"ingress", "multi-ingress"}
 			assert.NoError(t, test.run(r))
 			if assert.Len(t, client.Actions(), 1) {
-				assert.Equal(t, "multi-ingress", client.Actions()[0].(k8stesting.PatchAction).GetName())
+				patch := client.Actions()[0].(k8stesting.PatchAction)
+				assert.Equal(t, "multi-ingress", patch.GetName())
+				for _, want := range test.wantInPatch {
+					assert.Contains(t, string(patch.GetPatch()), want)
+				}
 			}
 		})
 	}
@@ -2346,19 +2365,20 @@ func TestUnchangedIngressDoesNotStopMultiIngress(t *testing.T) {
 // annotations yet, for example one that only sets spec.ingressClassName.
 func TestHeaderRouteIngressWithoutAnnotations(t *testing.T) {
 	tests := []struct {
-		name string
-		run  func(r *Reconciler) error
+		name        string
+		run         func(r *Reconciler) error
+		wantInPatch []string
 	}{
 		{"SetHeaderRoute", func(r *Reconciler) error {
 			return r.SetHeaderRoute(&v1alpha1.SetHeaderRoute{
 				Name: "header-route",
 				Match: []v1alpha1.HeaderRoutingMatch{{
 					HeaderName:  "Agent",
-					HeaderValue: &v1alpha1.StringMatch{Prefix: "Chrome"},
+					HeaderValue: &v1alpha1.StringMatch{Exact: "Chrome"},
 				}},
 			})
-		}},
-		{"RemoveManagedRoutes", func(r *Reconciler) error { return r.RemoveManagedRoutes() }},
+		}, headerRoutePatch},
+		{"RemoveManagedRoutes", func(r *Reconciler) error { return r.RemoveManagedRoutes() }, nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -2381,7 +2401,11 @@ func TestHeaderRouteIngressWithoutAnnotations(t *testing.T) {
 			assert.NoError(t, err)
 
 			assert.NotPanics(t, func() { assert.NoError(t, test.run(r)) })
-			assert.Len(t, client.Actions(), 1)
+			if assert.Len(t, client.Actions(), 1) {
+				for _, want := range test.wantInPatch {
+					assert.Contains(t, string(client.Actions()[0].(k8stesting.PatchAction).GetPatch()), want)
+				}
+			}
 		})
 	}
 }
