@@ -623,6 +623,255 @@ func TestProcessInvalidResponse(t *testing.T) {
 
 }
 
+func TestProcessEmptyVectorResponse(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	response := model.Vector{}
+
+	t.Run("success condition len zero", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "len(result) == 0",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, status)
+		assert.Equal(t, "[]", value)
+	})
+
+	t.Run("failure condition len zero", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			FailureCondition: "len(result) == 0",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, status)
+		assert.Equal(t, "[]", value)
+	})
+
+	t.Run("unguarded index returns error", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "result[0] < 10",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.ErrorContains(t, err, "metric result is nil or empty")
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, status)
+		assert.Equal(t, "[]", value)
+	})
+}
+
+func TestProcessVectorWithNilSamples(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+
+	t.Run("all nil entries", func(t *testing.T) {
+		response := model.Vector{nil}
+		metric := v1alpha1.Metric{
+			SuccessCondition: "len(result) == 0",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, status)
+		assert.Equal(t, "[]", value)
+	})
+
+	t.Run("mixed nil and valid entries", func(t *testing.T) {
+		response := model.Vector{
+			nil,
+			{
+				Value:     model.SampleValue(10),
+				Timestamp: model.Time(0),
+			},
+		}
+		metric := v1alpha1.Metric{
+			SuccessCondition: "len(result) == 1 && result[0] == 10",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, status)
+		assert.Equal(t, "[10]", value)
+	})
+}
+
+func TestProcessVectorWithNaN(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	nanAndTen := model.Vector{
+		{
+			Value:     model.SampleValue(math.NaN()),
+			Timestamp: model.Time(0),
+		},
+		{
+			Value:     model.SampleValue(10),
+			Timestamp: model.Time(0),
+		},
+	}
+
+	t.Run("all NaN succeeds", func(t *testing.T) {
+		response := model.Vector{
+			{
+				Value:     model.SampleValue(math.NaN()),
+				Timestamp: model.Time(0),
+			},
+		}
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {isNaN(#)})",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, status)
+		assert.Equal(t, "[NaN]", value)
+	})
+
+	t.Run("any NaN fails", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			FailureCondition: "any(result, {isNaN(#)})",
+		}
+
+		value, status, err := p.processResponse(metric, nanAndTen)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, status)
+		assert.Equal(t, "[NaN,10]", value)
+	})
+
+	t.Run("all non-NaN fails without failure condition", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {!isNaN(#) && # >= 10})",
+		}
+
+		value, status, err := p.processResponse(metric, nanAndTen)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, status)
+		assert.Equal(t, "[NaN,10]", value)
+	})
+
+	t.Run("inconclusive when both conditions are false", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {!isNaN(#) && # >= 10})",
+			FailureCondition: "all(result, {isNaN(#)})",
+		}
+
+		value, status, err := p.processResponse(metric, nanAndTen)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseInconclusive, status)
+		assert.Equal(t, "[NaN,10]", value)
+	})
+}
+
+func TestProcessVectorWithInf(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	response := model.Vector{
+		{
+			Value:     model.SampleValue(math.Inf(1)),
+			Timestamp: model.Time(0),
+		},
+		{
+			Value:     model.SampleValue(math.Inf(-1)),
+			Timestamp: model.Time(0),
+		},
+	}
+
+	t.Run("all inf succeeds", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {isInf(#)})",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, status)
+		assert.Equal(t, "[+Inf,-Inf]", value)
+	})
+
+	t.Run("any inf fails", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			FailureCondition: "any(result, {isInf(#)})",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, status)
+		assert.Equal(t, "[+Inf,-Inf]", value)
+	})
+}
+
+func TestProcessMultiElementVectorEdgeCases(t *testing.T) {
+	logCtx := log.WithField("test", "test")
+	p := Provider{
+		logCtx: *logCtx,
+	}
+	response := model.Vector{
+		{
+			Value:     model.SampleValue(10),
+			Timestamp: model.Time(0),
+		},
+		{
+			Value:     model.SampleValue(20),
+			Timestamp: model.Time(0),
+		},
+	}
+
+	t.Run("all fails when later element violates condition", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {# < 15})",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, status)
+		assert.Equal(t, "[10,20]", value)
+	})
+
+	t.Run("inconclusive when both conditions are false", func(t *testing.T) {
+		metric := v1alpha1.Metric{
+			SuccessCondition: "all(result, {# < 15})",
+			FailureCondition: "all(result, {# > 15})",
+		}
+
+		value, status, err := p.processResponse(metric, response)
+		assert.Nil(t, err)
+		assert.Equal(t, v1alpha1.AnalysisPhaseInconclusive, status)
+		assert.Equal(t, "[10,20]", value)
+	})
+}
+
+func TestRunWithEmptyVectorEvaluationError(t *testing.T) {
+	e := log.WithField("", "")
+	mock := &mockAPI{
+		value: model.Vector{},
+	}
+	metric := v1alpha1.Metric{
+		Name:             "foo",
+		SuccessCondition: "result[0] < 10",
+		Provider: v1alpha1.MetricProvider{
+			Prometheus: &v1alpha1.PrometheusMetric{
+				Query: "test",
+			},
+		},
+	}
+	p, err := NewPrometheusProvider(mock, *e, metric)
+	assert.NoError(t, err)
+	measurement := p.Run(newAnalysisRun(), metric)
+	assert.NotNil(t, measurement.StartedAt)
+	assert.NotNil(t, measurement.FinishedAt)
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, measurement.Phase)
+	assert.Equal(t, "", measurement.Value)
+	assert.Contains(t, measurement.Message, "metric result is nil or empty")
+}
+
 func TestNewPrometheusAPI(t *testing.T) {
 	os.Unsetenv(EnvVarArgoRolloutsPrometheusAddress)
 	address := ":invalid::url"
