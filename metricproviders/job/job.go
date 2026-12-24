@@ -93,10 +93,11 @@ func newJobName(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) string {
 
 	// We are over 63 characters so the metric name needs to be shortened. A hash of the full metric name is
 	// kept so that metrics sharing a long prefix do not end up with the same job, which would make one metric
-	// report the result of another.
+	// report the result of another. The hash goes after the job ID, since the last label of an unshortened name is
+	// only digits, so a shortened name can never equal the unshortened name of another metric.
 	hasher := fnv.New32a()
 	hasher.Write([]byte(metric.Name))
-	suffix := fmt.Sprintf("-%08x.%d", hasher.Sum32(), jobID)
+	suffix := fmt.Sprintf("-%d-%08x", jobID, hasher.Sum32())
 	truncateTo := defaults.Kubernetes_DNS_Limit - len(run.UID) - len(".") - len(suffix)
 	// A dot directly before the hyphen of the suffix would make the name an invalid DNS subdomain
 	prefix := strings.TrimRight(metric.Name[:truncateTo], ".")

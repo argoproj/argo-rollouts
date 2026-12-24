@@ -518,6 +518,26 @@ func TestTruncatedJobNamesAreUniquePerMetric(t *testing.T) {
 	assert.Equal(t, newJobName(run, first), firstMeasurement.Metadata[JobNameKey])
 }
 
+func TestTruncatedJobNameDiffersFromUnchangedNames(t *testing.T) {
+	run := newRunWithJobMetric()
+	run.UID = types.UID("5d610152-d78d-4af9-aa6a-81c227ea422c")
+	long := run.Spec.Metrics[0]
+	long.Name = "smoke-test-checkout-service-us-east-1"
+	longName := newJobName(run, long)
+
+	// Short metric names which imitate how the long name is shortened, with the hash of the long name
+	for _, name := range []string{
+		"smoke-test-chec-b6f630ef",
+		"smoke-test-chec",
+	} {
+		short := *long.DeepCopy()
+		short.Name = name
+		shortName := newJobName(run, short)
+		assert.Equal(t, fmt.Sprintf("%s.%s.1", run.UID, name), shortName)
+		assert.NotEqual(t, longName, shortName)
+	}
+}
+
 func TestTruncatedJobNameIsValid(t *testing.T) {
 	run := newRunWithJobMetric()
 	run.UID = types.UID("5d610152-d78d-4af9-aa6a-81c227ea422c")
