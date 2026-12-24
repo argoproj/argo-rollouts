@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	kubeinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	kubetesting "k8s.io/client-go/testing"
@@ -482,4 +484,55 @@ func TestLongJobName(t *testing.T) {
 	_, err := p.kubeclientset.BatchV1().Jobs(run.Namespace).List(ctx, metav1.ListOptions{})
 	assert.NoError(t, err)
 
+}
+
+func TestTruncatedJobNamesAreUniquePerMetric(t *testing.T) {
+	ctx := context.Background()
+	p := newTestJobProvider()
+	run := newRunWithJobMetric()
+	run.UID = types.UID("5d610152-d78d-4af9-aa6a-81c227ea422c")
+
+	// Both names share the prefix which remains after truncation
+	first := run.Spec.Metrics[0]
+	first.Name = "smoke-test-checkout-service-us-east-1"
+	second := *first.DeepCopy()
+	second.Name = "smoke-test-checkout-service-eu-west-1"
+	run.Spec.Metrics = []v1alpha1.Metric{first, second}
+
+	firstMeasurement := p.Run(run, first)
+	secondMeasurement := p.Run(run, second)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, firstMeasurement.Phase)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, secondMeasurement.Phase)
+	assert.NotEqual(t, firstMeasurement.Metadata[JobNameKey], secondMeasurement.Metadata[JobNameKey])
+
+	jobs, err := p.kubeclientset.BatchV1().Jobs(run.Namespace).List(ctx, metav1.ListOptions{})
+	assert.NoError(t, err)
+	assert.Len(t, jobs.Items, 2)
+	metricNames := []string{}
+	for _, job := range jobs.Items {
+		metricNames = append(metricNames, job.Annotations[AnalysisRunMetricAnnotationKey])
+	}
+	assert.ElementsMatch(t, []string{first.Name, second.Name}, metricNames)
+
+	// The name has to be stable, since a repeated create relies on finding the same job
+	assert.Equal(t, newJobName(run, first), firstMeasurement.Metadata[JobNameKey])
+}
+
+func TestTruncatedJobNameIsValid(t *testing.T) {
+	run := newRunWithJobMetric()
+	run.UID = types.UID("5d610152-d78d-4af9-aa6a-81c227ea422c")
+	metric := run.Spec.Metrics[0]
+
+	// Cover a separator at every position where the metric name can be cut
+	for _, separator := range []string{"-", "."} {
+		for i := 1; i < 40; i++ {
+			metric.Name = strings.Repeat("a", i) + separator + strings.Repeat("b", 40-i)
+			for _, count := range []int32{0, 9, 99} {
+				run.Status.MetricResults = []v1alpha1.MetricResult{{Name: metric.Name, Count: count}}
+				name := newJobName(run, metric)
+				assert.LessOrEqual(t, len(name), defaults.Kubernetes_DNS_Limit)
+				assert.Empty(t, validation.IsDNS1123Subdomain(name), name)
+			}
+		}
+	}
 }
