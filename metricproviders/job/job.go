@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -89,10 +91,17 @@ func newJobName(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) string {
 		return jobName
 	}
 
-	//We are over 63 characters so Kubernetes will reject this job name. We need to truncate it to 63 characters.
-	charactersOverLimit := len(jobName) - defaults.Kubernetes_DNS_Limit
-	truncateTo := len(metric.Name) - charactersOverLimit
-	return fmt.Sprintf("%s.%s.%d", run.UID, metric.Name[:truncateTo], jobID)
+	// We are over 63 characters so the metric name needs to be shortened. A hash of the full metric name is
+	// kept so that metrics sharing a long prefix do not end up with the same job, which would make one metric
+	// report the result of another. The hash goes after the job ID, since the last label of an unshortened name is
+	// only digits, so a shortened name can never equal the unshortened name of another metric.
+	hasher := fnv.New32a()
+	hasher.Write([]byte(metric.Name))
+	suffix := fmt.Sprintf("-%d-%08x", jobID, hasher.Sum32())
+	truncateTo := defaults.Kubernetes_DNS_Limit - len(run.UID) - len(".") - len(suffix)
+	// A dot directly before the hyphen of the suffix would make the name an invalid DNS subdomain
+	prefix := strings.TrimRight(metric.Name[:truncateTo], ".")
+	return fmt.Sprintf("%s.%s%s", run.UID, prefix, suffix)
 }
 
 // getJobIDSuffix returns a numeric id which will be used as part of the job name. This is equal
@@ -188,6 +197,13 @@ func (p *JobProvider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1a
 			// NOTE: we don't bother to check for semantic equality. UID is good enough
 			p.logCtx.Errorf("job create (uid check) %s failed: %v", job.Name, createErr)
 			return metricutil.MarkMeasurementError(measurement, createErr)
+		}
+		if jobMetric, ok := existingJob.Annotations[AnalysisRunMetricAnnotationKey]; ok && jobMetric != metric.Name {
+			// The hashes of two shortened metric names can collide. Never report the result of another metric. The
+			// error increments the job ID, so the next attempt uses a different name.
+			err := fmt.Errorf("job %s already exists for metric '%s'", job.Name, jobMetric)
+			p.logCtx.Errorf("job create (metric check) failed: %v", err)
+			return metricutil.MarkMeasurementError(measurement, err)
 		}
 		p.logCtx.Infof("duplicate job create detected %s", job.Name)
 		createdJob = existingJob
