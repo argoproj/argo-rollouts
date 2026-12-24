@@ -198,6 +198,13 @@ func (p *JobProvider) Run(run *v1alpha1.AnalysisRun, metric v1alpha1.Metric) v1a
 			p.logCtx.Errorf("job create (uid check) %s failed: %v", job.Name, createErr)
 			return metricutil.MarkMeasurementError(measurement, createErr)
 		}
+		if jobMetric, ok := existingJob.Annotations[AnalysisRunMetricAnnotationKey]; ok && jobMetric != metric.Name {
+			// The hashes of two shortened metric names can collide. Never report the result of another metric. The
+			// error increments the job ID, so the next attempt uses a different name.
+			err := fmt.Errorf("job %s already exists for metric '%s'", job.Name, jobMetric)
+			p.logCtx.Errorf("job create (metric check) failed: %v", err)
+			return metricutil.MarkMeasurementError(measurement, err)
+		}
 		p.logCtx.Infof("duplicate job create detected %s", job.Name)
 		createdJob = existingJob
 	}

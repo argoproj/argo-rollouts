@@ -556,3 +556,37 @@ func TestTruncatedJobNameIsValid(t *testing.T) {
 		}
 	}
 }
+
+func TestRunJobNameCollisionBetweenMetrics(t *testing.T) {
+	p := newTestJobProvider()
+	run := newRunWithJobMetric()
+	run.UID = types.UID("5d610152-d78d-4af9-aa6a-81c227ea422c")
+
+	// The FNV-1a hashes and the shortened prefixes of both names are the same
+	first := run.Spec.Metrics[0]
+	first.Name = "smoke-test-checeq6q5cv3l3gjuqys"
+	second := *first.DeepCopy()
+	second.Name = "smoke-test-checy7f6n6r09ouxcen9"
+	run.Spec.Metrics = []v1alpha1.Metric{first, second}
+	assert.Equal(t, newJobName(run, first), newJobName(run, second))
+
+	firstMeasurement := p.Run(run, first)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, firstMeasurement.Phase)
+
+	// The job of the first metric must not be used for the second one
+	secondMeasurement := p.Run(run, second)
+	assert.Equal(t, v1alpha1.AnalysisPhaseError, secondMeasurement.Phase)
+	assert.Contains(t, secondMeasurement.Message, "already exists for metric '"+first.Name+"'")
+	assert.Empty(t, secondMeasurement.Metadata[JobNameKey])
+
+	// Creating the job again for the same metric still finds the existing job
+	repeated := p.Run(run, first)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, repeated.Phase)
+	assert.Equal(t, firstMeasurement.Metadata[JobNameKey], repeated.Metadata[JobNameKey])
+
+	// The next attempt after the error gets a name of its own
+	run.Status.MetricResults = []v1alpha1.MetricResult{{Name: second.Name, Error: 1}}
+	retried := p.Run(run, second)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, retried.Phase)
+	assert.NotEqual(t, firstMeasurement.Metadata[JobNameKey], retried.Metadata[JobNameKey])
+}
