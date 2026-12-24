@@ -885,6 +885,26 @@ Two more per-metric limits control what happens to measurements that are neither
         query: ...
 ```
 
+### Error measurements and `count`
+
+Measurements that end in `Error` behave differently from `Successful`, `Failed`, and `Inconclusive` results:
+
+* `Error` measurements increment `error` and `consecutiveError`, but do not increment `count`.
+* An `Error` measurement resets `consecutiveSuccess` to `0`, so a `consecutiveSuccessLimit` streak has to start over.
+* After an `Error`, the controller retries after `10s` (`DefaultErrorRetryInterval`) instead of waiting for `interval`, until `consecutiveError` exceeds `consecutiveErrorLimit` (default `4`, so the 5th consecutive error stops the metric in `Error`).
+
+For example, with `count: 3`, `consecutiveSuccessLimit: 2`, and the default `consecutiveErrorLimit: 4` and `failureLimit: 0`:
+
+| Measurement | Phase | `count` | `consecutiveError` | `consecutiveSuccess` | Metric status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `Successful` | 1 | 0 | 1 | `Running` |
+| 2 | `Error` | 1 | 1 | 0 | `Running` (retries in `10s`) |
+| 3 | `Error` | 1 | 2 | 0 | `Running` (retries in `10s`) |
+| 4 | `Successful` | 2 | 0 | 1 | `Running` |
+| 5 | `Successful` | 3 | 0 | 2 | `Successful` |
+
+If measurements kept erroring instead of recovering on run 4, `count` would stay at `1` until `consecutiveError` hit `5` and the metric ended in `Error`. Because errors do not count toward `count`, a metric can run more total measurements than its configured `count`.
+
 ## Dry-Run Mode
 
 !!! important
