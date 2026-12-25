@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -833,6 +835,36 @@ func TestRunSuite(t *testing.T) {
 		}
 
 	}
+}
+
+func TestInsecureUsesProxyFromEnvironment(t *testing.T) {
+	const metricURL = "http://metrics.invalid/value"
+
+	// net/http reads the proxy environment variables only once, so the client runs in its own process.
+	if os.Getenv("WEBMETRIC_TEST_CLIENT") == "true" {
+		metric := v1alpha1.Metric{
+			Provider: v1alpha1.MetricProvider{Web: &v1alpha1.WebMetric{URL: metricURL, Insecure: true}},
+		}
+		jsonparser, err := NewWebMetricJsonParser(metric)
+		assert.NoError(t, err)
+		client, err := NewWebMetricHttpClient(metric)
+		assert.NoError(t, err)
+
+		measurement := NewWebMetricProvider(*log.WithField("test", "test"), client, jsonparser).Run(newAnalysisRun(), metric)
+		assert.Equal(t, "42", measurement.Value, measurement.Message)
+		return
+	}
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		assert.Equal(t, metricURL, req.URL.String())
+		io.WriteString(rw, "42")
+	}))
+	defer proxy.Close()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestInsecureUsesProxyFromEnvironment$")
+	cmd.Env = append(os.Environ(), "WEBMETRIC_TEST_CLIENT=true", "HTTP_PROXY="+proxy.URL, "NO_PROXY=")
+	output, err := cmd.CombinedOutput()
+	assert.NoError(t, err, string(output))
 }
 
 func TestNewPromApiErrorWithIncompleteOAuthParams(t *testing.T) {
