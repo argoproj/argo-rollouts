@@ -728,13 +728,81 @@ func TestCompleteExperimentWithNoRequiredAnalysis(t *testing.T) {
 		},
 	}
 
+	// When duration expires while a non-required AnalysisRun is still running,
+	// the controller should terminate the AnalysisRun and wait for it to finish
+	// instead of prematurely marking the Experiment as Successful.
 	f := newFixture(t, e, rs, ar)
 	defer f.Close()
-	patchIndex := f.expectPatchExperimentAction(e)
+	arPatchIdx := f.expectPatchAnalysisRunAction(ar)
 	f.run(getKey(e, t))
-	patchedEx := f.getPatchedExperimentAsObj(patchIndex)
-	//assert.True(t, patchedEx.Spec.Terminate)
-	assert.Equal(t, patchedEx.Status.Phase, v1alpha1.AnalysisPhaseSuccessful)
+	patchedAr := f.getPatchedAnalysisRunAsObj(arPatchIdx)
+	assert.True(t, patchedAr.Spec.Terminate)
+}
+
+func TestCompleteExperimentWithNoRequiredAnalysisAfterRunFinishes(t *testing.T) {
+	testCases := []struct {
+		name          string
+		runPhase      v1alpha1.AnalysisPhase
+		runMessage    string
+		expectedPhase v1alpha1.AnalysisPhase
+	}{
+		{
+			name:          "analysis fails while terminating",
+			runPhase:      v1alpha1.AnalysisPhaseFailed,
+			runMessage:    "metric failed",
+			expectedPhase: v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:          "analysis succeeds after terminating",
+			runPhase:      v1alpha1.AnalysisPhaseSuccessful,
+			runMessage:    "",
+			expectedPhase: v1alpha1.AnalysisPhaseSuccessful,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			templates := generateTemplates("bar")
+			e := newExperiment("foo", templates, "1m")
+			e.Spec.ScaleDownDelaySeconds = ptr.To[int32](0)
+			e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+				{
+					Name:         "success-rate",
+					TemplateName: "success-rate",
+				},
+			}
+			e.Status.Phase = v1alpha1.AnalysisPhaseRunning
+			e.Status.AvailableAt = secondsAgo(61)
+			rs := templateToRS(e, templates[0], 0)
+			rs.Spec.Replicas = new(int32)
+			ar := analysisTemplateToRun("success-rate", e, &v1alpha1.AnalysisTemplateSpec{})
+			ar.Spec.Terminate = true
+			ar.Status = v1alpha1.AnalysisRunStatus{
+				Phase:   tc.runPhase,
+				Message: tc.runMessage,
+			}
+			e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+				Name:   "bar",
+				Status: v1alpha1.TemplateStatusSuccessful,
+			}}
+			e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+				{
+					Name:        e.Spec.Analyses[0].Name,
+					Phase:       v1alpha1.AnalysisPhaseRunning,
+					AnalysisRun: ar.Name,
+				},
+			}
+
+			f := newFixture(t, e, rs, ar)
+			defer f.Close()
+			patchIdx := f.expectPatchExperimentAction(e)
+			f.run(getKey(e, t))
+			patchedEx := f.getPatchedExperimentAsObj(patchIdx)
+			assert.Equal(t, tc.expectedPhase, patchedEx.Status.Phase)
+			assert.Equal(t, tc.runPhase, patchedEx.Status.AnalysisRuns[0].Phase)
+			assert.Equal(t, tc.runMessage, patchedEx.Status.Message)
+		})
+	}
 }
 
 // TestTerminateAnalysisRuns verifies we terminate analysis runs when experiment is terminating

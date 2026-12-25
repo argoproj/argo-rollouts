@@ -455,9 +455,12 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 		return
 	}
 
+	templateStatus, _ := ec.assessTemplates()
+	shouldTerminate := ec.isTerminating || (templateStatus.Completed() && !analysis.RequiredForCompletion)
+
 	if prevStatus.AnalysisRun == "" {
 		// AnalysisRun needs to be created (unless we are terminating)
-		if ec.isTerminating {
+		if shouldTerminate {
 			logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
 			return
 		}
@@ -496,7 +499,7 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 		return
 	}
 
-	if ec.isTerminating {
+	if shouldTerminate {
 		if !run.Status.Phase.Completed() && !run.Spec.Terminate {
 			ec.recorder.Eventf(ec.ex, record.EventOptions{EventReason: "AnalysisRunTerminating"}, "Terminating %s (%s)", analysis.Name, run.Name)
 			analysisRunIf := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace)
@@ -504,7 +507,12 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			if err != nil {
 				newStatus.Phase = v1alpha1.AnalysisPhaseError
 				newStatus.Message = err.Error()
+				return
 			}
+		}
+		if run.Status.Phase != "" {
+			newStatus.Phase = run.Status.Phase
+			newStatus.Message = run.Status.Message
 		}
 		return
 	}
@@ -558,11 +566,11 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
 			ec.log.Infof("Marked AvailableAt: %v", now)
 		}
 		if templateStatus.Completed() {
-			analysisRun := analysesStatus.Completed() || experimentutil.HasRequiredAnalysisRuns(ec.ex)
-			if templateStatus == v1alpha1.AnalysisPhaseSuccessful && analysisRun {
+			if templateStatus == v1alpha1.AnalysisPhaseSuccessful {
 				// If the templates have completed successfully (e.g. it ran without degrading for
-				// the entire duration), and there are required analysis runs or they have completed, then
-				// the status of the Experiment is deferred to the status of the analyses results.
+				// the entire duration), defer the status of the Experiment to the analyses results.
+				// Non-required analysis runs are terminated once templates complete and the
+				// Experiment waits for all analysis runs to reach a completed phase.
 				ec.newStatus.Phase = analysesStatus
 				ec.newStatus.Message = analysesMessage
 			} else {
