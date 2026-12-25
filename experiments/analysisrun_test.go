@@ -741,22 +741,66 @@ func TestCompleteExperimentWithNoRequiredAnalysis(t *testing.T) {
 
 func TestCompleteExperimentWithNoRequiredAnalysisAfterRunFinishes(t *testing.T) {
 	testCases := []struct {
-		name          string
-		runPhase      v1alpha1.AnalysisPhase
-		runMessage    string
-		expectedPhase v1alpha1.AnalysisPhase
+		name            string
+		runPhase        v1alpha1.AnalysisPhase
+		runMessage      string
+		metricResults   []v1alpha1.MetricResult
+		expectedPhase   v1alpha1.AnalysisPhase
+		expectedMessage string
 	}{
 		{
-			name:          "analysis fails while terminating",
-			runPhase:      v1alpha1.AnalysisPhaseFailed,
-			runMessage:    "metric failed",
-			expectedPhase: v1alpha1.AnalysisPhaseFailed,
+			name:            "analysis fails while terminating",
+			runPhase:        v1alpha1.AnalysisPhaseFailed,
+			runMessage:      "metric failed",
+			expectedPhase:   v1alpha1.AnalysisPhaseFailed,
+			expectedMessage: "metric failed",
 		},
 		{
-			name:          "analysis succeeds after terminating",
-			runPhase:      v1alpha1.AnalysisPhaseSuccessful,
-			runMessage:    "",
-			expectedPhase: v1alpha1.AnalysisPhaseSuccessful,
+			name:            "analysis succeeds after terminating",
+			runPhase:        v1alpha1.AnalysisPhaseSuccessful,
+			runMessage:      "",
+			expectedPhase:   v1alpha1.AnalysisPhaseSuccessful,
+			expectedMessage: "",
+		},
+		{
+			name:       "analysis inconclusive solely from terminated in-flight job",
+			runPhase:   v1alpha1.AnalysisPhaseInconclusive,
+			runMessage: `Metric "test-1" assessed Inconclusive due to inconclusive (1) > inconclusiveLimit (0): "Error Message: Metric Terminated"`,
+			metricResults: []v1alpha1.MetricResult{
+				{
+					Name:         "test-1",
+					Phase:        v1alpha1.AnalysisPhaseInconclusive,
+					Count:        2,
+					Successful:   1,
+					Inconclusive: 1,
+					Message:      metricTerminatedMessage,
+					Measurements: []v1alpha1.Measurement{
+						{Phase: v1alpha1.AnalysisPhaseSuccessful},
+						{Phase: v1alpha1.AnalysisPhaseInconclusive, Message: metricTerminatedMessage},
+					},
+				},
+			},
+			expectedPhase:   v1alpha1.AnalysisPhaseSuccessful,
+			expectedMessage: "",
+		},
+		{
+			name:       "analysis genuinely inconclusive before termination",
+			runPhase:   v1alpha1.AnalysisPhaseInconclusive,
+			runMessage: `Metric "test-1" assessed Inconclusive due to inconclusive (1) > inconclusiveLimit (0): "Error Message: ImagePullBackOff"`,
+			metricResults: []v1alpha1.MetricResult{
+				{
+					Name:         "test-1",
+					Phase:        v1alpha1.AnalysisPhaseInconclusive,
+					Count:        1,
+					Inconclusive: 1,
+					Message:      "ImagePullBackOff",
+					Measurements: []v1alpha1.Measurement{
+						{Phase: v1alpha1.AnalysisPhaseInconclusive, Message: "ImagePullBackOff"},
+					},
+				},
+			},
+			expectedPhase:   v1alpha1.AnalysisPhaseInconclusive,
+			expectedMessage: `Metric "test-1" assessed Inconclusive due to inconclusive (1) > inconclusiveLimit (0): "Error Message: ImagePullBackOff"`,
 		},
 	}
 
@@ -775,11 +819,14 @@ func TestCompleteExperimentWithNoRequiredAnalysisAfterRunFinishes(t *testing.T) 
 			e.Status.AvailableAt = secondsAgo(61)
 			rs := templateToRS(e, templates[0], 0)
 			rs.Spec.Replicas = new(int32)
-			ar := analysisTemplateToRun("success-rate", e, &v1alpha1.AnalysisTemplateSpec{})
+			ar := analysisTemplateToRun("success-rate", e, &v1alpha1.AnalysisTemplateSpec{
+				Metrics: []v1alpha1.Metric{{Name: "test-1"}},
+			})
 			ar.Spec.Terminate = true
 			ar.Status = v1alpha1.AnalysisRunStatus{
-				Phase:   tc.runPhase,
-				Message: tc.runMessage,
+				Phase:         tc.runPhase,
+				Message:       tc.runMessage,
+				MetricResults: tc.metricResults,
 			}
 			e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
 				Name:   "bar",
@@ -800,9 +847,89 @@ func TestCompleteExperimentWithNoRequiredAnalysisAfterRunFinishes(t *testing.T) 
 			patchedEx := f.getPatchedExperimentAsObj(patchIdx)
 			assert.Equal(t, tc.expectedPhase, patchedEx.Status.Phase)
 			assert.Equal(t, tc.runPhase, patchedEx.Status.AnalysisRuns[0].Phase)
-			assert.Equal(t, tc.runMessage, patchedEx.Status.Message)
+			assert.Equal(t, tc.expectedMessage, patchedEx.Status.Message)
 		})
 	}
+}
+
+func TestRecoverAndTerminateExistingAnalysisRunAfterDuration(t *testing.T) {
+	templates := generateTemplates("bar")
+	e := newExperiment("foo", templates, "1m")
+	e.Spec.ScaleDownDelaySeconds = ptr.To[int32](0)
+	e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+		{
+			Name:         "success-rate",
+			TemplateName: "success-rate",
+		},
+	}
+	e.Status.Phase = v1alpha1.AnalysisPhaseRunning
+	e.Status.AvailableAt = secondsAgo(61)
+	rs := templateToRS(e, templates[0], 0)
+	rs.Spec.Replicas = new(int32)
+	ar := analysisTemplateToRun("success-rate", e, &v1alpha1.AnalysisTemplateSpec{})
+	ar.Status = v1alpha1.AnalysisRunStatus{
+		Phase: v1alpha1.AnalysisPhaseRunning,
+	}
+	e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+		Name:   "bar",
+		Status: v1alpha1.TemplateStatusSuccessful,
+	}}
+	// Simulate status persistence failure after AnalysisRun creation: status.analysisRuns is empty
+	// even though the owned AnalysisRun already exists in the cluster.
+
+	f := newFixture(t, e, rs, ar)
+	defer f.Close()
+	arPatchIdx := f.expectPatchAnalysisRunAction(ar)
+	exPatchIdx := f.expectPatchExperimentAction(e)
+	f.run(getKey(e, t))
+
+	patchedAr := f.getPatchedAnalysisRunAsObj(arPatchIdx)
+	assert.True(t, patchedAr.Spec.Terminate)
+	patchedEx := f.getPatchedExperimentAsObj(exPatchIdx)
+	assert.Equal(t, ar.Name, patchedEx.Status.AnalysisRuns[0].AnalysisRun)
+	assert.Equal(t, v1alpha1.AnalysisPhaseRunning, patchedEx.Status.AnalysisRuns[0].Phase)
+	assert.Empty(t, patchedEx.Status.Phase)
+}
+
+func TestRetryTransientAnalysisRunTerminationError(t *testing.T) {
+	templates := generateTemplates("bar")
+	e := newExperiment("foo", templates, "1m")
+	e.Spec.ScaleDownDelaySeconds = ptr.To[int32](0)
+	e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+		{
+			Name:         "success-rate",
+			TemplateName: "success-rate",
+		},
+	}
+	e.Status.Phase = v1alpha1.AnalysisPhaseRunning
+	e.Status.AvailableAt = secondsAgo(61)
+	rs := templateToRS(e, templates[0], 0)
+	rs.Spec.Replicas = new(int32)
+	ar := analysisTemplateToRun("success-rate", e, &v1alpha1.AnalysisTemplateSpec{})
+	ar.Status = v1alpha1.AnalysisRunStatus{
+		Phase: v1alpha1.AnalysisPhaseRunning,
+	}
+	e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+		Name:   "bar",
+		Status: v1alpha1.TemplateStatusSuccessful,
+	}}
+	e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+		{
+			Name:        e.Spec.Analyses[0].Name,
+			Phase:       v1alpha1.AnalysisPhaseRunning,
+			AnalysisRun: ar.Name,
+		},
+	}
+
+	f := newFixture(t, e, rs, ar)
+	defer f.Close()
+	f.client.PrependReactor("patch", "analysisruns", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("transient api error")
+	})
+	f.expectPatchAnalysisRunAction(ar)
+	f.run(getKey(e, t))
+	// Experiment status is not patched to Error; retry is enqueued (1 initial informer add + 1 retry requeue).
+	assert.Equal(t, 2, f.enqueuedObjects[getKey(e, t)])
 }
 
 // TestTerminateAnalysisRuns verifies we terminate analysis runs when experiment is terminating
