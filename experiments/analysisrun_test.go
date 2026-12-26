@@ -1229,7 +1229,7 @@ func TestRecoverAnalysisRunFromAPIAndCollisionSuffix(t *testing.T) {
 		assert.Equal(t, terminationRetryDelay, requeueDelay)
 	})
 
-	t.Run("skips creation cleanly when no existing run exists in API", func(t *testing.T) {
+	t.Run("skips creation and clears recovery Pending phase when no existing run exists in API", func(t *testing.T) {
 		templates := generateTemplates("bar")
 		e := newExperiment("foo", templates, "1m")
 		e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
@@ -1244,6 +1244,12 @@ func TestRecoverAnalysisRunFromAPIAndCollisionSuffix(t *testing.T) {
 			Name:   "bar",
 			Status: v1alpha1.TemplateStatusSuccessful,
 		}}
+		e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+			{
+				Name:  "latency",
+				Phase: v1alpha1.AnalysisPhasePending,
+			},
+		}
 
 		exCtx := newTestContext(e)
 		exCtx.reconcileAnalysisRun(e.Spec.Analyses[0], nil, nil, nil)

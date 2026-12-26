@@ -488,6 +488,8 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 				return
 			}
 			if existing == nil {
+				newStatus.Phase = ""
+				newStatus.Message = ""
 				logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
 				return
 			}
@@ -913,11 +915,11 @@ func (ec *experimentContext) isTerminatedInconclusiveNonRequired(analysis v1alph
 func (ec *experimentContext) findExistingAnalysisRun(analysis v1alpha1.ExperimentAnalysisTemplateRef) (*v1alpha1.AnalysisRun, error) {
 	baseName := fmt.Sprintf("%s-%s", ec.ex.Name, analysis.Name)
 	if runs, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).List(labels.Everything()); err == nil {
-		if matched := ec.selectMatchingAnalysisRun(runs, baseName); matched != nil {
+		if matched := ec.selectMatchingAnalysisRun(runs, baseName); matched != nil && !matched.Status.Phase.Completed() {
 			return matched, nil
 		}
 	}
-	// Cache miss does not prove absence; confirm via API before skipping recovery.
+	// Cache miss or completed predecessor does not prove no newer active run exists; confirm via API.
 	runList, err := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).List(context.TODO(), metav1.ListOptions{})
 	if err != nil {
 		return nil, err
