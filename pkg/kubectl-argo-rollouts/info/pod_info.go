@@ -54,14 +54,17 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
 		},
 	}
 	restarts := 0
-	rs := make(map[string]bool, len(pod.Spec.InitContainers))
-	for _, c := range pod.Spec.InitContainers {
-		p := c.RestartPolicy
-		rs[c.Name] = p != nil && *p == corev1.ContainerRestartPolicyAlways
-	}
-
+	sidecarRestarts := 0
 	totalContainers := len(pod.Spec.Containers)
 	readyContainers := 0
+
+	sidecars := make(map[string]bool, len(pod.Spec.InitContainers))
+	for _, c := range pod.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			sidecars[c.Name] = true
+			totalContainers++
+		}
+	}
 
 	reason := string(pod.Status.Phase)
 	if pod.Status.Reason != "" {
@@ -71,8 +74,16 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
 	initializing := false
 	for i, container := range pod.Status.InitContainerStatuses {
 		restarts += int(container.RestartCount)
+		if sidecars[container.Name] {
+			sidecarRestarts += int(container.RestartCount)
+		}
 		switch {
 		case container.State.Terminated != nil && container.State.Terminated.ExitCode == 0:
+			continue
+		case sidecars[container.Name] && container.Started != nil && *container.Started:
+			if container.Ready {
+				readyContainers++
+			}
 			continue
 		case container.State.Terminated != nil:
 			// initialization is failed
@@ -86,10 +97,6 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
 				reason = "Init:" + container.State.Terminated.Reason
 			}
 			initializing = true
-		case rs[container.Name] && container.Started != nil && *container.Started:
-			if container.Ready {
-				continue
-			}
 		case container.State.Waiting != nil && len(container.State.Waiting.Reason) > 0 && container.State.Waiting.Reason != "PodInitializing":
 			reason = "Init:" + container.State.Waiting.Reason
 			initializing = true
@@ -99,8 +106,9 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
 		}
 		break
 	}
-	if !initializing {
-		restarts = 0
+	// A sidecar can restart after the pod is initialized, while the main containers keep running
+	if !initializing || isPodInitialized(pod) {
+		restarts = sidecarRestarts
 		hasRunning := false
 		for i := len(pod.Status.ContainerStatuses) - 1; i >= 0; i-- {
 			container := pod.Status.ContainerStatuses[i]
@@ -138,6 +146,15 @@ func newPodInfo(pod *corev1.Pod) rollout.PodInfo {
 	podInfo.Ready = fmt.Sprintf("%d/%d", readyContainers, totalContainers)
 	podInfo.Restarts = int32(restarts)
 	return podInfo
+}
+
+func isPodInitialized(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodInitialized {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 func podIcon(status string) string {
