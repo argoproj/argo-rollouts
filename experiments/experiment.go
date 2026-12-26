@@ -101,9 +101,9 @@ func newExperimentContext(
 
 		log:                        log.WithField(logutil.ExperimentKey, experiment.Name).WithField(logutil.NamespaceKey, experiment.Namespace),
 		newStatus:                  experiment.Status.DeepCopy(),
-		isTerminating:              experimentutil.IsTerminating(experiment),
 		terminatedInconclusiveRuns: map[string]bool{},
 	}
+	exCtx.isTerminating = exCtx.computeIsTerminating()
 	return &exCtx
 }
 
@@ -480,7 +480,13 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 	if prevStatus.AnalysisRun == "" {
 		// AnalysisRun needs to be created (unless we are terminating)
 		if shouldTerminate {
-			existing := ec.findExistingAnalysisRun(analysis)
+			existing, err := ec.findExistingAnalysisRun(analysis)
+			if err != nil {
+				logCtx.Warnf("Failed to check for existing AnalysisRun for analysis '%s': %v", analysis.Name, err)
+				newStatus.Phase = v1alpha1.AnalysisPhasePending
+				ec.terminationRetryNeeded = true
+				return
+			}
 			if existing == nil {
 				logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
 				return
@@ -512,10 +518,8 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 
 	// If we get here, analysis run has been previously created and we are just checking its status
 	if prevStatus.Phase.Completed() {
-		if prevStatus.Phase == v1alpha1.AnalysisPhaseInconclusive && !analysis.RequiredForCompletion && templateStatus == v1alpha1.AnalysisPhaseSuccessful {
-			if existing, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(prevStatus.AnalysisRun); err == nil && existing != nil && existing.Spec.Terminate && isInconclusiveFromTermination(existing) {
-				ec.terminatedInconclusiveRuns[analysis.Name] = true
-			}
+		if ec.isTerminatedInconclusiveNonRequired(analysis, prevStatus.AnalysisRun, prevStatus.Phase, templateStatus) {
+			ec.terminatedInconclusiveRuns[analysis.Name] = true
 		}
 		// runStatus is already completed. nothing to do
 		return
@@ -545,13 +549,8 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			analysisRunIf := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace)
 			err := analysisutil.TerminateRun(analysisRunIf, run.Name)
 			if err != nil {
-				if ec.isTerminating {
-					newStatus.Phase = v1alpha1.AnalysisPhaseError
-					newStatus.Message = err.Error()
-				} else {
-					logCtx.Warnf("Failed to terminate AnalysisRun '%s': %v", run.Name, err)
-					ec.terminationRetryNeeded = true
-				}
+				logCtx.Warnf("Failed to terminate AnalysisRun '%s': %v", run.Name, err)
+				ec.terminationRetryNeeded = true
 				return
 			}
 		}
@@ -873,18 +872,67 @@ func (ec *experimentContext) verifyClusterAnalysisTemplate(analysis v1alpha1.Exp
 	return err
 }
 
-func (ec *experimentContext) findExistingAnalysisRun(analysis v1alpha1.ExperimentAnalysisTemplateRef) *v1alpha1.AnalysisRun {
-	runs, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).List(labels.Everything())
-	if err != nil {
-		return nil
+func (ec *experimentContext) computeIsTerminating() bool {
+	if ec.ex.Spec.Terminate || experimentutil.HasFinished(ec.ex) {
+		return true
 	}
+	for _, ts := range ec.ex.Status.TemplateStatuses {
+		switch ts.Status {
+		case v1alpha1.TemplateStatusFailed, v1alpha1.TemplateStatusError:
+			return true
+		}
+	}
+	requiredByName := make(map[string]bool, len(ec.ex.Spec.Analyses))
+	for _, a := range ec.ex.Spec.Analyses {
+		requiredByName[a.Name] = a.RequiredForCompletion
+	}
+	for _, runStatus := range ec.ex.Status.AnalysisRuns {
+		switch runStatus.Phase {
+		case v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseError:
+			return true
+		case v1alpha1.AnalysisPhaseInconclusive:
+			if !requiredByName[runStatus.Name] && ec.analysisRunLister != nil {
+				if run, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(runStatus.AnalysisRun); err == nil && run != nil && run.Spec.Terminate && isInconclusiveFromTermination(run) {
+					continue
+				}
+			}
+			return true
+		}
+	}
+	return experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, &ec.ex.Status)
+}
+
+func (ec *experimentContext) isTerminatedInconclusiveNonRequired(analysis v1alpha1.ExperimentAnalysisTemplateRef, runName string, phase v1alpha1.AnalysisPhase, templateStatus v1alpha1.AnalysisPhase) bool {
+	if phase != v1alpha1.AnalysisPhaseInconclusive || analysis.RequiredForCompletion || templateStatus != v1alpha1.AnalysisPhaseSuccessful {
+		return false
+	}
+	existing, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(runName)
+	return err == nil && existing != nil && existing.Spec.Terminate && isInconclusiveFromTermination(existing)
+}
+
+func (ec *experimentContext) findExistingAnalysisRun(analysis v1alpha1.ExperimentAnalysisTemplateRef) (*v1alpha1.AnalysisRun, error) {
 	baseName := fmt.Sprintf("%s-%s", ec.ex.Name, analysis.Name)
+	if runs, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).List(labels.Everything()); err == nil {
+		if matched := ec.selectMatchingAnalysisRun(runs, baseName); matched != nil {
+			return matched, nil
+		}
+	}
+	// Cache miss does not prove absence; confirm via API before skipping recovery.
+	runList, err := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).List(context.TODO(), metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]*v1alpha1.AnalysisRun, len(runList.Items))
+	for i := range runList.Items {
+		runs[i] = &runList.Items[i]
+	}
+	return ec.selectMatchingAnalysisRun(runs, baseName), nil
+}
+
+func (ec *experimentContext) selectMatchingAnalysisRun(runs []*v1alpha1.AnalysisRun, baseName string) *v1alpha1.AnalysisRun {
 	var matched *v1alpha1.AnalysisRun
 	for _, run := range runs {
-		if !metav1.IsControlledBy(run, ec.ex) {
-			continue
-		}
-		if !matchesAnalysisRunBaseName(run.Name, baseName) {
+		if !metav1.IsControlledBy(run, ec.ex) || !matchesAnalysisRunBaseName(run.Name, baseName) {
 			continue
 		}
 		if matched == nil || run.CreationTimestamp.After(matched.CreationTimestamp.Time) {
@@ -898,7 +946,7 @@ func matchesAnalysisRunBaseName(runName, baseName string) bool {
 	if runName == baseName {
 		return true
 	}
-	prefix := baseName + "-"
+	prefix := baseName + "."
 	if !strings.HasPrefix(runName, prefix) {
 		return false
 	}
@@ -914,15 +962,31 @@ func isInconclusiveFromTermination(run *v1alpha1.AnalysisRun) bool {
 	if run.Status.Phase != v1alpha1.AnalysisPhaseInconclusive {
 		return false
 	}
+	nonSecretArgs := make([]v1alpha1.Argument, 0, len(run.Spec.Args))
+	for _, arg := range run.Spec.Args {
+		copied := arg.DeepCopy()
+		if copied.ValueFrom != nil && copied.ValueFrom.SecretKeyRef != nil {
+			copied.ValueFrom = nil
+			copied.Value = ptr.To("temp-for-secret")
+		}
+		nonSecretArgs = append(nonSecretArgs, *copied)
+	}
 	inconclusiveLimits := make(map[string]int32, len(run.Spec.Metrics))
 	for _, m := range run.Spec.Metrics {
-		if m.InconclusiveLimit != nil {
-			inconclusiveLimits[m.Name] = int32(m.InconclusiveLimit.IntValue())
+		if m.InconclusiveLimit == nil {
+			continue
+		}
+		resolvedMetric, err := analysisutil.ResolveMetricArgs(m, nonSecretArgs)
+		if err != nil {
+			return false
+		}
+		if resolvedMetric.InconclusiveLimit != nil {
+			inconclusiveLimits[resolvedMetric.Name] = int32(resolvedMetric.InconclusiveLimit.IntValue())
 		}
 	}
 	foundTerminatedInconclusive := false
 	for _, mr := range run.Status.MetricResults {
-		if mr.Phase != v1alpha1.AnalysisPhaseInconclusive {
+		if mr.DryRun || mr.Phase != v1alpha1.AnalysisPhaseInconclusive {
 			continue
 		}
 		var terminatedCount int32
@@ -931,10 +995,7 @@ func isInconclusiveFromTermination(run *v1alpha1.AnalysisRun) bool {
 				terminatedCount++
 			}
 		}
-		if terminatedCount == 0 {
-			return false
-		}
-		if mr.Inconclusive-terminatedCount > inconclusiveLimits[mr.Name] {
+		if terminatedCount == 0 || mr.Inconclusive-terminatedCount > inconclusiveLimits[mr.Name] {
 			return false
 		}
 		foundTerminatedInconclusive = true
