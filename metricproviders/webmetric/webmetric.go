@@ -180,14 +180,9 @@ func (p *Provider) GarbageCollect(run *v1alpha1.AnalysisRun, metric v1alpha1.Met
 	return nil
 }
 
-var insecureTransport = newInsecureTransport()
-
-// newInsecureTransport returns the default transport without TLS verification. It starts from the
-// default transport to keep its proxy settings (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) and timeouts.
-func newInsecureTransport() *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	return transport
+var insecureTransport *http.Transport = &http.Transport{
+	Proxy:           http.ProxyFromEnvironment,
+	TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 }
 
 func NewWebMetricHttpClient(metric v1alpha1.Metric) (*http.Client, error) {
