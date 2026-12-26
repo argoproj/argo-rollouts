@@ -862,7 +862,7 @@ func TestInsecureUsesProxyFromEnvironment(t *testing.T) {
 	defer proxy.Close()
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestInsecureUsesProxyFromEnvironment$")
-	cmd.Env = append(os.Environ(), "WEBMETRIC_TEST_CLIENT=true", "HTTP_PROXY="+proxy.URL, "NO_PROXY=")
+	cmd.Env = append(os.Environ(), "WEBMETRIC_TEST_CLIENT=true", "HTTP_PROXY="+proxy.URL, "NO_PROXY=", "no_proxy=")
 	output, err := cmd.CombinedOutput()
 	assert.NoError(t, err, string(output))
 }
