@@ -181,6 +181,7 @@ func (p *Provider) GarbageCollect(run *v1alpha1.AnalysisRun, metric v1alpha1.Met
 }
 
 var insecureTransport *http.Transport = &http.Transport{
+	Proxy:           http.ProxyFromEnvironment,
 	TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 }
 
