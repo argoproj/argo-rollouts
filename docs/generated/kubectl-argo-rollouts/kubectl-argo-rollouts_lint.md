@@ -4,7 +4,7 @@ Lint and validate a Rollout
 
 ## Synopsis
 
-This command lints and validates a new Rollout resource from a file.
+This command lints and validates a new Rollout resource from a file. It also reports unknown fields and malformed values in AnalysisTemplate, ClusterAnalysisTemplate, AnalysisRun, and Experiment resources.
 
 ```shell
 kubectl argo rollouts lint [flags]
@@ -15,6 +15,9 @@ kubectl argo rollouts lint [flags]
 ```shell
 # Lint a rollout
 kubectl argo rollouts lint -f my-rollout.yaml
+
+# Lint an analysis template
+kubectl argo rollouts lint -f my-analysis-template.yaml
 ```
 
 ## Options
