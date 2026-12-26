@@ -1,0 +1,8 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisRun
+metadata:
+  generateName: success-rate-
+spec:
+  metrics:
+    - name: success-rate
+      failurelimits: 3

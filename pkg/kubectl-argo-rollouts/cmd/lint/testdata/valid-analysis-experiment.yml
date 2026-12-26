@@ -1,0 +1,76 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+spec:
+  args:
+    - name: service-name
+    - name: interval
+    - name: failure-limit
+  metrics:
+    - name: success-rate
+      interval: "{{args.interval}}"
+      count: 5
+      failureLimit: "{{args.failure-limit}}"
+      successCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus.example.com:9090
+          query: sum(rate(requests_total{service="{{args.service-name}}"}[5m]))
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterAnalysisTemplate
+metadata:
+  name: smoke-test
+spec:
+  metrics:
+    - name: smoke-test
+      provider:
+        job:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: smoke-test
+                    image: busybox
+                    command: ["true"]
+                restartPolicy: Never
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisRun
+metadata:
+  name: success-rate-run
+spec:
+  metrics:
+    - name: success-rate
+      interval: 1m
+      count: 5
+      provider:
+        web:
+          url: http://example.com
+          jsonPath: "{$.ok}"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Experiment
+metadata:
+  name: baseline-vs-canary
+spec:
+  duration: 5m
+  templates:
+    - name: baseline
+      replicas: 1
+      selector:
+        matchLabels:
+          app: baseline
+      template:
+        metadata:
+          labels:
+            app: baseline
+        spec:
+          containers:
+            - name: app
+              image: argoproj/rollouts-demo:blue
+  analyses:
+    - name: success-rate
+      templateName: success-rate
+      requiredForCompletion: true

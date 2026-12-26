@@ -2,6 +2,7 @@ package lint
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +36,10 @@ type roAndReferences struct {
 const (
 	lintExample = `
 	# Lint a rollout
-	%[1]s lint -f my-rollout.yaml`
+	%[1]s lint -f my-rollout.yaml
+
+	# Lint an analysis template
+	%[1]s lint -f my-analysis-template.yaml`
 )
 
 // NewCmdLint returns a new instance of a `rollouts lint` command
@@ -46,7 +50,7 @@ func NewCmdLint(o *options.ArgoRolloutsOptions) *cobra.Command {
 	var cmd = &cobra.Command{
 		Use:          "lint",
 		Short:        "Lint and validate a Rollout",
-		Long:         "This command lints and validates a new Rollout resource from a file.",
+		Long:         "This command lints and validates a new Rollout resource from a file. It also reports unknown fields and malformed values in AnalysisTemplate, ClusterAnalysisTemplate, AnalysisRun, and Experiment resources.",
 		Example:      o.Example(lintExample),
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -104,6 +108,10 @@ func (l *LintOptions) lintResource(path string) error {
 				return err
 			}
 			fileRollouts = append(fileRollouts, ro)
+		} else if gvk.Group == rollouts.Group {
+			if err := checkFormat(gvk.Kind, valueBytes); err != nil {
+				return fmt.Errorf("%s %q: %w", gvk.Kind, cmp.Or(un.GetName(), un.GetGenerateName()), err)
+			}
 		}
 		err = buildAllReferencedResources(un, &refResource)
 		if err != nil {
@@ -134,6 +142,22 @@ func (l *LintOptions) lintResource(path string) error {
 	} else {
 		return nil
 	}
+}
+
+// checkFormat reports unknown fields and malformed values in analysis and experiment resources. It does not validate
+// metric values, because a template can take them from arguments that the file does not define.
+func checkFormat(kind string, fileBytes []byte) error {
+	switch kind {
+	case rollouts.AnalysisTemplateKind:
+		return unmarshal(fileBytes, &v1alpha1.AnalysisTemplate{})
+	case rollouts.ClusterAnalysisTemplateKind:
+		return unmarshal(fileBytes, &v1alpha1.ClusterAnalysisTemplate{})
+	case rollouts.AnalysisRunKind:
+		return unmarshal(fileBytes, &v1alpha1.AnalysisRun{})
+	case rollouts.ExperimentKind:
+		return unmarshal(fileBytes, &v1alpha1.Experiment{})
+	}
+	return nil
 }
 
 // buildAllReferencedResources This builds a ReferencedResources object that has all the external resources for every

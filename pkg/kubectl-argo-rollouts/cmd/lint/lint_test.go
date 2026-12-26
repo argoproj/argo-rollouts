@@ -31,6 +31,7 @@ func TestLintValidRollout(t *testing.T) {
 		"testdata/valid-nginx-basic-canary.yml",
 		"testdata/valid-istio-v1beta1-mulitiple-virtualsvcs.yml",
 		"testdata/valid-nginx-smi-with-vsvc.yaml",
+		"testdata/valid-analysis-experiment.yml",
 	}
 
 	for _, filename := range tests {
@@ -87,6 +88,22 @@ func TestLintInvalidRollout(t *testing.T) {
 		{
 			filename: "testdata/invalid-nginx-canary.yml",
 			errmsg:   "Error: spec.strategy.steps[1].experiment.templates[0].weight: Invalid value: 20: Experiment template weight is only available for TrafficRouting with SMI, ALB, Istio and Plugins at this time\n",
+		},
+		{
+			"testdata/invalid-analysistemplate.yml",
+			"Error: AnalysisTemplate \"success-rate\": error unmarshaling JSON: while decoding JSON: json: unknown field \"sucessCondition\"\n",
+		},
+		{
+			"testdata/invalid-clusteranalysistemplate.yml",
+			"Error: ClusterAnalysisTemplate \"success-rate\": error unmarshaling JSON: while decoding JSON: json: unknown field \"metric\"\n",
+		},
+		{
+			"testdata/invalid-analysisrun.yml",
+			"Error: AnalysisRun \"success-rate-\": error unmarshaling JSON: while decoding JSON: json: unknown field \"failurelimits\"\n",
+		},
+		{
+			"testdata/invalid-experiment.yml",
+			"Error: Experiment \"baseline-vs-canary\": error unmarshaling JSON: while decoding JSON: json: unknown field \"replica\"\n",
 		},
 	}
 

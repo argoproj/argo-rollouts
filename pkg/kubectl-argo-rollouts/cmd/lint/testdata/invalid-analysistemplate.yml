@@ -1,0 +1,12 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+spec:
+  metrics:
+    - name: success-rate
+      sucessCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus.example.com:9090
+          query: vector(1)

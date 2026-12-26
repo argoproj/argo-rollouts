@@ -1,0 +1,8 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Experiment
+metadata:
+  name: baseline-vs-canary
+spec:
+  templates:
+    - name: baseline
+      replica: 1
