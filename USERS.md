@@ -71,6 +71,7 @@ Organizations below are **officially** using Argo Rollouts. Please send a PR wit
 1. [Schneider Electric](https://www.se.com)
 1. [Shaped](https://shaped.ai)
 1. [Shipt](https://www.shipt.com/)
+1. [Simafri](https://www.simafri.com/en/)
 1. [Skillz](https://www.skillz.com)
 1. [Spotify](https://www.spotify.com/)
 1. [StormForge](https://www.stormforge.io)
