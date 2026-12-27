@@ -196,9 +196,8 @@ func (ec *experimentContext) reconcileTemplate(template v1alpha1.TemplateSpec) {
 	if !templateStatus.Status.Completed() {
 		if desiredReplicaCount == templateStatus.AvailableReplicas {
 			passedDuration, _ := experimentutil.PassedDurations(ec.ex)
-			if passedDuration {
-				templateStatus.Status = v1alpha1.TemplateStatusSuccessful
-			} else if ec.isTerminating {
+			// A required analysis may still need these replicas after the duration elapses.
+			if ec.isTerminating || (passedDuration && !experimentutil.HasRequiredAnalysisRuns(ec.ex)) {
 				templateStatus.Status = v1alpha1.TemplateStatusSuccessful
 			} else {
 				templateStatus.Status = v1alpha1.TemplateStatusRunning
@@ -576,9 +575,7 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
 				// We will now fail the experiment.
 				ec.newStatus.Phase = analysesStatus
 				ec.newStatus.Message = analysesMessage
-			} else if experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, ec.newStatus) {
-				// All the required analysis runs have completed successfully so we can conclude the experiment
-				// successfully.
+			} else if experimentutil.CanCompleteWithRequiredAnalysisRuns(ec.ex, ec.newStatus) {
 				ec.newStatus.Phase = analysesStatus
 				ec.newStatus.Message = analysesMessage
 			} else {
@@ -622,7 +619,7 @@ func (ec *experimentContext) assessTemplates() (v1alpha1.AnalysisPhase, string) 
 	return v1alpha1.AnalysisPhaseRunning, message
 }
 
-// assessTemplates examines all the analysisrun statuses, and returns the worst of the statuses.
+// assessAnalysisRuns examines all the AnalysisRun statuses and returns the worst of the statuses.
 // This status will be under consideration as the experiment status (dependent on other factors).
 // Any Failed, Error, Inconclusive runs will cause the Experiment to complete prematurely. If there
 // are no analyses, will return AnalysisPhaseSuccessful.
@@ -638,7 +635,11 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
 		}
 	}
 
-	if experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, ec.newStatus) && analysisutil.IsWorse(worstStatus, v1alpha1.AnalysisPhaseRunning) {
+	if worstStatus.Completed() && worstStatus != v1alpha1.AnalysisPhaseSuccessful {
+		return worstStatus, message
+	}
+	// Pending or running optional analyses do not block required analyses from completing.
+	if experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, ec.newStatus) {
 		return v1alpha1.AnalysisPhaseSuccessful, requiredAnalysisCompletedMessage
 	}
 	if worstStatus == v1alpha1.AnalysisPhasePending {

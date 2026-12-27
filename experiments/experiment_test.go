@@ -32,7 +32,7 @@ func newTestContext(ex *v1alpha1.Experiment, objects ...runtime.Object) *experim
 	kubeobjects := []runtime.Object{}
 	for _, obj := range objects {
 		switch obj.(type) {
-		case *v1alpha1.Experiment:
+		case *v1alpha1.Experiment, *v1alpha1.AnalysisRun:
 			exobjects = append(exobjects, obj)
 		case *appsv1.ReplicaSet:
 			kubeobjects = append(kubeobjects, obj)
