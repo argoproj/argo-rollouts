@@ -110,11 +110,14 @@ Use a custom [Job](https://argo-rollouts.readthedocs.io/en/stable/analysis/job/)
 ## Experiments
 
 ### Why doesn't my Experiment end?
-An Experiment’s duration is controlled by the `.spec.duration` field and the analyses created for the Experiment. The `.spec.duration` indicates how long the ReplicaSets created by the Experiment should run. Once the duration passes, the experiment scales down the ReplicaSets it created and marks the AnalysisRuns successful unless the `requiredForCompletion` field is used in the Experiment. If enabled, the ReplicaSets are still scaled-down, but the Experiment does not finish until the Analysis Run finishes.
+An Experiment keeps its ReplicaSets running until the configured `spec.duration` has elapsed and every
+AnalysisRun marked `requiredForCompletion: true` has succeeded. For example, with a duration of five
+minutes, a required analysis that succeeds after two minutes leaves the Experiment running for three
+more minutes. If the analysis takes seven minutes, the replicas stay available for all seven minutes.
 
-Additionally, the `.spec.duration` is an optional field. If it’s left unset, and the Experiment creates no AnalysisRuns, the ReplicaSets run indefinitely. The Experiment creates AnalysisRuns without the `requiredForCompletion` field, the Experiment fails only when the AnalysisRun created fails or errors out. If the `requiredForCompletion` field is set, the Experiment only marks itself as Successful and scales down the created ReplicaSets when the AnalysisRun finishes Successfully.
-
-Additionally, an Experiment ends if the `.spec.terminate` field is set to true regardless of the state of the Experiment.
+With only a duration set, the Experiment waits for that duration. With only required analyses, it waits
+for them to succeed. With neither, it runs indefinitely. An unsuccessful analysis can end the Experiment
+early, and you can stop it explicitly by setting `spec.terminate: true`.
 
 ## Analysis
 ### Why doesn't my AnalysisRun end?

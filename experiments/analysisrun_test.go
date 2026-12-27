@@ -648,6 +648,72 @@ func TestCompleteExperimentOnSuccessfulRequiredAnalysisRun(t *testing.T) {
 	assert.Equal(t, patchedEx.Status.Phase, v1alpha1.AnalysisPhaseSuccessful)
 }
 
+func TestExperimentDurationWithRequiredAnalysis(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		elapsed      int
+		runPhase     v1alpha1.AnalysisPhase
+		wantPhase    v1alpha1.AnalysisPhase
+		wantReplicas int32
+		wantRequeue  bool
+	}{
+		{"analysis finishes first", 10, v1alpha1.AnalysisPhaseSuccessful, v1alpha1.AnalysisPhaseRunning, 1, true},
+		{"duration elapses first", 90, v1alpha1.AnalysisPhaseRunning, v1alpha1.AnalysisPhaseRunning, 1, false},
+		{"both complete", 90, v1alpha1.AnalysisPhaseSuccessful, v1alpha1.AnalysisPhaseSuccessful, 0, false},
+		{"analysis fails early", 10, v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseFailed, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ex := newExperiment("foo", generateTemplates("canary"), "1m")
+			ex.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{{
+				Name: "latency", TemplateName: "latency", RequiredForCompletion: true,
+			}}
+			ex.Status.Phase = v1alpha1.AnalysisPhaseRunning
+			ex.Status.AvailableAt = secondsAgo(tt.elapsed)
+			ex.Status.TemplateStatuses = []v1alpha1.TemplateStatus{
+				generateTemplatesStatus("canary", 1, 1, v1alpha1.TemplateStatusRunning, now()),
+			}
+			run := analysisTemplateToRun("latency", ex, &v1alpha1.AnalysisTemplateSpec{})
+			run.Status.Phase = tt.runPhase
+			ex.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{{
+				Name: "latency", AnalysisRun: run.Name, Phase: v1alpha1.AnalysisPhaseRunning,
+			}}
+			template := ex.Spec.Templates[0]
+			rs := templateToRS(ex, template, 1)
+			ec := newTestContext(ex, rs, run)
+			ec.templateRSs[template.Name] = rs
+
+			ex.Status = *ec.reconcile()
+			assert.Equal(t, tt.wantPhase, ex.Status.Phase)
+			assert.Equal(t, tt.wantReplicas, experimentutil.CalculateTemplateReplicasCount(ex, template))
+			assert.Equal(t, tt.wantRequeue, calculateEnqueueDuration(ex, &ex.Status) != nil)
+		})
+	}
+}
+
+func TestExperimentDurationWithOptionalAnalysis(t *testing.T) {
+	ex := newExperiment("foo", generateTemplates("canary"), "1m")
+	ex.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+		{Name: "latency", RequiredForCompletion: true},
+		{Name: "throughput"},
+	}
+	ex.Status.Phase = v1alpha1.AnalysisPhaseRunning
+	ex.Status.AvailableAt = secondsAgo(90)
+	ex.Status.TemplateStatuses = []v1alpha1.TemplateStatus{
+		generateTemplatesStatus("canary", 1, 1, v1alpha1.TemplateStatusRunning, now()),
+	}
+	ex.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+		{Name: "latency", Phase: v1alpha1.AnalysisPhaseSuccessful},
+		{Name: "throughput", Phase: v1alpha1.AnalysisPhaseRunning},
+	}
+
+	ec := newTestContext(ex)
+	assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, ec.calculateStatus().Phase)
+
+	ex.Status.AnalysisRuns[1].Phase = v1alpha1.AnalysisPhaseFailed
+	ec = newTestContext(ex)
+	assert.Equal(t, v1alpha1.AnalysisPhaseFailed, ec.calculateStatus().Phase)
+}
+
 func TestDoNotCompleteExperimentWithRemainingRequiredAnalysisRun(t *testing.T) {
 	templates := generateTemplates("bar")
 	e := newExperiment("foo", templates, "")

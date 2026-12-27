@@ -58,7 +58,20 @@ func IsTerminating(experiment *v1alpha1.Experiment) bool {
 			return true
 		}
 	}
-	return RequiredAnalysisRunsSuccessful(experiment, &experiment.Status)
+	return CanCompleteWithRequiredAnalysisRuns(experiment, &experiment.Status)
+}
+
+// CanCompleteWithRequiredAnalysisRuns reports whether all required runs have
+// succeeded and the Experiment has run for its configured duration, if any.
+func CanCompleteWithRequiredAnalysisRuns(ex *v1alpha1.Experiment, status *v1alpha1.ExperimentStatus) bool {
+	if !RequiredAnalysisRunsSuccessful(ex, status) {
+		return false
+	}
+	if ex.Spec.Duration == "" {
+		return true
+	}
+	passed, _ := PassedDurations(ex)
+	return passed
 }
 
 func HasRequiredAnalysisRuns(ex *v1alpha1.Experiment) bool {
