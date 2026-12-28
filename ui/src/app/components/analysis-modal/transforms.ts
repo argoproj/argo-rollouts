@@ -376,8 +376,9 @@ export const interpolateQuery = (query?: string, args?: GithubComArgoprojArgoRol
 
     const regex = /\{{.*?\}}/g;
     return query.replace(regex, (match) => {
-        const argPieces = match.replace(/[{ }]/g, '').split('.');
-        const replacementValue = argValue(args, argPieces?.[1] ?? '');
+        // arg names can contain dots, so keep everything after the "args." prefix
+        const argName = match.replace(/[{ }]/g, '').split('.').slice(1).join('.');
+        const replacementValue = argValue(args, argName);
         return replacementValue ?? match;
     });
 };

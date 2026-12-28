@@ -655,6 +655,15 @@ describe('analysis modal transforms: transformMetrics limits', () => {
         expect(toLimit(spec.failureLimit)).toBe(2);
     });
 
+    it('looks up arg names that contain dots', () => {
+        const args = [
+            {name: 'limit', value: '9'},
+            {name: 'limit.total', value: '2'},
+        ];
+        expect(interpolateQuery('{{args.limit.total}}', args)).toBe('2');
+        expect(interpolateQuery('{{args.limit}}', args)).toBe('9');
+    });
+
     it('keeps numbers and unset limits as they are', () => {
         const spec = limits({consecutiveFailureLimit: 3});
         expect(spec.consecutiveFailureLimit).toBe(3);
