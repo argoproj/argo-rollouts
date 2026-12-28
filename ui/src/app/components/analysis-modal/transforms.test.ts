@@ -27,6 +27,7 @@ import {
     printableCloudWatchQuery,
     printableDatadogQuery,
     toLimit,
+    transformMetrics,
     transformMeasurementValue,
     transformMeasurements,
 } from './transforms';
@@ -635,5 +636,28 @@ describe('analysis modal transforms: toLimit', () => {
         expect(toLimit(null)).toBeUndefined();
         expect(toLimit('')).toBeUndefined();
         expect(toLimit('{{args.limit}}')).toBeUndefined();
+    });
+});
+
+describe('analysis modal transforms: transformMetrics limits', () => {
+    const limits = (metric: any) =>
+        transformMetrics({
+            spec: {
+                args: [{name: 'limit', value: '2'}],
+                metrics: [{name: 'web', provider: {}, ...metric}],
+            },
+            status: {metricResults: [{name: 'web'}]},
+        } as any).web.spec as any;
+
+    it('fills args into templated limits', () => {
+        const spec = limits({consecutiveFailureLimit: '{{args.limit}}', failureLimit: '{{ args.limit }}'});
+        expect(toLimit(spec.consecutiveFailureLimit)).toBe(2);
+        expect(toLimit(spec.failureLimit)).toBe(2);
+    });
+
+    it('keeps numbers and unset limits as they are', () => {
+        const spec = limits({consecutiveFailureLimit: 3});
+        expect(spec.consecutiveFailureLimit).toBe(3);
+        expect(spec.failureLimit).toBeUndefined();
     });
 });

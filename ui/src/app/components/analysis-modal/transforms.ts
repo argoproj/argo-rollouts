@@ -216,6 +216,10 @@ export const chartMax = (valueMax: number, failThresholds: number[] | null, succ
  */
 export const getAdjustedMetricPhase = (phase?: AnalysisStatus): AnalysisStatus => (phase === AnalysisStatus.Error ? AnalysisStatus.Failed : (phase ?? AnalysisStatus.Unknown));
 
+// fills args into a templated limit such as {{args.limit}}, as the controller does before assessing
+const resolveLimit = (limit: any, args?: GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1Argument[]): any =>
+    typeof limit === 'string' ? interpolateQuery(limit, args) : limit;
+
 /**
  *
  * @param specAndStatus analysis spec and status information
@@ -256,6 +260,8 @@ export const transformMetrics = (specAndStatus?: RolloutAnalysisRunSpecAndStatus
                 name: metricName,
                 spec: {
                     ...metricSpec,
+                    failureLimit: resolveLimit(metricSpec.failureLimit, spec.args),
+                    consecutiveFailureLimit: resolveLimit(metricSpec.consecutiveFailureLimit, spec.args),
                     queries: metricQueries(metricSpec.provider, spec.args),
                     failConditionLabel: failConditionInfo.label,
                     failThresholds,
