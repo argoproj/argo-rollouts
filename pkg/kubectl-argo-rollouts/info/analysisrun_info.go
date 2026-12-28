@@ -10,6 +10,7 @@ import (
 	"github.com/argoproj/argo-rollouts/pkg/apiclient/rollout"
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	analysisutil "github.com/argoproj/argo-rollouts/utils/analysis"
+	"github.com/argoproj/argo-rollouts/utils/defaults"
 )
 
 func getAnalysisRunInfo(ownerUID types.UID, allAnalysisRuns []*v1alpha1.AnalysisRun) []*rollout.AnalysisRunInfo {
@@ -52,11 +53,7 @@ func getAnalysisRunInfo(ownerUID types.UID, allAnalysisRuns []*v1alpha1.Analysis
 					metrics.Count = 0
 				}
 
-				if metric.FailureLimit != nil {
-					metrics.FailureLimit = metric.FailureLimit.IntVal
-				} else {
-					metrics.FailureLimit = 0
-				}
+				metrics.FailureLimit = defaults.GetFailureLimitOrDefault(&metric)
 
 				arInfo.Metrics = append(arInfo.Metrics, &metrics)
 			}

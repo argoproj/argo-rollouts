@@ -432,20 +432,24 @@ func (c *Controller) runMeasurements(run *v1alpha1.AnalysisRun, tasks []metricTa
 					metricResult.Count++
 					metricResult.ConsecutiveError = 0
 					metricResult.ConsecutiveSuccess++
+					metricResult.ConsecutiveFailure = 0
 				case v1alpha1.AnalysisPhaseFailed:
 					metricResult.Failed++
 					metricResult.Count++
 					metricResult.ConsecutiveError = 0
 					metricResult.ConsecutiveSuccess = 0
+					metricResult.ConsecutiveFailure++
 				case v1alpha1.AnalysisPhaseInconclusive:
 					metricResult.Inconclusive++
 					metricResult.Count++
 					metricResult.ConsecutiveError = 0
 					metricResult.ConsecutiveSuccess = 0
+					metricResult.ConsecutiveFailure = 0
 				case v1alpha1.AnalysisPhaseError:
 					metricResult.Error++
 					metricResult.ConsecutiveError++
 					metricResult.ConsecutiveSuccess = 0
+					metricResult.ConsecutiveFailure = 0
 					logger.Warnf("Measurement had error: %s", newMeasurement.Message)
 				}
 			}
@@ -659,20 +663,15 @@ func assessMetricStatus(metric v1alpha1.Metric, result v1alpha1.MetricResult, te
 	effectiveCount := metric.EffectiveCount()
 	if effectiveCount != nil && result.Count >= int32(effectiveCount.IntValue()) {
 
-		failureApplicable := (metric.FailureLimit != nil && metric.FailureLimit.IntValue() >= 0) || metric.FailureLimit == nil
+		failureApplicable := defaults.GetFailureLimitOrDefault(&metric) >= 0 || metric.ConsecutiveFailureLimit != nil
 		successApplicable := metric.ConsecutiveSuccessLimit != nil && metric.ConsecutiveSuccessLimit.IntValue() > 0
 
 		if failureApplicable && successApplicable {
 
-			// failureLimit was checked above and not reached.
+			// failureLimit and consecutiveFailureLimit were checked above and not violated.
 			// consecutiveSuccessLimit was checked above and not reached.
 
-			failureLimit := "0"
-			if metric.FailureLimit != nil {
-				failureLimit = metric.FailureLimit.String()
-			}
-
-			logger.Infof("Metric Assessment Result - %s: ConsecutiveSuccessLimit (%s) Not Reached and FailureLimit (%s) Not Violated", v1alpha1.AnalysisPhaseInconclusive, metric.ConsecutiveSuccessLimit.String(), failureLimit)
+			logger.Infof("Metric Assessment Result - %s: ConsecutiveSuccessLimit (%s) Not Reached and failure limits Not Violated", v1alpha1.AnalysisPhaseInconclusive, metric.ConsecutiveSuccessLimit.String())
 			return v1alpha1.AnalysisPhaseInconclusive
 
 		} else if successApplicable {
@@ -681,11 +680,11 @@ func assessMetricStatus(metric v1alpha1.Metric, result v1alpha1.MetricResult, te
 			return v1alpha1.AnalysisPhaseFailed
 
 		} else if failureApplicable {
-			// failureLimit was not reached in assessMetricFailureInconclusiveOrError above.
+			// failure limits were not violated in assessMetricFailureInconclusiveOrError above.
 			// AnalysisPhaseSuccessful below.
 		} else {
-			// This cannot happen, since one of failureLimit or consecutiveSuccessLimit will be applicable
-			// We validate that failureLimit >= 0 when consecutiveSuccessLimit == 0
+			// This cannot happen, since one of the failure limits or consecutiveSuccessLimit will be applicable
+			// We validate that a failure limit applies when consecutiveSuccessLimit == 0
 		}
 
 		logger.Infof("Metric Assessment Result - %s: Count (%s) Reached", v1alpha1.AnalysisPhaseSuccessful, effectiveCount.String())
@@ -703,10 +702,15 @@ func assessMetricFailureInconclusiveOrError(metric v1alpha1.Metric, result v1alp
 	var message string
 	var phase v1alpha1.AnalysisPhase
 
-	failureLimit := int32(0)
-	if metric.FailureLimit != nil {
-		failureLimit = int32(metric.FailureLimit.IntValue())
+	if metric.ConsecutiveFailureLimit != nil {
+		consecutiveFailureLimit := int32(metric.ConsecutiveFailureLimit.IntValue())
+		if result.ConsecutiveFailure > consecutiveFailureLimit {
+			phase = v1alpha1.AnalysisPhaseFailed
+			message = fmt.Sprintf("consecutiveFailures (%d) > consecutiveFailureLimit (%d)", result.ConsecutiveFailure, consecutiveFailureLimit)
+		}
 	}
+
+	failureLimit := defaults.GetFailureLimitOrDefault(&metric)
 	// If failureLimit is negative, that means it isn't applicable.
 	if failureLimit >= 0 && result.Failed > failureLimit {
 		phase = v1alpha1.AnalysisPhaseFailed

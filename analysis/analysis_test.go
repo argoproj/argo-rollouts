@@ -595,6 +595,167 @@ func TestAssessMetricStatusFailureLimit(t *testing.T) { // max failures
 	assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, assessMetricStatus(metric, result, true))
 }
 
+func TestAssessMetricStatusConsecutiveFailureLimit(t *testing.T) {
+	tests := []struct {
+		name                    string
+		consecutiveFailureLimit int
+		failureLimit            *int
+		consecutiveSuccessLimit *int
+		count                   *int
+		result                  v1alpha1.MetricResult
+		terminating             bool
+		expected                v1alpha1.AnalysisPhase
+	}{
+		{
+			name:                    "streak at the limit is tolerated",
+			consecutiveFailureLimit: 2,
+			result:                  v1alpha1.MetricResult{Failed: 2, ConsecutiveFailure: 2, Count: 2},
+			expected:                v1alpha1.AnalysisPhaseRunning,
+		},
+		{
+			name:                    "streak above the limit fails",
+			consecutiveFailureLimit: 2,
+			result:                  v1alpha1.MetricResult{Failed: 3, ConsecutiveFailure: 3, Count: 3},
+			expected:                v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:                    "zero tolerates no failure",
+			consecutiveFailureLimit: 0,
+			result:                  v1alpha1.MetricResult{Failed: 1, ConsecutiveFailure: 1, Count: 1},
+			expected:                v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:                    "isolated failures are tolerated when failureLimit is unset",
+			consecutiveFailureLimit: 2,
+			result:                  v1alpha1.MetricResult{Failed: 20, ConsecutiveFailure: 1, Count: 40},
+			expected:                v1alpha1.AnalysisPhaseRunning,
+		},
+		{
+			name:                    "explicit failureLimit still applies",
+			consecutiveFailureLimit: 2,
+			failureLimit:            ptr.To(3),
+			result:                  v1alpha1.MetricResult{Failed: 4, ConsecutiveFailure: 1, Count: 8},
+			expected:                v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:                    "explicit zero failureLimit still applies",
+			consecutiveFailureLimit: 2,
+			failureLimit:            ptr.To(0),
+			result:                  v1alpha1.MetricResult{Failed: 1, ConsecutiveFailure: 1, Count: 1},
+			expected:                v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:                    "count reached without violating the limit succeeds",
+			consecutiveFailureLimit: 2,
+			count:                   ptr.To(5),
+			result:                  v1alpha1.MetricResult{Failed: 3, ConsecutiveFailure: 2, Count: 5},
+			expected:                v1alpha1.AnalysisPhaseSuccessful,
+		},
+		{
+			name:                    "count reached without success streak is inconclusive",
+			consecutiveFailureLimit: 2,
+			consecutiveSuccessLimit: ptr.To(3),
+			count:                   ptr.To(5),
+			result:                  v1alpha1.MetricResult{Failed: 3, ConsecutiveFailure: 1, Count: 5},
+			expected:                v1alpha1.AnalysisPhaseInconclusive,
+		},
+		{
+			name:                    "success streak concludes before any limit is violated",
+			consecutiveFailureLimit: 2,
+			consecutiveSuccessLimit: ptr.To(3),
+			result:                  v1alpha1.MetricResult{Failed: 2, Successful: 3, ConsecutiveSuccess: 3, Count: 5},
+			expected:                v1alpha1.AnalysisPhaseSuccessful,
+		},
+		{
+			name:                    "terminating with the limit violated fails",
+			consecutiveFailureLimit: 1,
+			result:                  v1alpha1.MetricResult{Failed: 2, ConsecutiveFailure: 2, Count: 2},
+			terminating:             true,
+			expected:                v1alpha1.AnalysisPhaseFailed,
+		},
+		{
+			name:                    "terminating within the limit succeeds",
+			consecutiveFailureLimit: 1,
+			result:                  v1alpha1.MetricResult{Failed: 2, ConsecutiveFailure: 1, Count: 3},
+			terminating:             true,
+			expected:                v1alpha1.AnalysisPhaseSuccessful,
+		},
+	}
+	toIntOrString := func(i *int) *intstr.IntOrString {
+		if i == nil {
+			return nil
+		}
+		return ptr.To(intstr.FromInt(*i))
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			metric := v1alpha1.Metric{
+				Name:                    "success-rate",
+				Interval:                "60s",
+				ConsecutiveFailureLimit: ptr.To(intstr.FromInt(test.consecutiveFailureLimit)),
+				FailureLimit:            toIntOrString(test.failureLimit),
+				ConsecutiveSuccessLimit: toIntOrString(test.consecutiveSuccessLimit),
+				Count:                   toIntOrString(test.count),
+			}
+			result := test.result
+			result.Measurements = []v1alpha1.Measurement{newMeasurement(v1alpha1.AnalysisPhaseSuccessful)}
+			assert.Equal(t, test.expected, assessMetricStatus(metric, result, test.terminating))
+		})
+	}
+}
+
+// TestConsecutiveFailureCounter verifies that only failures extend the streak and every other outcome resets it
+func TestConsecutiveFailureCounter(t *testing.T) {
+	tests := []struct {
+		measurement                v1alpha1.AnalysisPhase
+		expectedConsecutiveFailure int32
+		expectedPhase              v1alpha1.AnalysisPhase
+	}{
+		{v1alpha1.AnalysisPhaseFailed, 3, v1alpha1.AnalysisPhaseFailed},
+		{v1alpha1.AnalysisPhaseSuccessful, 0, v1alpha1.AnalysisPhaseRunning},
+		{v1alpha1.AnalysisPhaseInconclusive, 0, v1alpha1.AnalysisPhaseRunning},
+		{v1alpha1.AnalysisPhaseError, 0, v1alpha1.AnalysisPhaseRunning},
+	}
+	for _, test := range tests {
+		t.Run(string(test.measurement), func(t *testing.T) {
+			f := newFixture(t)
+			defer f.Close()
+			c, _, _ := f.newController(noResyncPeriodFunc)
+			run := v1alpha1.AnalysisRun{
+				Spec: v1alpha1.AnalysisRunSpec{
+					Metrics: []v1alpha1.Metric{{
+						Name:                    "test",
+						Interval:                "60s",
+						InconclusiveLimit:       ptr.To(intstr.FromInt(1)),
+						ConsecutiveFailureLimit: ptr.To(intstr.FromInt(2)),
+						Provider:                v1alpha1.MetricProvider{Job: &v1alpha1.JobMetric{}},
+					}},
+				},
+				Status: v1alpha1.AnalysisRunStatus{
+					Phase: v1alpha1.AnalysisPhaseRunning,
+					MetricResults: []v1alpha1.MetricResult{{
+						Name:               "test",
+						Phase:              v1alpha1.AnalysisPhaseRunning,
+						ConsecutiveFailure: 2,
+						Failed:             2,
+						Count:              2,
+					}},
+				},
+			}
+			f.provider.On("Run", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(newMeasurement(test.measurement), nil)
+
+			newRun := c.reconcileAnalysisRun(&run)
+			result := newRun.Status.MetricResults[0]
+			assert.Equal(t, test.expectedConsecutiveFailure, result.ConsecutiveFailure)
+			assert.Equal(t, test.expectedPhase, result.Phase)
+			assert.Equal(t, test.expectedPhase, newRun.Status.Phase)
+			if test.expectedPhase == v1alpha1.AnalysisPhaseFailed {
+				assert.Contains(t, newRun.Status.Message, "consecutiveFailures (3) > consecutiveFailureLimit (2)")
+			}
+		})
+	}
+}
+
 func TestAssessMetricStatusConsecutiveSuccessLimit(t *testing.T) {
 	failureLimit := intstr.FromInt(-1)
 	consecutiveSuccessLimit := intstr.FromInt(3)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
+	"github.com/argoproj/argo-rollouts/utils/defaults"
 	templateutil "github.com/argoproj/argo-rollouts/utils/template"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -152,10 +153,7 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 		count = metric.Count.IntValue()
 	}
 
-	failureLimit := 0
-	if metric.FailureLimit != nil {
-		failureLimit = metric.FailureLimit.IntValue()
-	}
+	failureLimit := int(defaults.GetFailureLimitOrDefault(&metric))
 
 	consecutiveSuccessLimit := 0
 	if metric.ConsecutiveSuccessLimit != nil {
@@ -174,9 +172,13 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 	if failureLimit < -1 {
 		return fmt.Errorf("failureLimit must be >= 0, or -1 to be disabled")
 	}
+	if metric.ConsecutiveFailureLimit != nil && metric.ConsecutiveFailureLimit.IntValue() < 0 {
+		return fmt.Errorf("consecutiveFailureLimit must be >= 0")
+	}
 	// if consecutiveSuccessLimit is disabled (set to 0), AND
-	// failureLimit is disabled (set to -1), then this is invalid
-	if consecutiveSuccessLimit == 0 && failureLimit == -1 {
+	// failureLimit is disabled (set to -1), AND
+	// consecutiveFailureLimit is not set, then this is invalid
+	if consecutiveSuccessLimit == 0 && failureLimit == -1 && metric.ConsecutiveFailureLimit == nil {
 		return fmt.Errorf("failureLimit and consecutiveSuccessLimit cannot both be disabled")
 	}
 
@@ -197,6 +199,10 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 			if count < consecutiveSuccessLimit {
 				return fmt.Errorf("count must be >= consecutiveSuccessLimit")
 			}
+		}
+
+		if metric.ConsecutiveFailureLimit != nil && count < metric.ConsecutiveFailureLimit.IntValue() {
+			return fmt.Errorf("count must be >= consecutiveFailureLimit")
 		}
 
 		if count < inconclusiveLimit {

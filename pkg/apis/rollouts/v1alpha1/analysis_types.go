@@ -111,8 +111,8 @@ type Metric struct {
 	// either condition, the measurement is considered Inconclusive
 	FailureCondition string `json:"failureCondition,omitempty" protobuf:"bytes,6,opt,name=failureCondition"`
 	// FailureLimit is the maximum number of times the measurement is allowed to fail, before the
-	// entire metric is considered Failed (default: 0)
-	// -1 for making it disabled (when opting to use ConsecutiveSuccessLimit solely)
+	// entire metric is considered Failed (default: 0, or disabled when ConsecutiveFailureLimit is set)
+	// -1 for making it disabled (when opting to use ConsecutiveSuccessLimit or ConsecutiveFailureLimit solely)
 	FailureLimit *intstrutil.IntOrString `json:"failureLimit,omitempty" protobuf:"bytes,7,opt,name=failureLimit"`
 	// InconclusiveLimit is the maximum number of times the measurement is allowed to measure
 	// Inconclusive, before the entire metric is considered Inconclusive (default: 0)
@@ -125,6 +125,9 @@ type Metric struct {
 	// ConsecutiveSuccessLimit is the number of consecutive times the measurement must succeed for the
 	// entire metric to be considered Successful (default: 0, which means it's disabled)
 	ConsecutiveSuccessLimit *intstrutil.IntOrString `json:"consecutiveSuccessLimit,omitempty" protobuf:"bytes,11,opt,name=consecutiveSuccessLimit"`
+	// ConsecutiveFailureLimit is the maximum number of times the measurement is allowed to fail in
+	// succession, before the entire metric is considered Failed (default: unset, which means it's disabled)
+	ConsecutiveFailureLimit *intstrutil.IntOrString `json:"consecutiveFailureLimit,omitempty" protobuf:"bytes,12,opt,name=consecutiveFailureLimit"`
 }
 
 // DryRun defines the settings for running the analysis in Dry-Run mode.
@@ -539,6 +542,9 @@ type MetricResult struct {
 	// ConsecutiveSuccess is the number of times a measurement was successful in succession
 	// Resets to zero when failures, inconclusive measurements, or errors are encountered
 	ConsecutiveSuccess int32 `json:"consecutiveSuccess,omitempty" protobuf:"varint,13,opt,name=consecutiveSuccess"`
+	// ConsecutiveFailure is the number of times a measurement failed in succession
+	// Resets to zero when successful or inconclusive measurements, or errors are encountered
+	ConsecutiveFailure int32 `json:"consecutiveFailure,omitempty" protobuf:"varint,14,opt,name=consecutiveFailure"`
 }
 
 // Measurement is a point in time result value of a single metric, and the time it was measured

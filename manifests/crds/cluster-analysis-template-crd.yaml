@@ -150,6 +150,14 @@ spec:
                         ConsecutiveErrorLimit is the maximum number of times the measurement is allowed to error in
                         succession, before the metric is considered error (default: 4)
                       x-kubernetes-int-or-string: true
+                    consecutiveFailureLimit:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: |-
+                        ConsecutiveFailureLimit is the maximum number of times the measurement is allowed to fail in
+                        succession, before the entire metric is considered Failed (default: unset, which means it's disabled)
+                      x-kubernetes-int-or-string: true
                     consecutiveSuccessLimit:
                       anyOf:
                       - type: integer
@@ -179,8 +187,8 @@ spec:
                       - type: string
                       description: |-
                         FailureLimit is the maximum number of times the measurement is allowed to fail, before the
-                        entire metric is considered Failed (default: 0)
-                        -1 for making it disabled (when opting to use ConsecutiveSuccessLimit solely)
+                        entire metric is considered Failed (default: 0, or disabled when ConsecutiveFailureLimit is set)
+                        -1 for making it disabled (when opting to use ConsecutiveSuccessLimit or ConsecutiveFailureLimit solely)
                       x-kubernetes-int-or-string: true
                     inconclusiveLimit:
                       anyOf:
