@@ -13,7 +13,7 @@ import MetricChart from '../metric-chart/metric-chart';
 import MetricTable from '../metric-table/metric-table';
 import QueryBox from '../query-box/query-box';
 import {AnalysisStatus, FunctionalStatus, TransformedMetricSpec, TransformedMetricStatus} from '../types';
-import {isFiniteNumber} from '../transforms';
+import {isFiniteNumber, toLimit} from '../transforms';
 import {METRIC_CONSECUTIVE_ERROR_LIMIT_DEFAULT, METRIC_FAILURE_LIMIT_DEFAULT, METRIC_INCONCLUSIVE_LIMIT_DEFAULT, METRIC_CONSECUTIVE_SUCCESS_LIMIT_DEFAULT, METRIC_CONSECUTIVE_FAILURE_LIMIT_DEFAULT} from '../constants';
 
 import classNames from 'classnames';
@@ -34,10 +34,10 @@ interface MetricPanelProps {
 
 const MetricPanel = ({className, metricName, metricSpec, metricResults, status, substatus}: MetricPanelProps) => {
     const consecutiveErrorLimit = isFiniteNumber(metricSpec.consecutiveErrorLimit ?? null) ? metricSpec.consecutiveErrorLimit : METRIC_CONSECUTIVE_ERROR_LIMIT_DEFAULT;
-    const consecutiveFailureLimit = isFiniteNumber(metricSpec.consecutiveFailureLimit ?? null) ? metricSpec.consecutiveFailureLimit : METRIC_CONSECUTIVE_FAILURE_LIMIT_DEFAULT;
+    const consecutiveFailureLimit = toLimit(metricSpec.consecutiveFailureLimit) ?? METRIC_CONSECUTIVE_FAILURE_LIMIT_DEFAULT;
     // an unset failureLimit does not apply when consecutiveFailureLimit is set
-    const defaultFailureLimit = isFiniteNumber(metricSpec.consecutiveFailureLimit ?? null) ? -1 : METRIC_FAILURE_LIMIT_DEFAULT;
-    const failureLimit = isFiniteNumber(metricSpec.failureLimit ?? null) ? metricSpec.failureLimit : defaultFailureLimit;
+    const defaultFailureLimit = metricSpec.consecutiveFailureLimit != null ? -1 : METRIC_FAILURE_LIMIT_DEFAULT;
+    const failureLimit = toLimit(metricSpec.failureLimit) ?? defaultFailureLimit;
     const inconclusiveLimit = isFiniteNumber(metricSpec.inconclusiveLimit ?? null) ? metricSpec.inconclusiveLimit : METRIC_INCONCLUSIVE_LIMIT_DEFAULT;
     const consecutiveSuccessLimit = isFiniteNumber(metricSpec.consecutiveSuccessLimit ?? null) ? metricSpec.consecutiveSuccessLimit : METRIC_CONSECUTIVE_SUCCESS_LIMIT_DEFAULT;
 

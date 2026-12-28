@@ -14,6 +14,12 @@ import {AnalysisStatus, FunctionalStatus, MeasurementSetInfo, MeasurementValueIn
 
 export const isFiniteNumber = (value: any) => Number.isFinite(value);
 
+// a metric limit is an int-or-string; strings that are not whole numbers, such as templated args, are undefined
+export const toLimit = (value: any): number | undefined => {
+    const limit = typeof value === 'string' && /^[+-]?\d+$/.test(value) ? Number(value) : value;
+    return isFiniteNumber(limit) ? limit : undefined;
+};
+
 export const roundNumber = (value: number): number => Math.round(value * 100) / 100;
 
 export const isValidDate = (value?: string): boolean => value !== undefined && moment(value).isValid();

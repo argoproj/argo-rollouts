@@ -26,6 +26,7 @@ import {
     metricSubstatus,
     printableCloudWatchQuery,
     printableDatadogQuery,
+    toLimit,
     transformMeasurementValue,
     transformMeasurements,
 } from './transforms';
@@ -618,5 +619,21 @@ describe('analysis modal transforms', () => {
                 {value: '15', chartValue: 15, tableValue: 15},
             ],
         });
+    });
+});
+
+describe('analysis modal transforms: toLimit', () => {
+    it('reads numbers and numeric strings', () => {
+        expect(toLimit(2)).toBe(2);
+        expect(toLimit('2')).toBe(2);
+        expect(toLimit('0')).toBe(0);
+        expect(toLimit('-1')).toBe(-1);
+    });
+
+    it('returns undefined for unset values and templated args', () => {
+        expect(toLimit(undefined)).toBeUndefined();
+        expect(toLimit(null)).toBeUndefined();
+        expect(toLimit('')).toBeUndefined();
+        expect(toLimit('{{args.limit}}')).toBeUndefined();
     });
 });
