@@ -840,6 +840,9 @@ If `count` is set and reached without any limit being exceeded, the metric is Su
     An Argo Rollouts controller and CRDs that predate this field ignore it, and apply only `failureLimit`
     (default `0`). Upgrade the CRDs together with the controller.
 
+    Before downgrading the controller, finish or terminate any running analysis that uses this field. An older
+    controller drops the failure streak from the run's status.
+
 ## ConsecutiveSuccessLimit and FailureLimit
 
 !!! important
