@@ -3,6 +3,7 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -33,6 +35,9 @@ const (
 	SuccessfulAssessmentRunTerminatedResult = "Metric Assessment Result - Successful: Run Terminated"
 
 	sharedSecretLabel = "argo-rollouts.argoproj.io/shared-secret"
+
+	// secretPlaceholder stands in for the value of a secret argument in resolved metrics
+	secretPlaceholder = "temp-for-secret"
 )
 
 type SharedSecretMode string
@@ -91,9 +96,23 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		return run
 	}
 
+	secretLimits, err := c.resolveSecretLimits(run, resolvedMetrics)
+	if err != nil {
+		message := fmt.Sprintf("Unable to resolve metric arguments: %v", err)
+		logger.Warn(message)
+		run.Status.Phase = v1alpha1.AnalysisPhaseError
+		run.Status.Message = message
+		c.recordAnalysisRunCompletionEvent(run)
+		return run
+	}
+
 	err = analysisutil.ValidateMetrics(resolvedMetrics)
 	if err != nil {
 		message := fmt.Sprintf("Analysis spec invalid: %v", err)
+		if secretLimits {
+			// validation errors can quote limit values
+			message = "Analysis spec invalid (details omitted because a metric limit comes from a secret)"
+		}
 		logger.Warn(message)
 		run.Status.Phase = v1alpha1.AnalysisPhaseError
 		run.Status.Message = message
@@ -170,7 +189,7 @@ func getResolvedMetricsWithoutSecrets(metrics []v1alpha1.Metric, args []v1alpha1
 		newArg := arg.DeepCopy()
 		if newArg.ValueFrom != nil && newArg.ValueFrom.SecretKeyRef != nil {
 			newArg.ValueFrom = nil
-			newArg.Value = ptr.To[string]("temp-for-secret")
+			newArg.Value = ptr.To[string](secretPlaceholder)
 		}
 		newArgs = append(newArgs, *newArg)
 	}
@@ -183,6 +202,71 @@ func getResolvedMetricsWithoutSecrets(metrics []v1alpha1.Metric, args []v1alpha1
 		resolvedMetrics = append(resolvedMetrics, *resolvedMetric)
 	}
 	return resolvedMetrics, nil
+}
+
+type limitField struct {
+	name  string
+	value *intstr.IntOrString
+}
+
+// limitFields returns the numeric fields which control how a metric is measured and assessed. Unset fields
+// have a nil value.
+func limitFields(metric *v1alpha1.Metric) []limitField {
+	return []limitField{
+		{"count", metric.Count},
+		{"failureLimit", metric.FailureLimit},
+		{"inconclusiveLimit", metric.InconclusiveLimit},
+		{"consecutiveErrorLimit", metric.ConsecutiveErrorLimit},
+		{"consecutiveSuccessLimit", metric.ConsecutiveSuccessLimit},
+	}
+}
+
+func isSecretBacked(field limitField) bool {
+	return field.value != nil && strings.Contains(field.value.String(), secretPlaceholder)
+}
+
+// resolveSecretLimits replaces the placeholder in the limit fields of resolvedMetrics with the values of the
+// referenced secrets. All other fields keep the placeholder. It reports whether any limit comes from a secret.
+func (c *Controller) resolveSecretLimits(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric) (bool, error) {
+	secretBacked := false
+	for i := range resolvedMetrics {
+		for _, field := range limitFields(&resolvedMetrics[i]) {
+			secretBacked = secretBacked || isSecretBacked(field)
+		}
+	}
+	if !secretBacked {
+		return false, nil
+	}
+
+	// resolveArgs writes secret values into the args it is given, so pass it a copy
+	args := make([]v1alpha1.Argument, len(run.Spec.Args))
+	for i := range run.Spec.Args {
+		run.Spec.Args[i].DeepCopyInto(&args[i])
+	}
+	tasks := make([]metricTask, len(run.Spec.Metrics))
+	for i := range run.Spec.Metrics {
+		tasks[i] = metricTask{metric: run.Spec.Metrics[i]}
+	}
+	tasks, _, err := c.resolveArgs(tasks, args, run.Namespace)
+	if err != nil {
+		return true, err
+	}
+
+	for i := range resolvedMetrics {
+		actual := limitFields(&tasks[i].metric)
+		for j, field := range limitFields(&resolvedMetrics[i]) {
+			if !isSecretBacked(field) {
+				continue
+			}
+			value, err := strconv.ParseInt(actual[j].value.String(), 10, 32)
+			if err != nil {
+				// the parse error is not wrapped because it quotes the secret value
+				return true, fmt.Errorf("metric %q: %s must be an integer that fits in an int32", resolvedMetrics[i].Name, field.name)
+			}
+			*field.value = intstr.FromInt32(int32(value))
+		}
+	}
+	return true, nil
 }
 
 func (c *Controller) recordAnalysisRunCompletionEvent(run *v1alpha1.AnalysisRun) {

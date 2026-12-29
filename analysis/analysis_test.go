@@ -2798,3 +2798,109 @@ func TestResolveArgsRejectsSharedSecretWhenNamespaceUnset(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "disabled")
 }
+
+func TestReconcileAnalysisRunSecretBackedLimits(t *testing.T) {
+	newRun := func(metric v1alpha1.Metric) *v1alpha1.AnalysisRun {
+		metric.Name = "secret-limit"
+		metric.Provider = v1alpha1.MetricProvider{Job: &v1alpha1.JobMetric{}}
+		return &v1alpha1.AnalysisRun{
+			ObjectMeta: metav1.ObjectMeta{Namespace: metav1.NamespaceDefault},
+			Spec: v1alpha1.AnalysisRunSpec{
+				Metrics: []v1alpha1.Metric{metric},
+				Args: []v1alpha1.Argument{{
+					Name:      "limit",
+					ValueFrom: &v1alpha1.ValueFrom{SecretKeyRef: &v1alpha1.SecretKeyRef{Name: "limits", Key: "limit"}},
+				}},
+			},
+		}
+	}
+	newController := func(t *testing.T, f *fixture, secretValue string) *Controller {
+		c, _, _ := f.newController(noResyncPeriodFunc)
+		_, err := f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Create(context.TODO(), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "limits"},
+			Data:       map[string][]byte{"limit": []byte(secretValue)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		return c
+	}
+	fromArg := func() *intstr.IntOrString {
+		return ptr.To(intstr.FromString("{{args.limit}}"))
+	}
+	// reconcile takes one measurement with the given phase
+	reconcile := func(f *fixture, c *Controller, run *v1alpha1.AnalysisRun, phase v1alpha1.AnalysisPhase) *v1alpha1.AnalysisRun {
+		f.provider.On("Run", mock.Anything, mock.Anything).Return(newMeasurement(phase), nil).Once()
+		f.provider.On("GetMetadata", mock.Anything).Return(map[string]string{}).Once()
+		for _, result := range run.Status.MetricResults {
+			for i := range result.Measurements {
+				result.Measurements[i].FinishedAt = ptr.To(metav1.NewTime(time.Now().Add(-time.Hour)))
+			}
+		}
+		return c.reconcileAnalysisRun(run)
+	}
+
+	t.Run("failureLimit is taken from the secret", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, "2")
+		run := newRun(v1alpha1.Metric{FailureLimit: fromArg(), Interval: "1s"})
+
+		for i := 0; i < 2; i++ {
+			run = reconcile(f, c, run, v1alpha1.AnalysisPhaseFailed)
+			assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+		}
+		run = reconcile(f, c, run, v1alpha1.AnalysisPhaseFailed)
+		assert.Equal(t, v1alpha1.AnalysisPhaseFailed, run.Status.Phase)
+	})
+
+	t.Run("count is taken from the secret", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, "2")
+		run := newRun(v1alpha1.Metric{Count: fromArg(), Interval: "1s"})
+
+		run = reconcile(f, c, run, v1alpha1.AnalysisPhaseSuccessful)
+		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+		run = reconcile(f, c, run, v1alpha1.AnalysisPhaseSuccessful)
+		assert.Equal(t, v1alpha1.AnalysisPhaseSuccessful, run.Status.Phase)
+	})
+
+	t.Run("a secret which is not an integer errors the run without quoting it", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, "hunter2")
+
+		run := c.reconcileAnalysisRun(newRun(v1alpha1.Metric{FailureLimit: fromArg()}))
+
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.Phase)
+		assert.Equal(t, `Unable to resolve metric arguments: metric "secret-limit": failureLimit must be an integer that fits in an int32`, run.Status.Message)
+	})
+
+	t.Run("a validation error does not quote the secret", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, "987654")
+
+		run := c.reconcileAnalysisRun(newRun(v1alpha1.Metric{Count: ptr.To(intstr.FromInt(1)), FailureLimit: fromArg()}))
+
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.Phase)
+		assert.Contains(t, run.Status.Message, "Analysis spec invalid")
+		assert.NotContains(t, run.Status.Message, "987654")
+	})
+
+	t.Run("the run's args do not receive the secret value", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, "2")
+		run := newRun(v1alpha1.Metric{FailureLimit: fromArg()})
+		resolved, err := getResolvedMetricsWithoutSecrets(run.Spec.Metrics, run.Spec.Args)
+		require.NoError(t, err)
+
+		secretBacked, err := c.resolveSecretLimits(run, resolved)
+
+		require.NoError(t, err)
+		assert.True(t, secretBacked)
+		assert.Equal(t, 2, resolved[0].FailureLimit.IntValue())
+		assert.Nil(t, run.Spec.Args[0].Value)
+		assert.Equal(t, "{{args.limit}}", run.Spec.Metrics[0].FailureLimit.String())
+	})
+}
