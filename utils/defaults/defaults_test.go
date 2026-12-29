@@ -376,6 +376,16 @@ func TestGetConsecutiveErrorLimitOrDefault(t *testing.T) {
 	assert.Equal(t, DefaultConsecutiveErrorLimit, GetConsecutiveErrorLimitOrDefault(metricDefaultValue))
 }
 
+func TestGetFailureLimitOrDefault(t *testing.T) {
+	two := intstr.FromInt(2)
+	five := intstr.FromInt(5)
+
+	assert.Equal(t, DefaultFailureLimit, GetFailureLimitOrDefault(&v1alpha1.Metric{}))
+	assert.Equal(t, int32(5), GetFailureLimitOrDefault(&v1alpha1.Metric{FailureLimit: &five}))
+	assert.Equal(t, DisabledFailureLimit, GetFailureLimitOrDefault(&v1alpha1.Metric{ConsecutiveFailureLimit: &two}))
+	assert.Equal(t, int32(5), GetFailureLimitOrDefault(&v1alpha1.Metric{ConsecutiveFailureLimit: &two, FailureLimit: &five}))
+}
+
 func TestSetDefaults(t *testing.T) {
 	SetVerifyTargetGroup(true)
 	assert.True(t, VerifyTargetGroup())

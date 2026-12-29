@@ -35,6 +35,10 @@ const (
 	// DefaultConsecutiveErrorLimit is the default number times a metric can error in sequence before
 	// erroring the entire metric.
 	DefaultConsecutiveErrorLimit int32 = 4
+	// DefaultFailureLimit is the default number of measurement failures a metric tolerates
+	DefaultFailureLimit int32 = 0
+	// DisabledFailureLimit marks failureLimit as not applicable
+	DisabledFailureLimit int32 = -1
 	// DefaultQPS is the default Queries Per Second (QPS) for client side throttling to the K8s API server
 	DefaultQPS float32 = 40.0
 	// DefaultBurst is the default value for Burst for client side throttling to the K8s API server
@@ -257,6 +261,19 @@ func GetAutoPromotionEnabledOrDefault(rollout *v1alpha1.Rollout) bool {
 		return DefaultAutoPromotionEnabled
 	}
 	return *rollout.Spec.Strategy.BlueGreen.AutoPromotionEnabled
+}
+
+// GetFailureLimitOrDefault returns the failureLimit of a metric. A negative value means the limit is not
+// applicable. An unset failureLimit means no failures are tolerated, unless consecutiveFailureLimit is
+// set, in which case only the latter applies.
+func GetFailureLimitOrDefault(metric *v1alpha1.Metric) int32 {
+	if metric.FailureLimit != nil {
+		return int32(metric.FailureLimit.IntValue())
+	}
+	if metric.ConsecutiveFailureLimit != nil {
+		return DisabledFailureLimit
+	}
+	return DefaultFailureLimit
 }
 
 func GetConsecutiveErrorLimitOrDefault(metric *v1alpha1.Metric) int32 {

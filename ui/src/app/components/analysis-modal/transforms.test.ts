@@ -26,6 +26,8 @@ import {
     metricSubstatus,
     printableCloudWatchQuery,
     printableDatadogQuery,
+    toLimit,
+    transformMetrics,
     transformMeasurementValue,
     transformMeasurements,
 } from './transforms';
@@ -618,5 +620,53 @@ describe('analysis modal transforms', () => {
                 {value: '15', chartValue: 15, tableValue: 15},
             ],
         });
+    });
+});
+
+describe('analysis modal transforms: toLimit', () => {
+    it('reads numbers and numeric strings', () => {
+        expect(toLimit(2)).toBe(2);
+        expect(toLimit('2')).toBe(2);
+        expect(toLimit('0')).toBe(0);
+        expect(toLimit('-1')).toBe(-1);
+    });
+
+    it('returns undefined for unset values and templated args', () => {
+        expect(toLimit(undefined)).toBeUndefined();
+        expect(toLimit(null)).toBeUndefined();
+        expect(toLimit('')).toBeUndefined();
+        expect(toLimit('{{args.limit}}')).toBeUndefined();
+    });
+});
+
+describe('analysis modal transforms: transformMetrics limits', () => {
+    const limits = (metric: any) =>
+        transformMetrics({
+            spec: {
+                args: [{name: 'limit', value: '2'}],
+                metrics: [{name: 'web', provider: {}, ...metric}],
+            },
+            status: {metricResults: [{name: 'web'}]},
+        } as any).web.spec as any;
+
+    it('fills args into templated limits', () => {
+        const spec = limits({consecutiveFailureLimit: '{{args.limit}}', failureLimit: '{{ args.limit }}'});
+        expect(toLimit(spec.consecutiveFailureLimit)).toBe(2);
+        expect(toLimit(spec.failureLimit)).toBe(2);
+    });
+
+    it('looks up arg names that contain dots', () => {
+        const args = [
+            {name: 'limit', value: '9'},
+            {name: 'limit.total', value: '2'},
+        ];
+        expect(interpolateQuery('{{args.limit.total}}', args)).toBe('2');
+        expect(interpolateQuery('{{args.limit}}', args)).toBe('9');
+    });
+
+    it('keeps numbers and unset limits as they are', () => {
+        const spec = limits({consecutiveFailureLimit: 3});
+        expect(spec.consecutiveFailureLimit).toBe(3);
+        expect(spec.failureLimit).toBeUndefined();
     });
 });

@@ -13,8 +13,8 @@ import MetricChart from '../metric-chart/metric-chart';
 import MetricTable from '../metric-table/metric-table';
 import QueryBox from '../query-box/query-box';
 import {AnalysisStatus, FunctionalStatus, TransformedMetricSpec, TransformedMetricStatus} from '../types';
-import {isFiniteNumber} from '../transforms';
-import {METRIC_CONSECUTIVE_ERROR_LIMIT_DEFAULT, METRIC_FAILURE_LIMIT_DEFAULT, METRIC_INCONCLUSIVE_LIMIT_DEFAULT, METRIC_CONSECUTIVE_SUCCESS_LIMIT_DEFAULT} from '../constants';
+import {isFiniteNumber, toLimit} from '../transforms';
+import {METRIC_CONSECUTIVE_ERROR_LIMIT_DEFAULT, METRIC_FAILURE_LIMIT_DEFAULT, METRIC_INCONCLUSIVE_LIMIT_DEFAULT, METRIC_CONSECUTIVE_SUCCESS_LIMIT_DEFAULT, METRIC_CONSECUTIVE_FAILURE_LIMIT_DEFAULT} from '../constants';
 
 import classNames from 'classnames';
 import './styles.scss';
@@ -34,7 +34,10 @@ interface MetricPanelProps {
 
 const MetricPanel = ({className, metricName, metricSpec, metricResults, status, substatus}: MetricPanelProps) => {
     const consecutiveErrorLimit = isFiniteNumber(metricSpec.consecutiveErrorLimit ?? null) ? metricSpec.consecutiveErrorLimit : METRIC_CONSECUTIVE_ERROR_LIMIT_DEFAULT;
-    const failureLimit = isFiniteNumber(metricSpec.failureLimit ?? null) ? metricSpec.failureLimit : METRIC_FAILURE_LIMIT_DEFAULT;
+    const consecutiveFailureLimit = toLimit(metricSpec.consecutiveFailureLimit) ?? METRIC_CONSECUTIVE_FAILURE_LIMIT_DEFAULT;
+    // an unset failureLimit does not apply when consecutiveFailureLimit is set
+    const defaultFailureLimit = metricSpec.consecutiveFailureLimit != null ? -1 : METRIC_FAILURE_LIMIT_DEFAULT;
+    const failureLimit = toLimit(metricSpec.failureLimit) ?? defaultFailureLimit;
     const inconclusiveLimit = isFiniteNumber(metricSpec.inconclusiveLimit ?? null) ? metricSpec.inconclusiveLimit : METRIC_INCONCLUSIVE_LIMIT_DEFAULT;
     const consecutiveSuccessLimit = isFiniteNumber(metricSpec.consecutiveSuccessLimit ?? null) ? metricSpec.consecutiveSuccessLimit : METRIC_CONSECUTIVE_SUCCESS_LIMIT_DEFAULT;
 
@@ -112,11 +115,14 @@ const MetricPanel = ({className, metricName, metricSpec, metricResults, status, 
                     // @ts-ignore
                     maxFailures={failureLimit}
                     // @ts-ignore
+                    maxConsecutiveFailures={consecutiveFailureLimit}
+                    // @ts-ignore
                     maxInconclusives={inconclusiveLimit}
                     // @ts-ignore
                     consecutiveSuccessLimit={consecutiveSuccessLimit}
                     consecutiveSuccesses={metricResults.consecutiveSuccess ?? 0}
                     consecutiveErrors={metricResults.consecutiveError ?? 0}
+                    consecutiveFailures={metricResults.consecutiveFailure ?? 0}
                     failures={metricResults.failed ?? 0}
                     inconclusives={metricResults.inconclusive ?? 0}
                     showIcons={metricResults.measurements?.length > 0}

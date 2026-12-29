@@ -63,10 +63,12 @@ interface CriteriaListProps {
     analysisStatus: AnalysisStatus;
     className?: string[] | string;
     consecutiveErrors: number;
+    consecutiveFailures: number;
     consecutiveSuccesses: number;
     failures: number;
     inconclusives: number;
     maxConsecutiveErrors: number;
+    maxConsecutiveFailures: number;
     maxFailures: number;
     maxInconclusives: number;
     consecutiveSuccessLimit: number;
@@ -77,10 +79,12 @@ const CriteriaList = ({
     analysisStatus,
     className,
     consecutiveErrors,
+    consecutiveFailures,
     consecutiveSuccesses,
     failures,
     inconclusives,
     maxConsecutiveErrors,
+    maxConsecutiveFailures,
     maxFailures,
     maxInconclusives,
     consecutiveSuccessLimit,
@@ -88,12 +92,14 @@ const CriteriaList = ({
 }: CriteriaListProps) => {
     let failureStatus = defaultCriterionStatus(analysisStatus);
     let errorStatus = defaultCriterionStatus(analysisStatus);
+    let consecutiveFailureStatus = defaultCriterionStatus(analysisStatus);
     let inconclusiveStatus = defaultCriterionStatus(analysisStatus);
     let successStatus = defaultCriterionStatus(analysisStatus);
 
     if (analysisStatus !== AnalysisStatus.Pending && analysisStatus !== AnalysisStatus.Running) {
         failureStatus = failures <= maxFailures ? CriterionStatus.Pass : CriterionStatus.Fail;
         errorStatus = consecutiveErrors <= maxConsecutiveErrors ? CriterionStatus.Pass : CriterionStatus.Fail;
+        consecutiveFailureStatus = consecutiveFailures <= maxConsecutiveFailures ? CriterionStatus.Pass : CriterionStatus.Fail;
         inconclusiveStatus = inconclusives <= maxInconclusives ? CriterionStatus.Pass : CriterionStatus.Fail;
         successStatus = consecutiveSuccesses >= consecutiveSuccessLimit ? CriterionStatus.Pass : CriterionStatus.Fail;
     }
@@ -108,6 +114,11 @@ const CriteriaList = ({
             {maxFailures > -1 && (
                 <CriteriaListItem status={failureStatus} showIcon={showIcons}>
                     <Text>{criterionLabel('measurement failures', maxFailures)}</Text>
+                </CriteriaListItem>
+            )}
+            {maxConsecutiveFailures > -1 && (
+                <CriteriaListItem status={consecutiveFailureStatus} showIcon={showIcons}>
+                    <Text>{criterionLabel('consecutive measurement failures', maxConsecutiveFailures)}</Text>
                 </CriteriaListItem>
             )}
             {maxConsecutiveErrors > -1 && (

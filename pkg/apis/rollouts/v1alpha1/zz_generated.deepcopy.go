@@ -1771,6 +1771,11 @@ func (in *Metric) DeepCopyInto(out *Metric) {
 		*out = new(intstr.IntOrString)
 		**out = **in
 	}
+	if in.ConsecutiveFailureLimit != nil {
+		in, out := &in.ConsecutiveFailureLimit, &out.ConsecutiveFailureLimit
+		*out = new(intstr.IntOrString)
+		**out = **in
+	}
 	return
 }
 

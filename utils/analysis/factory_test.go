@@ -442,6 +442,50 @@ func TestValidateMetrics(t *testing.T) {
 		err := ValidateMetrics(spec.Metrics)
 		assert.EqualError(t, err, "metrics[0]: failureLimit and consecutiveSuccessLimit cannot both be disabled")
 	})
+
+	consecutiveFailureMetric := func(consecutiveFailureLimit, failureLimit, consecutiveSuccessLimit, count int) []v1alpha1.Metric {
+		return []v1alpha1.Metric{{
+			Name:                    "success-rate",
+			Interval:                "60s",
+			ConsecutiveFailureLimit: ptr.To(intstr.FromInt(consecutiveFailureLimit)),
+			FailureLimit:            ptr.To(intstr.FromInt(failureLimit)),
+			ConsecutiveSuccessLimit: ptr.To(intstr.FromInt(consecutiveSuccessLimit)),
+			Count:                   ptr.To(intstr.FromInt(count)),
+			Provider: v1alpha1.MetricProvider{
+				Prometheus: &v1alpha1.PrometheusMetric{},
+			},
+		}}
+	}
+	t.Run("Ensure consecutiveFailureLimit >= 0", func(t *testing.T) {
+		err := ValidateMetrics(consecutiveFailureMetric(-1, 0, 0, 0))
+		assert.EqualError(t, err, "metrics[0]: consecutiveFailureLimit must be >= 0")
+	})
+	t.Run("Ensure failureLimit can be disabled when consecutiveFailureLimit is set", func(t *testing.T) {
+		assert.NoError(t, ValidateMetrics(consecutiveFailureMetric(2, -1, 0, 0)))
+	})
+	t.Run("Ensure consecutiveFailureLimit fits in an int32", func(t *testing.T) {
+		metrics := consecutiveFailureMetric(0, -1, 0, 0)
+		metrics[0].ConsecutiveFailureLimit = ptr.To(intstr.FromString("2147483648"))
+		assert.EqualError(t, ValidateMetrics(metrics), "metrics[0]: consecutiveFailureLimit must be <= 2147483647")
+
+		metrics[0].ConsecutiveFailureLimit = ptr.To(intstr.FromString("2147483647"))
+		assert.NoError(t, ValidateMetrics(metrics))
+	})
+	t.Run("Ensure an out of range negative failureLimit is not wrapped", func(t *testing.T) {
+		metrics := consecutiveFailureMetric(2, 0, 0, 0)
+		metrics[0].FailureLimit = ptr.To(intstr.FromString("-4294967296"))
+		assert.EqualError(t, ValidateMetrics(metrics), "metrics[0]: failureLimit must be >= 0, or -1 to be disabled")
+	})
+	t.Run("Ensure count >= consecutiveFailureLimit", func(t *testing.T) {
+		err := ValidateMetrics(consecutiveFailureMetric(5, -1, 0, 4))
+		assert.EqualError(t, err, "metrics[0]: count must be >= consecutiveFailureLimit")
+		assert.NoError(t, ValidateMetrics(consecutiveFailureMetric(5, -1, 0, 5)))
+	})
+	t.Run("Ensure an unset failureLimit does not add to the required count", func(t *testing.T) {
+		metrics := consecutiveFailureMetric(2, 0, 5, 5)
+		metrics[0].FailureLimit = nil
+		assert.NoError(t, ValidateMetrics(metrics))
+	})
 }
 
 // TestResolveMetricArgs verifies that metric arguments are resolved

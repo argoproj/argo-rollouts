@@ -797,12 +797,58 @@ The entire analysis run is considered as Failed after three failed measurements.
           ))
 ```
 
+## ConsecutiveFailureLimit
+
+!!! important
+    `consecutiveFailureLimit` available since v1.12
+
+`failureLimit` counts every failed measurement over the lifetime of the metric. `consecutiveFailureLimit` only
+counts failures in a row, which avoids failing an analysis because a flaky metric had a few isolated bad readings.
+Like `failureLimit`, it is the number of failures that is tolerated: the metric is considered Failed on failure
+number `consecutiveFailureLimit + 1` in a row.
+
+```yaml hl_lines="4"
+  metrics:
+  - name: total-errors
+    interval: 5m
+    consecutiveFailureLimit: 2 # the third failure in a row fails the metric
+    failureCondition: result[0] >= 10
+    provider:
+      prometheus:
+        address: http://prometheus.example.com:9090
+        query: |
+          sum(irate(
+            istio_requests_total{reporter="source",destination_service=~"{{args.service-name}}",response_code=~"5.*"}[5m]
+          ))
+```
+
+A successful, inconclusive or errored measurement resets the streak.
+
+When `consecutiveFailureLimit` is set and `failureLimit` is not, `failureLimit` does not apply, so any number of
+isolated failures is tolerated. Set both to also cap the total number of failures. Whichever limit is exceeded first
+fails the metric:
+
+```yaml
+consecutiveFailureLimit: 2
+failureLimit: 10
+```
+
+If `count` is set and reached without any limit being exceeded, the metric is Successful, unless
+`consecutiveSuccessLimit` is also set and has not been reached, in which case it is Inconclusive.
+
+!!! note
+    An Argo Rollouts controller and CRDs that predate this field ignore it, and apply only `failureLimit`
+    (default `0`). Upgrade the CRDs together with the controller.
+
+    Before downgrading the controller, finish or terminate any running analysis that uses this field. An older
+    controller drops the failure streak from the run's status.
+
 ## ConsecutiveSuccessLimit and FailureLimit
 
 !!! important
     `consecutiveSuccessLimit` available since v1.8
 
-You can use either `failureLimit` to define a limit for the number of failures before the analysis is considered failed, `consecutiveSuccessLimit` to define the required consecutive number of successes for the analysis to succeed, or both together. One of them has to be applicable (i.e. not disabled, see below for more), otherwise a validation error is thrown.
+You can use either `failureLimit` to define a limit for the number of failures before the analysis is considered failed, `consecutiveSuccessLimit` to define the required consecutive number of successes for the analysis to succeed, or both together. One of them has to be applicable (i.e. not disabled, see below for more) unless [`consecutiveFailureLimit`](#consecutivefailurelimit) is set, otherwise a validation error is thrown.
 
 To disable:
 
@@ -815,7 +861,7 @@ Let's go through each case and show what the behavior would look like.
 
 ### Only FailureLimit applicable
 
-The behavior is shown above in the [Failure Conditions and Failure Limit](#failure-conditions-and-failure-limit) section. This is the default behavior if you set nothing of the two fields (with `failureLimit` having a default value of `0`, so no failures are tolerated).
+The behavior is shown above in the [Failure Conditions and Failure Limit](#failure-conditions-and-failure-limit) section. This is the default behavior if you set nothing of the two fields (with `failureLimit` having a default value of `0`, so no failures are tolerated, unless `consecutiveFailureLimit` is set).
 
 
 ### Only ConsecutiveSuccessLimit applicable
@@ -851,7 +897,7 @@ As illustrated, `failureLimit` takes priority if violated. However, if neither i
 
 
 !!! note
-    When terminating analyses prematurely, they are always terminated successfully, unless it happens that `failureLimit` is enabled and violated, then they terminate in failure. `consecutiveSuccessLimit`, if enabled, doesn't affect the termination status.
+    When terminating analyses prematurely, they are always terminated successfully, unless it happens that `failureLimit` or `consecutiveFailureLimit` is enabled and violated, then they terminate in failure. `consecutiveSuccessLimit`, if enabled, doesn't affect the termination status.
 
     For more clarity, examples of analyses terminated "prematurely":
 

@@ -14,6 +14,12 @@ import {AnalysisStatus, FunctionalStatus, MeasurementSetInfo, MeasurementValueIn
 
 export const isFiniteNumber = (value: any) => Number.isFinite(value);
 
+// a metric limit is an int-or-string; strings that are not whole numbers, such as templated args, are undefined
+export const toLimit = (value: any): number | undefined => {
+    const limit = typeof value === 'string' && /^[+-]?\d+$/.test(value) ? Number(value) : value;
+    return isFiniteNumber(limit) ? limit : undefined;
+};
+
 export const roundNumber = (value: number): number => Math.round(value * 100) / 100;
 
 export const isValidDate = (value?: string): boolean => value !== undefined && moment(value).isValid();
@@ -210,6 +216,10 @@ export const chartMax = (valueMax: number, failThresholds: number[] | null, succ
  */
 export const getAdjustedMetricPhase = (phase?: AnalysisStatus): AnalysisStatus => (phase === AnalysisStatus.Error ? AnalysisStatus.Failed : (phase ?? AnalysisStatus.Unknown));
 
+// fills args into a templated limit such as {{args.limit}}, as the controller does before assessing
+const resolveLimit = (limit: any, args?: GithubComArgoprojArgoRolloutsPkgApisRolloutsV1alpha1Argument[]): any =>
+    typeof limit === 'string' ? interpolateQuery(limit, args) : limit;
+
 /**
  *
  * @param specAndStatus analysis spec and status information
@@ -250,6 +260,8 @@ export const transformMetrics = (specAndStatus?: RolloutAnalysisRunSpecAndStatus
                 name: metricName,
                 spec: {
                     ...metricSpec,
+                    failureLimit: resolveLimit(metricSpec.failureLimit, spec.args),
+                    consecutiveFailureLimit: resolveLimit(metricSpec.consecutiveFailureLimit, spec.args),
                     queries: metricQueries(metricSpec.provider, spec.args),
                     failConditionLabel: failConditionInfo.label,
                     failThresholds,
@@ -364,8 +376,9 @@ export const interpolateQuery = (query?: string, args?: GithubComArgoprojArgoRol
 
     const regex = /\{{.*?\}}/g;
     return query.replace(regex, (match) => {
-        const argPieces = match.replace(/[{ }]/g, '').split('.');
-        const replacementValue = argValue(args, argPieces?.[1] ?? '');
+        // arg names can contain dots, so keep everything after the "args." prefix
+        const argName = match.replace(/[{ }]/g, '').split('.').slice(1).join('.');
+        const replacementValue = argValue(args, argName);
         return replacementValue ?? match;
     });
 };

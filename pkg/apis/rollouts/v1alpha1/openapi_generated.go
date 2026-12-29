@@ -3174,7 +3174,7 @@ func schema_pkg_apis_rollouts_v1alpha1_Metric(ref common.ReferenceCallback) comm
 					},
 					"failureLimit": {
 						SchemaProps: spec.SchemaProps{
-							Description: "FailureLimit is the maximum number of times the measurement is allowed to fail, before the entire metric is considered Failed (default: 0) -1 for making it disabled (when opting to use ConsecutiveSuccessLimit solely)",
+							Description: "FailureLimit is the maximum number of times the measurement is allowed to fail, before the entire metric is considered Failed (default: 0, or disabled when ConsecutiveFailureLimit is set) -1 for making it disabled (when opting to use ConsecutiveSuccessLimit or ConsecutiveFailureLimit solely)",
 							Ref:         ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
 						},
 					},
@@ -3200,6 +3200,12 @@ func schema_pkg_apis_rollouts_v1alpha1_Metric(ref common.ReferenceCallback) comm
 					"consecutiveSuccessLimit": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ConsecutiveSuccessLimit is the number of consecutive times the measurement must succeed for the entire metric to be considered Successful (default: 0, which means it's disabled)",
+							Ref:         ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
+						},
+					},
+					"consecutiveFailureLimit": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ConsecutiveFailureLimit is the maximum number of times the measurement is allowed to fail in succession, before the entire metric is considered Failed (default: unset, which means it's disabled)",
 							Ref:         ref("k8s.io/apimachinery/pkg/util/intstr.IntOrString"),
 						},
 					},
@@ -3420,6 +3426,13 @@ func schema_pkg_apis_rollouts_v1alpha1_MetricResult(ref common.ReferenceCallback
 					"consecutiveSuccess": {
 						SchemaProps: spec.SchemaProps{
 							Description: "ConsecutiveSuccess is the number of times a measurement was successful in succession Resets to zero when failures, inconclusive measurements, or errors are encountered",
+							Type:        []string{"integer"},
+							Format:      "int32",
+						},
+					},
+					"consecutiveFailure": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ConsecutiveFailure is the number of times a measurement failed in succession Resets to zero when successful or inconclusive measurements, or errors are encountered",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
