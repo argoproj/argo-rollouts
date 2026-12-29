@@ -3,6 +3,7 @@ package analysis
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -153,7 +154,11 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 		count = metric.Count.IntValue()
 	}
 
+	// Validate the parsed value before it is narrowed to int32, so out of range values are not wrapped
 	failureLimit := int(defaults.GetFailureLimitOrDefault(&metric))
+	if metric.FailureLimit != nil {
+		failureLimit = metric.FailureLimit.IntValue()
+	}
 
 	consecutiveSuccessLimit := 0
 	if metric.ConsecutiveSuccessLimit != nil {
@@ -174,6 +179,9 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 	}
 	if metric.ConsecutiveFailureLimit != nil && metric.ConsecutiveFailureLimit.IntValue() < 0 {
 		return fmt.Errorf("consecutiveFailureLimit must be >= 0")
+	}
+	if metric.ConsecutiveFailureLimit != nil && metric.ConsecutiveFailureLimit.IntValue() > math.MaxInt32 {
+		return fmt.Errorf("consecutiveFailureLimit must be <= %d", math.MaxInt32)
 	}
 	// if consecutiveSuccessLimit is disabled (set to 0), AND
 	// failureLimit is disabled (set to -1), AND
