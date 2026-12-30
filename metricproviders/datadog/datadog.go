@@ -60,7 +60,7 @@ type datadogRequest struct {
 
 type datadogResponseV1 struct {
 	Series []struct {
-		Pointlist [][]float64 `json:"pointlist"`
+		Pointlist [][]*float64 `json:"pointlist"`
 	}
 }
 
@@ -436,10 +436,19 @@ func (p *Provider) parseResponseV1(metric v1alpha1.Metric, response *http.Respon
 		return "", v1alpha1.AnalysisPhaseError, fmt.Errorf("Could not parse JSON body: %v", err)
 	}
 
-	// Handle an empty query result
-	if len(res.Series) == 0 || len(res.Series[0].Pointlist) == 0 {
-		var nilFloat64 *float64
-		status, err := evaluate.EvaluateResult(nilFloat64, metric, p.logCtx)
+	var value *float64
+	if len(res.Series) > 0 && len(res.Series[0].Pointlist) > 0 {
+		series := res.Series[0]
+		datapoint := series.Pointlist[len(series.Pointlist)-1]
+		if len(datapoint) != 2 {
+			return "", v1alpha1.AnalysisPhaseError, fmt.Errorf("Datapoint does not have 2 values")
+		}
+		value = datapoint[1]
+	}
+
+	// Handle an empty query result, or a null value in the last datapoint
+	if value == nil {
+		status, err := evaluate.EvaluateResult(value, metric, p.logCtx)
 		seriesBytes, jsonErr := json.Marshal(res.Series)
 		if jsonErr != nil {
 			return "", v1alpha1.AnalysisPhaseError, fmt.Errorf("Failed to marshall JSON empty series: %v", jsonErr)
@@ -449,15 +458,8 @@ func (p *Provider) parseResponseV1(metric v1alpha1.Metric, response *http.Respon
 	}
 
 	// Handle a populated query result
-	series := res.Series[0]
-	datapoint := series.Pointlist[len(series.Pointlist)-1]
-	if len(datapoint) != 2 {
-		return "", v1alpha1.AnalysisPhaseError, fmt.Errorf("Datapoint does not have 2 values")
-	}
-
-	value := datapoint[1]
-	status, err := evaluate.EvaluateResult(value, metric, p.logCtx)
-	return strconv.FormatFloat(value, 'f', -1, 64), status, err
+	status, err := evaluate.EvaluateResult(*value, metric, p.logCtx)
+	return strconv.FormatFloat(*value, 'f', -1, 64), status, err
 }
 
 func (p *Provider) parseResponseV2(metric v1alpha1.Metric, response *http.Response) (string, v1alpha1.AnalysisPhase, map[string]string, error) {
