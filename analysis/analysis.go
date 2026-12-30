@@ -40,7 +40,8 @@ const (
 
 	// secretPlaceholder stands in for the value of a secret argument in resolved metrics
 	secretPlaceholder = "temp-for-secret"
-	// terminationRetryMessagePrefix starts the run message while a failed termination is being retried
+	// terminationRetryMessagePrefix starts the run message while a failed termination is being retried. It also
+	// records that the run is being errored, and is followed by ": " and the reason.
 	terminationRetryMessagePrefix = "Waiting to terminate in-progress measurements"
 )
 
@@ -100,6 +101,12 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		return run
 	}
 
+	if reason, ok := strings.CutPrefix(run.Status.Message, terminationRetryMessagePrefix+": "); ok {
+		// finish stopping the run, even if the limits are usable again
+		c.errorSecretBackedRun(run, resolvedMetrics, reason)
+		return run
+	}
+
 	secretLimits, err := c.resolveSecretLimits(run, resolvedMetrics)
 	if err != nil {
 		message := fmt.Sprintf("Unable to resolve metric arguments: %v", err)
@@ -123,11 +130,6 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		run.Status.Message = message
 		c.recordAnalysisRunCompletionEvent(run)
 		return run
-	}
-
-	if secretLimits && strings.HasPrefix(run.Status.Message, terminationRetryMessagePrefix) {
-		// the limits are usable again
-		run.Status.Message = ""
 	}
 
 	dryRunMetricsMap, err := analysisutil.GetDryRunMetrics(run.Spec.DryRun, resolvedMetrics)
@@ -287,8 +289,8 @@ func (c *Controller) resolveSecretLimits(run *v1alpha1.AnalysisRun, resolvedMetr
 
 // errorSecretBackedRun completes a run whose secret-backed limits cannot be used, after terminating any
 // in-progress measurements. A completed run is never reconciled again, so if a termination fails the run stays
-// incomplete and is retried later. Metrics which were stopped are recorded as errored, so that the run is
-// still terminating if the secret is repaired before the retry.
+// incomplete and is retried later. The retry message keeps the run on this path until every measurement has
+// stopped. Metrics which were stopped are recorded as errored, so that they are not stopped again.
 func (c *Controller) errorSecretBackedRun(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric, message string) {
 	logger := logutil.WithAnalysisRun(run)
 	status, unterminated, err := c.terminateInProgressMeasurements(run, resolvedMetrics)

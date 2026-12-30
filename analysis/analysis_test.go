@@ -3055,7 +3055,9 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 		m.FinishedAt = ptr.To(metav1.Now())
 		return m
 	}
-	t.Run("the reason is cleared when the secret is repaired after a failed termination", func(t *testing.T) {
+	const reason = `Unable to resolve metric arguments: metric "secret-limit": failureLimit must be an integer that fits in an int32`
+
+	t.Run("cleanup is finished when the secret is repaired after a failed termination", func(t *testing.T) {
 		f := newFixture(t)
 		defer f.Close()
 		c := newController(t, f, badValue)
@@ -3063,12 +3065,13 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 		run := c.reconcileAnalysisRun(newInFlightRun())
 
 		setSecret(t, f, "2")
-		f.provider.On("Resume", mock.Anything, mock.Anything, mock.Anything).Return(newMeasurement(v1alpha1.AnalysisPhaseRunning), nil).Once()
+		// Resume is not expected
+		f.provider.On("Terminate", mock.Anything, mock.Anything, mock.Anything).Return(terminated(), nil).Once()
 		run = c.reconcileAnalysisRun(run)
 
 		f.provider.AssertExpectations(t)
-		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
-		assert.Empty(t, run.Status.Message)
+		assertErrored(t, run)
+		assert.Equal(t, reason, run.Status.Message)
 	})
 
 	// newTwoMetricRun has two measurements in progress, the second of which fails to terminate
@@ -3109,6 +3112,8 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 
 			assert.Equal(t, []string{"second"}, provider.calls)
 			assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.Phase)
+			assert.Equal(t, reason, run.Status.Message)
+			assert.Equal(t, int32(2), run.Status.RunSummary.Error)
 			assert.NotNil(t, run.Status.CompletedAt)
 			assert.NotNil(t, run.Status.MetricResults[1].Measurements[0].FinishedAt)
 		})
@@ -3130,4 +3135,53 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 		assert.Equal(t, int32(1), run.Status.DryRunSummary.Error)
 		assert.Equal(t, int32(0), run.Status.RunSummary.Error)
 	})
+
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("termination is retried until it succeeds after the secret is repaired, dry-run %t", dryRun), func(t *testing.T) {
+			f := newFixture(t)
+			defer f.Close()
+			c := newController(t, f, badValue)
+			provider := &terminateProvider{Provider: f.provider}
+			c.newProvider = func(log.Entry, string, v1alpha1.Metric) (metric.Provider, error) { return provider, nil }
+
+			// "secret-limit" stops, "second" fails to stop and "idle" has nothing in progress
+			original := newInFlightRun()
+			for _, name := range []string{"second", "idle"} {
+				m := original.Spec.Metrics[0].DeepCopy()
+				m.Name = name
+				original.Spec.Metrics = append(original.Spec.Metrics, *m)
+				result := original.Status.MetricResults[0].DeepCopy()
+				result.Name = name
+				original.Status.MetricResults = append(original.Status.MetricResults, *result)
+			}
+			finished := newMeasurement(v1alpha1.AnalysisPhaseSuccessful)
+			finished.FinishedAt = ptr.To(metav1.Now())
+			original.Status.MetricResults[2].Measurements = []v1alpha1.Measurement{finished}
+			if dryRun {
+				original.Spec.DryRun = []v1alpha1.DryRun{{MetricName: "secret-limit"}}
+				original.Status.MetricResults[0].DryRun = true
+			}
+			provider.results = map[string]v1alpha1.Measurement{"secret-limit": terminated(), "second": failedTermination()}
+			run := c.reconcileAnalysisRun(original)
+
+			setSecret(t, f, "2")
+			provider.results, provider.calls = map[string]v1alpha1.Measurement{"second": failedTermination()}, nil
+			run = c.reconcileAnalysisRun(run)
+
+			assert.Equal(t, []string{"second"}, provider.calls)
+			assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+			assert.Nil(t, run.Status.CompletedAt)
+			assert.Nil(t, run.Status.MetricResults[1].Measurements[0].FinishedAt)
+
+			provider.results, provider.calls = map[string]v1alpha1.Measurement{"second": terminated()}, nil
+			run = c.reconcileAnalysisRun(run)
+
+			assert.Equal(t, []string{"second"}, provider.calls)
+			assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.Phase)
+			assert.Equal(t, reason, run.Status.Message)
+			assert.NotNil(t, run.Status.CompletedAt)
+			assert.Equal(t, int32(3), run.Status.RunSummary.Error+run.Status.DryRunSummary.Error)
+			assert.Equal(t, int32(0), run.Status.RunSummary.Successful+run.Status.RunSummary.Inconclusive)
+		})
+	}
 }
