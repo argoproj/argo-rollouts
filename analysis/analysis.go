@@ -100,9 +100,7 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 	if err != nil {
 		message := fmt.Sprintf("Unable to resolve metric arguments: %v", err)
 		logger.Warn(message)
-		run.Status.Phase = v1alpha1.AnalysisPhaseError
-		run.Status.Message = message
-		c.recordAnalysisRunCompletionEvent(run)
+		c.errorSecretBackedRun(run, resolvedMetrics, message)
 		return run
 	}
 
@@ -112,6 +110,9 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		if secretLimits {
 			// validation errors can quote limit values
 			message = "Analysis spec invalid (details omitted because a metric limit comes from a secret)"
+			logger.Warn(message)
+			c.errorSecretBackedRun(run, resolvedMetrics, message)
+			return run
 		}
 		logger.Warn(message)
 		run.Status.Phase = v1alpha1.AnalysisPhaseError
@@ -184,15 +185,7 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 }
 
 func getResolvedMetricsWithoutSecrets(metrics []v1alpha1.Metric, args []v1alpha1.Argument) ([]v1alpha1.Metric, error) {
-	newArgs := make([]v1alpha1.Argument, 0)
-	for _, arg := range args {
-		newArg := arg.DeepCopy()
-		if newArg.ValueFrom != nil && newArg.ValueFrom.SecretKeyRef != nil {
-			newArg.ValueFrom = nil
-			newArg.Value = ptr.To[string](secretPlaceholder)
-		}
-		newArgs = append(newArgs, *newArg)
-	}
+	newArgs := argsWithoutSecrets(args)
 	resolvedMetrics := make([]v1alpha1.Metric, 0)
 	for _, metric := range metrics {
 		resolvedMetric, err := analysisutil.ResolveMetricArgs(metric, newArgs)
@@ -202,6 +195,20 @@ func getResolvedMetricsWithoutSecrets(metrics []v1alpha1.Metric, args []v1alpha1
 		resolvedMetrics = append(resolvedMetrics, *resolvedMetric)
 	}
 	return resolvedMetrics, nil
+}
+
+// argsWithoutSecrets returns a copy of args in which secret references are replaced by a placeholder
+func argsWithoutSecrets(args []v1alpha1.Argument) []v1alpha1.Argument {
+	newArgs := make([]v1alpha1.Argument, 0)
+	for _, arg := range args {
+		newArg := arg.DeepCopy()
+		if newArg.ValueFrom != nil && newArg.ValueFrom.SecretKeyRef != nil {
+			newArg.ValueFrom = nil
+			newArg.Value = ptr.To[string](secretPlaceholder)
+		}
+		newArgs = append(newArgs, *newArg)
+	}
+	return newArgs
 }
 
 type limitField struct {
@@ -267,6 +274,53 @@ func (c *Controller) resolveSecretLimits(run *v1alpha1.AnalysisRun, resolvedMetr
 		}
 	}
 	return true, nil
+}
+
+// errorSecretBackedRun completes a run whose secret-backed limits cannot be used, after terminating any
+// in-progress measurements. A completed run is never reconciled again, so if a termination fails the run is
+// left as it was and retried later.
+func (c *Controller) errorSecretBackedRun(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric, message string) {
+	logger := logutil.WithAnalysisRun(run)
+	terminated, err := c.terminateInProgressMeasurements(run, resolvedMetrics)
+	if err != nil {
+		logger.Warnf("Failed to terminate in-progress measurements, retrying: %v", err)
+		c.enqueueAnalysisAfter(run, DefaultErrorRetryInterval)
+		return
+	}
+	run.Status = terminated
+	run.Status.Phase = v1alpha1.AnalysisPhaseError
+	run.Status.Message = message
+	now := timeutil.MetaNow()
+	run.Status.CompletedAt = &now
+	c.recordAnalysisRunCompletionEvent(run)
+}
+
+// terminateInProgressMeasurements terminates the in-progress measurements of run and returns the resulting
+// status. run itself is not modified.
+func (c *Controller) terminateInProgressMeasurements(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric) (v1alpha1.AnalysisRunStatus, error) {
+	terminating := run.DeepCopy()
+	terminating.Spec.Terminate = true
+	tasks := generateMetricTasks(terminating, resolvedMetrics)
+	if len(tasks) == 0 {
+		return terminating.Status, nil
+	}
+	if err := c.runMeasurements(terminating, tasks, nil); err != nil {
+		// a secret can no longer be read. Terminate anyway, without the secret values.
+		terminating = run.DeepCopy()
+		terminating.Spec.Terminate = true
+		terminating.Spec.Args = argsWithoutSecrets(run.Spec.Args)
+		tasks = generateMetricTasks(terminating, resolvedMetrics)
+		if err := c.runMeasurements(terminating, tasks, nil); err != nil {
+			return v1alpha1.AnalysisRunStatus{}, err
+		}
+	}
+	for _, task := range tasks {
+		measurement := analysisutil.LastMeasurement(terminating, task.metric.Name)
+		if measurement.Phase == v1alpha1.AnalysisPhaseError {
+			return v1alpha1.AnalysisRunStatus{}, fmt.Errorf("metric %q: %s", task.metric.Name, measurement.Message)
+		}
+	}
+	return terminating.Status, nil
 }
 
 func (c *Controller) recordAnalysisRunCompletionEvent(run *v1alpha1.AnalysisRun) {
