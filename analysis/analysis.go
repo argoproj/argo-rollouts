@@ -3,6 +3,8 @@ package analysis
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +40,8 @@ const (
 
 	// secretPlaceholder stands in for the value of a secret argument in resolved metrics
 	secretPlaceholder = "temp-for-secret"
+	// terminationRetryMessagePrefix starts the run message while a failed termination is being retried
+	terminationRetryMessagePrefix = "Waiting to terminate in-progress measurements"
 )
 
 type SharedSecretMode string
@@ -119,6 +123,11 @@ func (c *Controller) reconcileAnalysisRun(origRun *v1alpha1.AnalysisRun) *v1alph
 		run.Status.Message = message
 		c.recordAnalysisRunCompletionEvent(run)
 		return run
+	}
+
+	if secretLimits && strings.HasPrefix(run.Status.Message, terminationRetryMessagePrefix) {
+		// the limits are usable again
+		run.Status.Message = ""
 	}
 
 	dryRunMetricsMap, err := analysisutil.GetDryRunMetrics(run.Spec.DryRun, resolvedMetrics)
@@ -277,17 +286,22 @@ func (c *Controller) resolveSecretLimits(run *v1alpha1.AnalysisRun, resolvedMetr
 }
 
 // errorSecretBackedRun completes a run whose secret-backed limits cannot be used, after terminating any
-// in-progress measurements. A completed run is never reconciled again, so if a termination fails the run is
-// left as it was and retried later.
+// in-progress measurements. A completed run is never reconciled again, so if a termination fails the run stays
+// incomplete and is retried later. Metrics which were stopped are recorded as errored, so that the run is
+// still terminating if the secret is repaired before the retry.
 func (c *Controller) errorSecretBackedRun(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric, message string) {
 	logger := logutil.WithAnalysisRun(run)
-	terminated, err := c.terminateInProgressMeasurements(run, resolvedMetrics)
-	if err != nil {
-		logger.Warnf("Failed to terminate in-progress measurements, retrying: %v", err)
+	status, unterminated, err := c.terminateInProgressMeasurements(run, resolvedMetrics)
+	if err == nil {
+		run.Status = status
+		setUnfinishedMetricsErrored(run, resolvedMetrics, unterminated, message)
+	}
+	if err != nil || len(unterminated) > 0 {
+		logger.Warnf("Failed to terminate in-progress measurements, retrying. Metrics: %v, error: %v", slices.Sorted(maps.Keys(unterminated)), err)
+		run.Status.Message = fmt.Sprintf("%s: %s", terminationRetryMessagePrefix, message)
 		c.enqueueAnalysisAfter(run, DefaultErrorRetryInterval)
 		return
 	}
-	run.Status = terminated
 	run.Status.Phase = v1alpha1.AnalysisPhaseError
 	run.Status.Message = message
 	now := timeutil.MetaNow()
@@ -296,13 +310,14 @@ func (c *Controller) errorSecretBackedRun(run *v1alpha1.AnalysisRun, resolvedMet
 }
 
 // terminateInProgressMeasurements terminates the in-progress measurements of run and returns the resulting
-// status. run itself is not modified.
-func (c *Controller) terminateInProgressMeasurements(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric) (v1alpha1.AnalysisRunStatus, error) {
+// status, along with the names of the metrics which could not be terminated. The results of those metrics are
+// left as they were. run itself is not modified.
+func (c *Controller) terminateInProgressMeasurements(run *v1alpha1.AnalysisRun, resolvedMetrics []v1alpha1.Metric) (v1alpha1.AnalysisRunStatus, map[string]bool, error) {
 	terminating := run.DeepCopy()
 	terminating.Spec.Terminate = true
 	tasks := generateMetricTasks(terminating, resolvedMetrics)
 	if len(tasks) == 0 {
-		return terminating.Status, nil
+		return terminating.Status, nil, nil
 	}
 	if err := c.runMeasurements(terminating, tasks, nil); err != nil {
 		// a secret can no longer be read. Terminate anyway, without the secret values.
@@ -311,16 +326,57 @@ func (c *Controller) terminateInProgressMeasurements(run *v1alpha1.AnalysisRun, 
 		terminating.Spec.Args = argsWithoutSecrets(run.Spec.Args)
 		tasks = generateMetricTasks(terminating, resolvedMetrics)
 		if err := c.runMeasurements(terminating, tasks, nil); err != nil {
-			return v1alpha1.AnalysisRunStatus{}, err
+			return v1alpha1.AnalysisRunStatus{}, nil, err
 		}
 	}
+	unterminated := map[string]bool{}
 	for _, task := range tasks {
-		measurement := analysisutil.LastMeasurement(terminating, task.metric.Name)
-		if measurement.Phase == v1alpha1.AnalysisPhaseError {
-			return v1alpha1.AnalysisRunStatus{}, fmt.Errorf("metric %q: %s", task.metric.Name, measurement.Message)
+		name := task.metric.Name
+		if analysisutil.LastMeasurement(terminating, name).Phase == v1alpha1.AnalysisPhaseError {
+			unterminated[name] = true
+			analysisutil.SetResult(terminating, *analysisutil.GetResult(run, name))
 		}
 	}
-	return terminating.Status, nil
+	return terminating.Status, unterminated, nil
+}
+
+// setUnfinishedMetricsErrored marks the unfinished metrics of run as errored and updates the run summaries.
+// The metrics named in skip are left alone. assessRunStatus is not used because the limits are unusable.
+func setUnfinishedMetricsErrored(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Metric, skip map[string]bool, message string) {
+	dryRunMetrics, err := analysisutil.GetDryRunMetrics(run.Spec.DryRun, metrics)
+	if err != nil {
+		logutil.WithAnalysisRun(run).Warnf("Failed to get dry-run metrics: %v", err)
+	}
+	runSummary := v1alpha1.RunSummary{}
+	dryRunSummary := v1alpha1.RunSummary{}
+	for _, metric := range metrics {
+		summary := &runSummary
+		if dryRunMetrics[metric.Name] {
+			summary = &dryRunSummary
+		}
+		summary.Count++
+		result := analysisutil.GetResult(run, metric.Name)
+		if result == nil || skip[metric.Name] {
+			continue
+		}
+		if !result.Phase.Completed() {
+			result.Phase = v1alpha1.AnalysisPhaseError
+			result.Message = message
+			analysisutil.SetResult(run, *result)
+		}
+		switch result.Phase {
+		case v1alpha1.AnalysisPhaseError:
+			summary.Error++
+		case v1alpha1.AnalysisPhaseFailed:
+			summary.Failed++
+		case v1alpha1.AnalysisPhaseInconclusive:
+			summary.Inconclusive++
+		case v1alpha1.AnalysisPhaseSuccessful:
+			summary.Successful++
+		}
+	}
+	run.Status.RunSummary = runSummary
+	run.Status.DryRunSummary = &dryRunSummary
 }
 
 func (c *Controller) recordAnalysisRunCompletionEvent(run *v1alpha1.AnalysisRun) {

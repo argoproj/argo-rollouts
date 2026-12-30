@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/argoproj/argo-rollouts/metric"
+	"github.com/argoproj/argo-rollouts/metricproviders/mocks"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
@@ -2905,6 +2907,22 @@ func TestReconcileAnalysisRunSecretBackedLimits(t *testing.T) {
 	})
 }
 
+// terminateProvider returns a result per metric from Terminate. Unlike the mock, it does not read the run,
+// which other metrics' goroutines are writing to.
+type terminateProvider struct {
+	*mocks.Provider
+	lock    sync.Mutex
+	results map[string]v1alpha1.Measurement
+	calls   []string
+}
+
+func (p *terminateProvider) Terminate(_ *v1alpha1.AnalysisRun, m v1alpha1.Metric, _ v1alpha1.Measurement) v1alpha1.Measurement {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	p.calls = append(p.calls, m.Name)
+	return p.results[m.Name]
+}
+
 func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 	const badValue = "hunter2"
 
@@ -2967,6 +2985,9 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 		assert.False(t, run.Spec.Terminate)
 		assert.Nil(t, run.Spec.Args[0].Value)
 		require.NotNil(t, run.Status.CompletedAt)
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.MetricResults[0].Phase)
+		assert.Equal(t, int32(1), run.Status.RunSummary.Count)
+		assert.Equal(t, int32(1), run.Status.RunSummary.Error)
 		run.Status.CompletedAt = ptr.To(metav1.NewTime(time.Now().Add(-time.Hour)))
 		assert.True(t, isAnalysisRunTtlExceeded(run))
 	}
@@ -3007,7 +3028,11 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 
 		run := c.reconcileAnalysisRun(original)
 
-		assert.Equal(t, original.Status, run.Status)
+		assert.Contains(t, run.Status.Message, "Waiting to terminate in-progress measurements")
+		assert.NotContains(t, run.Status.Message, badValue)
+		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+		assert.Equal(t, original.Status.MetricResults, run.Status.MetricResults)
+		assert.Nil(t, run.Status.CompletedAt)
 		assert.True(t, enqueued)
 
 		f.provider.On("Terminate", mock.Anything, mock.Anything, mock.Anything).Return(terminated(), nil).Once()
@@ -3016,5 +3041,93 @@ func TestReconcileAnalysisRunSecretBackedLimitErrors(t *testing.T) {
 
 		f.provider.AssertExpectations(t)
 		assertErrored(t, run)
+	})
+
+	setSecret := func(t *testing.T, f *fixture, value string) {
+		_, err := f.kubeclient.CoreV1().Secrets(metav1.NamespaceDefault).Update(context.TODO(), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "limits"},
+			Data:       map[string][]byte{"limit": []byte(value)},
+		}, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	failedTermination := func() v1alpha1.Measurement {
+		m := newMeasurement(v1alpha1.AnalysisPhaseError)
+		m.FinishedAt = ptr.To(metav1.Now())
+		return m
+	}
+	t.Run("the reason is cleared when the secret is repaired after a failed termination", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, badValue)
+		f.provider.On("Terminate", mock.Anything, mock.Anything, mock.Anything).Return(failedTermination(), nil).Once()
+		run := c.reconcileAnalysisRun(newInFlightRun())
+
+		setSecret(t, f, "2")
+		f.provider.On("Resume", mock.Anything, mock.Anything, mock.Anything).Return(newMeasurement(v1alpha1.AnalysisPhaseRunning), nil).Once()
+		run = c.reconcileAnalysisRun(run)
+
+		f.provider.AssertExpectations(t)
+		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+		assert.Empty(t, run.Status.Message)
+	})
+
+	// newTwoMetricRun has two measurements in progress, the second of which fails to terminate
+	partiallyTerminate := func(t *testing.T, c *Controller, provider *terminateProvider) *v1alpha1.AnalysisRun {
+		original := newInFlightRun()
+		second := original.Spec.Metrics[0].DeepCopy()
+		second.Name = "second"
+		original.Spec.Metrics = append(original.Spec.Metrics, *second)
+		result := original.Status.MetricResults[0].DeepCopy()
+		result.Name = "second"
+		original.Status.MetricResults = append(original.Status.MetricResults, *result)
+		provider.results = map[string]v1alpha1.Measurement{"secret-limit": terminated(), "second": failedTermination()}
+
+		run := c.reconcileAnalysisRun(original)
+
+		assert.ElementsMatch(t, []string{"secret-limit", "second"}, provider.calls)
+		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, run.Status.Phase)
+		assert.Nil(t, run.Status.CompletedAt)
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.MetricResults[0].Phase)
+		assert.NotNil(t, run.Status.MetricResults[0].Measurements[0].FinishedAt)
+		assert.Equal(t, original.Status.MetricResults[1], run.Status.MetricResults[1])
+		return run
+	}
+
+	for _, secretValue := range []string{badValue, "2"} {
+		t.Run("a partial termination is not undone when the secret is then "+secretValue, func(t *testing.T) {
+			f := newFixture(t)
+			defer f.Close()
+			c := newController(t, f, badValue)
+			provider := &terminateProvider{Provider: f.provider}
+			c.newProvider = func(log.Entry, string, v1alpha1.Metric) (metric.Provider, error) { return provider, nil }
+			run := partiallyTerminate(t, c, provider)
+
+			setSecret(t, f, secretValue)
+			// only the second metric is terminated. Run and Resume are not expected.
+			provider.results, provider.calls = map[string]v1alpha1.Measurement{"second": terminated()}, nil
+			run = c.reconcileAnalysisRun(run)
+
+			assert.Equal(t, []string{"second"}, provider.calls)
+			assert.Equal(t, v1alpha1.AnalysisPhaseError, run.Status.Phase)
+			assert.NotNil(t, run.Status.CompletedAt)
+			assert.NotNil(t, run.Status.MetricResults[1].Measurements[0].FinishedAt)
+		})
+	}
+
+	t.Run("a dry-run metric is counted in the dry-run summary", func(t *testing.T) {
+		f := newFixture(t)
+		defer f.Close()
+		c := newController(t, f, badValue)
+		original := newInFlightRun()
+		original.Spec.DryRun = []v1alpha1.DryRun{{MetricName: "secret-limit"}}
+		original.Status.MetricResults[0].DryRun = true
+		f.provider.On("Terminate", mock.Anything, mock.Anything, mock.Anything).Return(terminated(), nil).Once()
+
+		run := c.reconcileAnalysisRun(original)
+
+		require.NotNil(t, run.Status.DryRunSummary)
+		assert.Equal(t, int32(1), run.Status.DryRunSummary.Count)
+		assert.Equal(t, int32(1), run.Status.DryRunSummary.Error)
+		assert.Equal(t, int32(0), run.Status.RunSummary.Error)
 	})
 }
