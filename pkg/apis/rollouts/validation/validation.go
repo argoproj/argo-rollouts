@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	unversionedvalidation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	validationutil "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/kubernetes/pkg/apis/apps/validation"
 	"k8s.io/kubernetes/pkg/apis/core"
@@ -52,6 +51,8 @@ const (
 	InvalidDurationMessage = "Duration needs to be greater than 0"
 	// InvalidMaxSurgeMaxUnavailable indicates both maxSurge and MaxUnavailable can not be set to zero
 	InvalidMaxSurgeMaxUnavailable = "MaxSurge and MaxUnavailable both can not be zero"
+	// InvalidMaxSurgeMaxUnavailableValue indicates maxSurge or maxUnavailable is negative or not a valid integer or percentage
+	InvalidMaxSurgeMaxUnavailableValue = "must be a non-negative integer or percentage"
 	// InvalidStepMessage indicates that a step must have either experiment, setWeight, setCanaryScale, plugin or pause
 	InvalidStepMessage = "Step must have one of the following set: experiment, setWeight, setCanaryScale, plugin or pause"
 	// InvalidStrategyMessage indicates that multiple strategies can not be listed
@@ -302,7 +303,7 @@ func requireCanaryStableServices(rollout *v1alpha1.Rollout) bool {
 func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Path) field.ErrorList {
 	canary := rollout.Spec.Strategy.Canary
 	allErrs := field.ErrorList{}
-	allErrs = append(allErrs, invalidMaxSurgeMaxUnavailable(rollout, fldPath.Child("maxSurge"))...)
+	allErrs = append(allErrs, invalidMaxSurgeMaxUnavailable(rollout, fldPath)...)
 	if canary.CanaryService != "" && canary.StableService != "" && canary.CanaryService == canary.StableService {
 		allErrs = append(allErrs, field.Invalid(fldPath.Child("stableService"), canary.StableService, DuplicatedServicesCanaryMessage))
 	}
@@ -505,23 +506,39 @@ func invalidMaxSurgeMaxUnavailable(rollout *v1alpha1.Rollout, fldPath *field.Pat
 	allErrs := field.ErrorList{}
 	maxSurge := defaults.GetMaxSurgeOrDefault(rollout)
 	maxUnavailable := defaults.GetMaxUnavailableOrDefault(rollout)
-	maxSurgeValue := getIntOrPercentValue(*maxSurge)
-	maxUnavailableValue := getIntOrPercentValue(*maxUnavailable)
-	if maxSurgeValue == 0 && maxUnavailableValue == 0 {
-		allErrs = append(allErrs, field.Invalid(fldPath, *rollout.Spec.Strategy.Canary.MaxSurge, InvalidMaxSurgeMaxUnavailable))
+	allErrs = append(allErrs, validateMaxSurgeMaxUnavailableValue(maxSurge, fldPath.Child("maxSurge"))...)
+	allErrs = append(allErrs, validateMaxSurgeMaxUnavailableValue(maxUnavailable, fldPath.Child("maxUnavailable"))...)
+	if len(allErrs) == 0 && getIntOrPercentValue(*maxSurge) == 0 && getIntOrPercentValue(*maxUnavailable) == 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("maxSurge"), *rollout.Spec.Strategy.Canary.MaxSurge, InvalidMaxSurgeMaxUnavailable))
 	}
 	return allErrs
 }
 
+// validateMaxSurgeMaxUnavailableValue rejects negative integers and strings that are not a
+// non-negative integer or percentage, such as "abc" or "-5%".
+func validateMaxSurgeMaxUnavailableValue(value *intstr.IntOrString, fldPath *field.Path) field.ErrorList {
+	if value.Type == intstr.Int {
+		if value.IntVal < 0 {
+			return field.ErrorList{field.Invalid(fldPath, value.IntVal, InvalidMaxSurgeMaxUnavailableValue)}
+		}
+		return nil
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSuffix(value.StrVal, "%"), 10, 32)
+	if err != nil || parsed < 0 || strings.HasPrefix(value.StrVal, "+") {
+		return field.ErrorList{field.Invalid(fldPath, value.StrVal, InvalidMaxSurgeMaxUnavailableValue)}
+	}
+	return nil
+}
+
 func getPercentValue(intOrStringValue intstr.IntOrString) (int, bool) {
-	if intOrStringValue.Type != intstr.String {
+	if intOrStringValue.Type != intstr.String || !strings.HasSuffix(intOrStringValue.StrVal, "%") {
 		return 0, false
 	}
-	if len(validationutil.IsValidPercent(intOrStringValue.StrVal)) != 0 {
+	value, err := strconv.ParseInt(strings.TrimSuffix(intOrStringValue.StrVal, "%"), 10, 32)
+	if err != nil {
 		return 0, false
 	}
-	value, _ := strconv.Atoi(intOrStringValue.StrVal[:len(intOrStringValue.StrVal)-1])
-	return value, true
+	return int(value), true
 }
 
 func getIntOrPercentValue(intOrStringValue intstr.IntOrString) int {
