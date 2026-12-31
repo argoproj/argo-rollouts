@@ -986,6 +986,13 @@ func TestInvalidMaxSurgeMaxUnavailable(t *testing.T) {
 	assert.Equal(t, InvalidMaxSurgeMaxUnavailable, invalidMaxSurgeMaxUnavailable(r(intstr.FromInt(0), intstr.FromString("0%")), path)[0].Detail)
 	assert.Equal(t, InvalidMaxSurgeMaxUnavailable, invalidMaxSurgeMaxUnavailable(r(intstr.FromString("0"), intstr.FromString("0")), path)[0].Detail)
 	assert.Equal(t, InvalidMaxSurgeMaxUnavailable, invalidMaxSurgeMaxUnavailable(r(intstr.FromString("0%"), intstr.FromString("0%")), path)[0].Detail)
+	assert.Equal(t, InvalidMaxSurgeMaxUnavailableValue, invalidMaxSurgeMaxUnavailable(r(intstr.FromInt(-1), intstr.FromInt(0)), path)[0].Detail)
+	assert.Equal(t, InvalidMaxSurgeMaxUnavailableValue, invalidMaxSurgeMaxUnavailable(r(intstr.FromString("abc"), intstr.FromInt(1)), path)[0].Detail)
+	assert.Equal(t, InvalidMaxSurgeMaxUnavailableValue, invalidMaxSurgeMaxUnavailable(r(intstr.FromString("-5%"), intstr.FromInt(1)), path)[0].Detail)
+	assert.Equal(t, InvalidMaxSurgeMaxUnavailableValue, invalidMaxSurgeMaxUnavailable(r(intstr.FromInt(1), intstr.FromInt(-1)), path)[0].Detail)
+	assert.Empty(t, invalidMaxSurgeMaxUnavailable(r(intstr.FromInt(1), intstr.FromInt(0)), path))
+	assert.Empty(t, invalidMaxSurgeMaxUnavailable(r(intstr.FromInt(0), intstr.FromInt(1)), path))
+	assert.Empty(t, invalidMaxSurgeMaxUnavailable(r(intstr.FromString("25%"), intstr.FromString("25%")), path))
 }
 
 func TestHasMultipleStepsType(t *testing.T) {
