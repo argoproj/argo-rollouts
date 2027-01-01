@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
-	"github.com/argoproj/argo-rollouts/utils/pointer"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
@@ -38,7 +37,7 @@ func TestValidateRolloutStrategyCanaryExperimentTemplateWeightRange(t *testing.T
 								{
 									Experiment: &v1alpha1.RolloutExperimentStep{
 										Templates: []v1alpha1.ExperimentTemplate{
-											{Name: "experiment", Weight: pointer.Int32Ptr(weight)},
+											{Name: "experiment", Weight: &weight},
 										},
 									},
 								},
