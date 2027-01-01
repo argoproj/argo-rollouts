@@ -32,6 +32,8 @@ const (
 	MissingFieldMessage = "Rollout has missing field '%s'"
 	// InvalidSetWeightMessage indicates the setweight value needs to be between 0 and max weight
 	InvalidSetWeightMessage = "SetWeight needs to be between 0 and %d"
+	// InvalidExperimentTemplateWeightMessage indicates the experiment template weight needs to be between 0 and max weight
+	InvalidExperimentTemplateWeightMessage = "Experiment template weight needs to be between 0 and %d"
 	// InvalidMaxTrafficWeightMessage indicates the maxTrafficWeight value is not a usable total weight
 	InvalidMaxTrafficWeightMessage = "MaxTrafficWeight needs to be greater than 0"
 	// InvalidCanaryExperimentTemplateWeightWithoutTrafficRouting indicates experiment weight cannot be set without trafficRouting
@@ -437,6 +439,9 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 		if step.Experiment != nil {
 			for tmplIndex, template := range step.Experiment.Templates {
 				if template.Weight != nil {
+					if *template.Weight < 0 || *template.Weight > maxTrafficWeight {
+						allErrs = append(allErrs, field.Invalid(stepFldPath, *template.Weight, fmt.Sprintf(InvalidExperimentTemplateWeightMessage, maxTrafficWeight)))
+					}
 					if canary.TrafficRouting == nil {
 						allErrs = append(allErrs, field.Invalid(stepFldPath.Child("experiment").Child("templates").Index(tmplIndex).Child("weight"), *canary.Steps[i].Experiment.Templates[tmplIndex].Weight, InvalidCanaryExperimentTemplateWeightWithoutTrafficRouting))
 					} else if canary.TrafficRouting.ALB == nil && canary.TrafficRouting.SMI == nil && canary.TrafficRouting.Istio == nil && len(canary.TrafficRouting.Plugins) == 0 {
