@@ -1366,6 +1366,32 @@ func TestRecoverAnalysisRunFromAPIAndCollisionSuffix(t *testing.T) {
 		assert.Contains(t, newStatus.AnalysisRuns[0].Message, "not found")
 		assert.Zero(t, requeueDelay)
 	})
+
+	t.Run("breaks equal-timestamp ties in favor of active successor regardless of list order", func(t *testing.T) {
+		templates := generateTemplates("bar")
+		e := newExperiment("foo", templates, "1m")
+		exCtx := newTestContext(e)
+		ts := metav1.NewTime(time.Now().Truncate(time.Second))
+
+		completedBase := analysisTemplateToRun("latency", e, &v1alpha1.AnalysisTemplateSpec{})
+		completedBase.Name = "foo-latency"
+		completedBase.CreationTimestamp = ts
+		completedBase.Status.Phase = v1alpha1.AnalysisPhaseSuccessful
+
+		activeSuccessor := analysisTemplateToRun("latency", e, &v1alpha1.AnalysisTemplateSpec{})
+		activeSuccessor.Name = "foo-latency.1"
+		activeSuccessor.CreationTimestamp = ts
+		activeSuccessor.Status.Phase = v1alpha1.AnalysisPhaseRunning
+
+		assert.Equal(t, "foo-latency.1", exCtx.selectMatchingAnalysisRun([]*v1alpha1.AnalysisRun{completedBase, activeSuccessor}, "foo-latency").Name)
+		assert.Equal(t, "foo-latency.1", exCtx.selectMatchingAnalysisRun([]*v1alpha1.AnalysisRun{activeSuccessor, completedBase}, "foo-latency").Name)
+
+		// When both are completed with identical timestamps, prefer the higher collision counter.
+		completedSuccessor := activeSuccessor.DeepCopy()
+		completedSuccessor.Status.Phase = v1alpha1.AnalysisPhaseFailed
+		assert.Equal(t, "foo-latency.1", exCtx.selectMatchingAnalysisRun([]*v1alpha1.AnalysisRun{completedBase, completedSuccessor}, "foo-latency").Name)
+		assert.Equal(t, "foo-latency.1", exCtx.selectMatchingAnalysisRun([]*v1alpha1.AnalysisRun{completedSuccessor, completedBase}, "foo-latency").Name)
+	})
 }
 
 func TestIsInconclusiveFromTermination(t *testing.T) {

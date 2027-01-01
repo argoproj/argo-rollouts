@@ -945,27 +945,62 @@ func (ec *experimentContext) findExistingAnalysisRun(analysis v1alpha1.Experimen
 
 func (ec *experimentContext) selectMatchingAnalysisRun(runs []*v1alpha1.AnalysisRun, baseName string) *v1alpha1.AnalysisRun {
 	var matched *v1alpha1.AnalysisRun
+	var matchedCounter int
 	for _, run := range runs {
-		if !metav1.IsControlledBy(run, ec.ex) || !matchesAnalysisRunBaseName(run.Name, baseName) {
+		if !metav1.IsControlledBy(run, ec.ex) {
 			continue
 		}
-		if matched == nil || run.CreationTimestamp.After(matched.CreationTimestamp.Time) {
+		counter, ok := parseAnalysisRunCollisionCounter(run.Name, baseName)
+		if !ok {
+			continue
+		}
+		if matched == nil || isPreferredAnalysisRun(run, counter, matched, matchedCounter) {
 			matched = run
+			matchedCounter = counter
 		}
 	}
 	return matched
 }
 
-func matchesAnalysisRunBaseName(runName, baseName string) bool {
-	if runName == baseName {
+func isPreferredAnalysisRun(candidate *v1alpha1.AnalysisRun, candidateCounter int, current *v1alpha1.AnalysisRun, currentCounter int) bool {
+	if candidate.CreationTimestamp.After(current.CreationTimestamp.Time) {
 		return true
+	}
+	if current.CreationTimestamp.After(candidate.CreationTimestamp.Time) {
+		return false
+	}
+	// On equal second-resolution timestamps, prefer an active run over a
+	// completed predecessor, then higher collision counter, then name for
+	// deterministic list-order-independent selection.
+	candidateCompleted := candidate.Status.Phase.Completed()
+	currentCompleted := current.Status.Phase.Completed()
+	if candidateCompleted != currentCompleted {
+		return !candidateCompleted
+	}
+	if candidateCounter != currentCounter {
+		return candidateCounter > currentCounter
+	}
+	return candidate.Name > current.Name
+}
+
+func matchesAnalysisRunBaseName(runName, baseName string) bool {
+	_, ok := parseAnalysisRunCollisionCounter(runName, baseName)
+	return ok
+}
+
+func parseAnalysisRunCollisionCounter(runName, baseName string) (int, bool) {
+	if runName == baseName {
+		return 0, true
 	}
 	prefix := baseName + "."
 	if !strings.HasPrefix(runName, prefix) {
-		return false
+		return 0, false
 	}
-	_, err := strconv.Atoi(strings.TrimPrefix(runName, prefix))
-	return err == nil
+	n, err := strconv.Atoi(strings.TrimPrefix(runName, prefix))
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // isInconclusiveFromTermination reports whether an AnalysisRun ended in
