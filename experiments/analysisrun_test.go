@@ -1258,6 +1258,114 @@ func TestRecoverAnalysisRunFromAPIAndCollisionSuffix(t *testing.T) {
 		assert.Empty(t, status.AnalysisRun)
 		assert.Empty(t, status.Phase)
 	})
+
+	t.Run("preserves completed analysis Error when no existing run exists in API", func(t *testing.T) {
+		templates := generateTemplates("bar")
+		e := newExperiment("foo", templates, "1m")
+		e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+			{
+				Name:         "latency",
+				TemplateName: "latency",
+			},
+		}
+		e.Status.Phase = v1alpha1.AnalysisPhaseError
+		e.Status.AvailableAt = secondsAgo(61)
+		e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+			Name:   "bar",
+			Status: v1alpha1.TemplateStatusSuccessful,
+		}}
+		e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+			{
+				Name:    "latency",
+				Phase:   v1alpha1.AnalysisPhaseError,
+				Message: "Failed to create AnalysisRun for analysis 'latency': template not found",
+			},
+		}
+
+		exCtx := newTestContext(e)
+		exCtx.reconcileAnalysisRun(e.Spec.Analyses[0], nil, nil, nil)
+		status := experimentutil.GetAnalysisRunStatus(*exCtx.newStatus, "latency")
+		assert.NotNil(t, status)
+		assert.Empty(t, status.AnalysisRun)
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, status.Phase)
+		assert.Equal(t, "Failed to create AnalysisRun for analysis 'latency': template not found", status.Message)
+	})
+
+	t.Run("keeps transient recorded-run API Get error retryable without marking Error", func(t *testing.T) {
+		templates := generateTemplates("bar")
+		e := newExperiment("foo", templates, "1m")
+		e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+			{
+				Name:         "latency",
+				TemplateName: "latency",
+			},
+		}
+		e.Status.Phase = v1alpha1.AnalysisPhaseRunning
+		e.Status.AvailableAt = secondsAgo(61)
+		e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+			Name:   "bar",
+			Status: v1alpha1.TemplateStatusSuccessful,
+		}}
+		e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+			{
+				Name:        "latency",
+				AnalysisRun: "foo-latency",
+				Phase:       v1alpha1.AnalysisPhasePending,
+			},
+		}
+
+		exCtx := newTestContext(e)
+		exCtx.argoProjClientset.(*fake.Clientset).PrependReactor("get", "analysisruns", func(action kubetesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("apiserver timeout")
+		})
+		var requeueDelay time.Duration
+		exCtx.enqueueExperimentAfter = func(_ any, d time.Duration) {
+			requeueDelay = d
+		}
+
+		newStatus := exCtx.reconcile()
+		assert.Equal(t, v1alpha1.AnalysisPhaseRunning, newStatus.Phase)
+		assert.Equal(t, "foo-latency", newStatus.AnalysisRuns[0].AnalysisRun)
+		assert.Equal(t, v1alpha1.AnalysisPhasePending, newStatus.AnalysisRuns[0].Phase)
+		assert.Equal(t, terminationRetryDelay, requeueDelay)
+	})
+
+	t.Run("marks recorded-run NotFound API Get error as terminal Error", func(t *testing.T) {
+		templates := generateTemplates("bar")
+		e := newExperiment("foo", templates, "1m")
+		e.Spec.Analyses = []v1alpha1.ExperimentAnalysisTemplateRef{
+			{
+				Name:         "latency",
+				TemplateName: "latency",
+			},
+		}
+		e.Status.Phase = v1alpha1.AnalysisPhaseRunning
+		e.Status.AvailableAt = secondsAgo(61)
+		e.Status.TemplateStatuses = []v1alpha1.TemplateStatus{{
+			Name:   "bar",
+			Status: v1alpha1.TemplateStatusSuccessful,
+		}}
+		e.Status.AnalysisRuns = []v1alpha1.ExperimentAnalysisRunStatus{
+			{
+				Name:        "latency",
+				AnalysisRun: "foo-latency",
+				Phase:       v1alpha1.AnalysisPhasePending,
+			},
+		}
+
+		exCtx := newTestContext(e)
+		var requeueDelay time.Duration
+		exCtx.enqueueExperimentAfter = func(_ any, d time.Duration) {
+			requeueDelay = d
+		}
+
+		newStatus := exCtx.reconcile()
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, newStatus.Phase)
+		assert.Equal(t, "foo-latency", newStatus.AnalysisRuns[0].AnalysisRun)
+		assert.Equal(t, v1alpha1.AnalysisPhaseError, newStatus.AnalysisRuns[0].Phase)
+		assert.Contains(t, newStatus.AnalysisRuns[0].Message, "not found")
+		assert.Zero(t, requeueDelay)
+	})
 }
 
 func TestIsInconclusiveFromTermination(t *testing.T) {

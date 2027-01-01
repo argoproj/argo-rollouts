@@ -483,13 +483,17 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			existing, err := ec.findExistingAnalysisRun(analysis)
 			if err != nil {
 				logCtx.Warnf("Failed to check for existing AnalysisRun for analysis '%s': %v", analysis.Name, err)
-				newStatus.Phase = v1alpha1.AnalysisPhasePending
+				if !newStatus.Phase.Completed() {
+					newStatus.Phase = v1alpha1.AnalysisPhasePending
+				}
 				ec.terminationRetryNeeded = true
 				return
 			}
 			if existing == nil {
-				newStatus.Phase = ""
-				newStatus.Message = ""
+				if newStatus.Phase == v1alpha1.AnalysisPhasePending {
+					newStatus.Phase = ""
+					newStatus.Message = ""
+				}
 				logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
 				return
 			}
@@ -539,8 +543,16 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 			}
 		}
 		if err != nil {
-			newStatus.Phase = v1alpha1.AnalysisPhaseError
-			newStatus.Message = err.Error()
+			if k8serrors.IsNotFound(err) {
+				newStatus.Phase = v1alpha1.AnalysisPhaseError
+				newStatus.Message = err.Error()
+				return
+			}
+			logCtx.Warnf("Failed to get AnalysisRun '%s': %v", prevStatus.AnalysisRun, err)
+			if newStatus.Phase == "" {
+				newStatus.Phase = v1alpha1.AnalysisPhasePending
+			}
+			ec.terminationRetryNeeded = true
 			return
 		}
 	}
