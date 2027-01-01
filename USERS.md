@@ -36,6 +36,7 @@ Organizations below are **officially** using Argo Rollouts. Please send a PR wit
 1. [Groww](https://groww.in/)
 1. [HashiCorp](https://www.hashicorp.com/)
 1. [Hepsiburada](https://hepsiburada.com/)
+1. [Hi Anna](https://www.hianna.ai)
 1. [Ibotta](https://home.ibotta.com/)
 1. [Inter&Co](https://inter.co/)
 1. [Intuit](https://www.intuit.com/)
