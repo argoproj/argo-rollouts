@@ -166,7 +166,7 @@ func TestValidateRolloutStrategyBlueGreenNegative(t *testing.T) {
 	negative := ptr.To[int32](-1)
 	for name, bg := range map[string]*v1alpha1.BlueGreenStrategy{
 		"previewReplicaCount": {ActiveService: "active", PreviewService: "preview", PreviewReplicaCount: negative},
-		"autoPromotionSeconds": {ActiveService: "active", PreviewService: "preview", AutoPromotionSeconds: negative},
+		"autoPromotionSeconds": {ActiveService: "active", PreviewService: "preview", AutoPromotionSeconds: *negative},
 		"scaleDownDelaySeconds": {ActiveService: "active", PreviewService: "preview", ScaleDownDelaySeconds: negative},
 		"abortScaleDownDelaySeconds": {ActiveService: "active", PreviewService: "preview", AbortScaleDownDelaySeconds: negative},
 		"scaleDownDelayRevisionLimit": {ActiveService: "active", PreviewService: "preview", ScaleDownDelayRevisionLimit: negative},
