@@ -3,6 +3,8 @@ package experiments
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -22,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	appslisters "k8s.io/client-go/listers/apps/v1"
@@ -31,6 +34,8 @@ import (
 
 const (
 	requiredAnalysisCompletedMessage = "Required AnalysisRuns completed"
+	metricTerminatedMessage          = "Metric Terminated"
+	terminationRetryDelay            = 5 * time.Second
 )
 
 type experimentContext struct {
@@ -55,6 +60,13 @@ type experimentContext struct {
 	// if isTerminating is true, will not create any analysis runs or replicasets, will scale down
 	// all existing replicasets, and terminate all analysis runs
 	isTerminating bool
+	// terminatedInconclusiveRuns tracks non-required AnalysisRuns that ended in
+	// AnalysisPhaseInconclusive solely because their in-flight measurement was
+	// terminated when the Experiment's templates completed.
+	terminatedInconclusiveRuns map[string]bool
+	// terminationRetryNeeded is set when a transient error occurs while
+	// terminating a non-required AnalysisRun after template completion.
+	terminationRetryNeeded bool
 }
 
 func newExperimentContext(
@@ -87,10 +99,11 @@ func newExperimentContext(
 		enqueueExperimentAfter:        enqueueExperimentAfter,
 		resyncPeriod:                  resyncPeriod,
 
-		log:           log.WithField(logutil.ExperimentKey, experiment.Name).WithField(logutil.NamespaceKey, experiment.Namespace),
-		newStatus:     experiment.Status.DeepCopy(),
-		isTerminating: experimentutil.IsTerminating(experiment),
+		log:                        log.WithField(logutil.ExperimentKey, experiment.Name).WithField(logutil.NamespaceKey, experiment.Namespace),
+		newStatus:                  experiment.Status.DeepCopy(),
+		terminatedInconclusiveRuns: map[string]bool{},
 	}
+	exCtx.isTerminating = exCtx.computeIsTerminating()
 	return &exCtx
 }
 
@@ -104,7 +117,12 @@ func (ec *experimentContext) reconcile() *v1alpha1.ExperimentStatus {
 	}
 
 	newStatus := ec.calculateStatus()
-	if duration := calculateEnqueueDuration(ec.ex, newStatus); duration != nil {
+	duration := calculateEnqueueDuration(ec.ex, newStatus)
+	if ec.terminationRetryNeeded && (duration == nil || *duration > terminationRetryDelay) {
+		retryDelay := terminationRetryDelay
+		duration = &retryDelay
+	}
+	if duration != nil {
 		ec.log.Infof("Enqueueing Experiment in %s seconds", duration.String())
 		ec.enqueueExperimentAfter(ec.ex, *duration)
 	}
@@ -455,56 +473,107 @@ func (ec *experimentContext) reconcileAnalysisRun(analysis v1alpha1.ExperimentAn
 		return
 	}
 
+	templateStatus, _ := ec.assessTemplates()
+	shouldTerminate := ec.isTerminating || (templateStatus.Completed() && !analysis.RequiredForCompletion)
+
+	var run *v1alpha1.AnalysisRun
 	if prevStatus.AnalysisRun == "" {
 		// AnalysisRun needs to be created (unless we are terminating)
-		if ec.isTerminating {
-			logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
+		if shouldTerminate {
+			existing, err := ec.findExistingAnalysisRun(analysis)
+			if err != nil {
+				logCtx.Warnf("Failed to check for existing AnalysisRun for analysis '%s': %v", analysis.Name, err)
+				if !newStatus.Phase.Completed() {
+					newStatus.Phase = v1alpha1.AnalysisPhasePending
+				}
+				ec.terminationRetryNeeded = true
+				return
+			}
+			if existing == nil {
+				if newStatus.Phase == v1alpha1.AnalysisPhasePending {
+					newStatus.Phase = ""
+					newStatus.Message = ""
+				}
+				logCtx.Warnf("Skipping AnalysisRun creation for analysis %s: experiment is terminating", analysis.Name)
+				return
+			}
+			logCtx.Infof("Recovered existing AnalysisRun '%s' during termination", existing.Name)
+			newStatus.AnalysisRun = existing.Name
+			if existing.Status.Phase != "" {
+				newStatus.Phase = existing.Status.Phase
+				newStatus.Message = existing.Status.Message
+			} else {
+				newStatus.Phase = v1alpha1.AnalysisPhasePending
+			}
+			run = existing
+		} else {
+			created, err := ec.createAnalysisRun(analysis, dryRunMetrics, measurementRetentionMetrics, analysisRunMetadata)
+			if err != nil {
+				msg := fmt.Sprintf("Failed to create AnalysisRun for analysis '%s': %v", analysis.Name, err.Error())
+				newStatus.Phase = v1alpha1.AnalysisPhaseError
+				newStatus.Message = msg
+				logCtx.Warn(msg)
+			} else {
+				newStatus.Phase = v1alpha1.AnalysisPhasePending
+				newStatus.AnalysisRun = created.Name
+				logCtx.Infof("Created %s", created.Name)
+			}
 			return
 		}
-		run, err := ec.createAnalysisRun(analysis, dryRunMetrics, measurementRetentionMetrics, analysisRunMetadata)
-		if err != nil {
-			msg := fmt.Sprintf("Failed to create AnalysisRun for analysis '%s': %v", analysis.Name, err.Error())
-			newStatus.Phase = v1alpha1.AnalysisPhaseError
-			newStatus.Message = msg
-			logCtx.Warn(msg)
-		} else {
-			newStatus.Phase = v1alpha1.AnalysisPhasePending
-			newStatus.AnalysisRun = run.Name
-			logCtx.Infof("Created %s", run.Name)
-		}
-		return
 	}
 
 	// If we get here, analysis run has been previously created and we are just checking its status
 	if prevStatus.Phase.Completed() {
+		if ec.isTerminatedInconclusiveNonRequired(analysis, prevStatus.AnalysisRun, prevStatus.Phase, templateStatus) {
+			ec.terminatedInconclusiveRuns[analysis.Name] = true
+		}
 		// runStatus is already completed. nothing to do
 		return
 	}
 
-	run, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(prevStatus.AnalysisRun)
-	if err != nil {
-		// We recorded a run in the experiment status, but it didn't appear in the lister.
-		// Perform a get to see if it truly exists.
-		run, err = ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).Get(context.TODO(), prevStatus.AnalysisRun, metav1.GetOptions{})
-		if err == nil && run != nil {
-			logCtx.Infof("Found analysis run '%s' missing from informer cache", run.Name)
+	if run == nil {
+		var err error
+		run, err = ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(prevStatus.AnalysisRun)
+		if err != nil {
+			// We recorded a run in the experiment status, but it didn't appear in the lister.
+			// Perform a get to see if it truly exists.
+			run, err = ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).Get(context.TODO(), prevStatus.AnalysisRun, metav1.GetOptions{})
+			if err == nil && run != nil {
+				logCtx.Infof("Found analysis run '%s' missing from informer cache", run.Name)
+			}
+		}
+		if err != nil {
+			if k8serrors.IsNotFound(err) {
+				newStatus.Phase = v1alpha1.AnalysisPhaseError
+				newStatus.Message = err.Error()
+				return
+			}
+			logCtx.Warnf("Failed to get AnalysisRun '%s': %v", prevStatus.AnalysisRun, err)
+			if newStatus.Phase == "" {
+				newStatus.Phase = v1alpha1.AnalysisPhasePending
+			}
+			ec.terminationRetryNeeded = true
+			return
 		}
 	}
-	if err != nil {
-		newStatus.Phase = v1alpha1.AnalysisPhaseError
-		newStatus.Message = err.Error()
-		return
-	}
 
-	if ec.isTerminating {
+	if shouldTerminate {
 		if !run.Status.Phase.Completed() && !run.Spec.Terminate {
 			ec.recorder.Eventf(ec.ex, record.EventOptions{EventReason: "AnalysisRunTerminating"}, "Terminating %s (%s)", analysis.Name, run.Name)
 			analysisRunIf := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace)
 			err := analysisutil.TerminateRun(analysisRunIf, run.Name)
 			if err != nil {
-				newStatus.Phase = v1alpha1.AnalysisPhaseError
-				newStatus.Message = err.Error()
+				logCtx.Warnf("Failed to terminate AnalysisRun '%s': %v", run.Name, err)
+				ec.terminationRetryNeeded = true
+				return
 			}
+		}
+		if run.Status.Phase != "" {
+			newStatus.Phase = run.Status.Phase
+			newStatus.Message = run.Status.Message
+		}
+		if !analysis.RequiredForCompletion && templateStatus == v1alpha1.AnalysisPhaseSuccessful && run.Spec.Terminate && isInconclusiveFromTermination(run) {
+			ec.terminatedInconclusiveRuns[analysis.Name] = true
 		}
 		return
 	}
@@ -558,11 +627,11 @@ func (ec *experimentContext) calculateStatus() *v1alpha1.ExperimentStatus {
 			ec.log.Infof("Marked AvailableAt: %v", now)
 		}
 		if templateStatus.Completed() {
-			analysisRun := analysesStatus.Completed() || experimentutil.HasRequiredAnalysisRuns(ec.ex)
-			if templateStatus == v1alpha1.AnalysisPhaseSuccessful && analysisRun {
+			if templateStatus == v1alpha1.AnalysisPhaseSuccessful {
 				// If the templates have completed successfully (e.g. it ran without degrading for
-				// the entire duration), and there are required analysis runs or they have completed, then
-				// the status of the Experiment is deferred to the status of the analyses results.
+				// the entire duration), defer the status of the Experiment to the analyses results.
+				// Non-required analysis runs are terminated once templates complete and the
+				// Experiment waits for all analysis runs to reach a completed phase.
 				ec.newStatus.Phase = analysesStatus
 				ec.newStatus.Message = analysesMessage
 			} else {
@@ -632,9 +701,15 @@ func (ec *experimentContext) assessAnalysisRuns() (v1alpha1.AnalysisPhase, strin
 
 	for _, a := range ec.ex.Spec.Analyses {
 		as := experimentutil.GetAnalysisRunStatus(*ec.newStatus, a.Name)
-		if analysisutil.IsWorse(worstStatus, as.Phase) {
-			worstStatus = as.Phase
-			message = as.Message
+		phase := as.Phase
+		msg := as.Message
+		if phase == v1alpha1.AnalysisPhaseInconclusive && ec.terminatedInconclusiveRuns[a.Name] {
+			phase = v1alpha1.AnalysisPhaseSuccessful
+			msg = ""
+		}
+		if analysisutil.IsWorse(worstStatus, phase) {
+			worstStatus = phase
+			message = msg
 		}
 	}
 
@@ -809,4 +884,170 @@ func (ec *experimentContext) verifyAnalysisTemplate(analysis v1alpha1.Experiment
 func (ec *experimentContext) verifyClusterAnalysisTemplate(analysis v1alpha1.ExperimentAnalysisTemplateRef) error {
 	_, err := ec.clusterAnalysisTemplateLister.Get(analysis.TemplateName)
 	return err
+}
+
+func (ec *experimentContext) computeIsTerminating() bool {
+	if ec.ex.Spec.Terminate || experimentutil.HasFinished(ec.ex) {
+		return true
+	}
+	for _, ts := range ec.ex.Status.TemplateStatuses {
+		switch ts.Status {
+		case v1alpha1.TemplateStatusFailed, v1alpha1.TemplateStatusError:
+			return true
+		}
+	}
+	requiredByName := make(map[string]bool, len(ec.ex.Spec.Analyses))
+	for _, a := range ec.ex.Spec.Analyses {
+		requiredByName[a.Name] = a.RequiredForCompletion
+	}
+	for _, runStatus := range ec.ex.Status.AnalysisRuns {
+		switch runStatus.Phase {
+		case v1alpha1.AnalysisPhaseFailed, v1alpha1.AnalysisPhaseError:
+			return true
+		case v1alpha1.AnalysisPhaseInconclusive:
+			if !requiredByName[runStatus.Name] && ec.analysisRunLister != nil {
+				if run, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(runStatus.AnalysisRun); err == nil && run != nil && run.Spec.Terminate && isInconclusiveFromTermination(run) {
+					continue
+				}
+			}
+			return true
+		}
+	}
+	return experimentutil.RequiredAnalysisRunsSuccessful(ec.ex, &ec.ex.Status)
+}
+
+func (ec *experimentContext) isTerminatedInconclusiveNonRequired(analysis v1alpha1.ExperimentAnalysisTemplateRef, runName string, phase v1alpha1.AnalysisPhase, templateStatus v1alpha1.AnalysisPhase) bool {
+	if phase != v1alpha1.AnalysisPhaseInconclusive || analysis.RequiredForCompletion || templateStatus != v1alpha1.AnalysisPhaseSuccessful {
+		return false
+	}
+	existing, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).Get(runName)
+	return err == nil && existing != nil && existing.Spec.Terminate && isInconclusiveFromTermination(existing)
+}
+
+func (ec *experimentContext) findExistingAnalysisRun(analysis v1alpha1.ExperimentAnalysisTemplateRef) (*v1alpha1.AnalysisRun, error) {
+	baseName := fmt.Sprintf("%s-%s", ec.ex.Name, analysis.Name)
+	if runs, err := ec.analysisRunLister.AnalysisRuns(ec.ex.Namespace).List(labels.Everything()); err == nil {
+		if matched := ec.selectMatchingAnalysisRun(runs, baseName); matched != nil && !matched.Status.Phase.Completed() {
+			return matched, nil
+		}
+	}
+	// Cache miss or completed predecessor does not prove no newer active run exists; confirm via API.
+	runList, err := ec.argoProjClientset.ArgoprojV1alpha1().AnalysisRuns(ec.ex.Namespace).List(context.TODO(), metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]*v1alpha1.AnalysisRun, len(runList.Items))
+	for i := range runList.Items {
+		runs[i] = &runList.Items[i]
+	}
+	return ec.selectMatchingAnalysisRun(runs, baseName), nil
+}
+
+func (ec *experimentContext) selectMatchingAnalysisRun(runs []*v1alpha1.AnalysisRun, baseName string) *v1alpha1.AnalysisRun {
+	var matched *v1alpha1.AnalysisRun
+	var matchedCounter int
+	for _, run := range runs {
+		if !metav1.IsControlledBy(run, ec.ex) {
+			continue
+		}
+		counter, ok := parseAnalysisRunCollisionCounter(run.Name, baseName)
+		if !ok {
+			continue
+		}
+		if matched == nil || isPreferredAnalysisRun(run, counter, matched, matchedCounter) {
+			matched = run
+			matchedCounter = counter
+		}
+	}
+	return matched
+}
+
+func isPreferredAnalysisRun(candidate *v1alpha1.AnalysisRun, candidateCounter int, current *v1alpha1.AnalysisRun, currentCounter int) bool {
+	if candidate.CreationTimestamp.After(current.CreationTimestamp.Time) {
+		return true
+	}
+	if current.CreationTimestamp.After(candidate.CreationTimestamp.Time) {
+		return false
+	}
+	// On equal second-resolution timestamps, prefer an active run over a
+	// completed predecessor, then higher collision counter, then name for
+	// deterministic list-order-independent selection.
+	candidateCompleted := candidate.Status.Phase.Completed()
+	currentCompleted := current.Status.Phase.Completed()
+	if candidateCompleted != currentCompleted {
+		return !candidateCompleted
+	}
+	if candidateCounter != currentCounter {
+		return candidateCounter > currentCounter
+	}
+	return candidate.Name > current.Name
+}
+
+func matchesAnalysisRunBaseName(runName, baseName string) bool {
+	_, ok := parseAnalysisRunCollisionCounter(runName, baseName)
+	return ok
+}
+
+func parseAnalysisRunCollisionCounter(runName, baseName string) (int, bool) {
+	if runName == baseName {
+		return 0, true
+	}
+	prefix := baseName + "."
+	if !strings.HasPrefix(runName, prefix) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(runName, prefix))
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// isInconclusiveFromTermination reports whether an AnalysisRun ended in
+// AnalysisPhaseInconclusive solely because in-flight measurements were
+// terminated (e.g. a Job metric killed when the Experiment duration elapsed)
+// rather than due to genuine inconclusive measurements.
+func isInconclusiveFromTermination(run *v1alpha1.AnalysisRun) bool {
+	if run.Status.Phase != v1alpha1.AnalysisPhaseInconclusive {
+		return false
+	}
+	nonSecretArgs := make([]v1alpha1.Argument, 0, len(run.Spec.Args))
+	for _, arg := range run.Spec.Args {
+		copied := arg.DeepCopy()
+		if copied.ValueFrom != nil && copied.ValueFrom.SecretKeyRef != nil {
+			copied.ValueFrom = nil
+			copied.Value = ptr.To("temp-for-secret")
+		}
+		nonSecretArgs = append(nonSecretArgs, *copied)
+	}
+	inconclusiveLimits := make(map[string]int32, len(run.Spec.Metrics))
+	for _, m := range run.Spec.Metrics {
+		if m.InconclusiveLimit == nil {
+			continue
+		}
+		resolvedMetric, err := analysisutil.ResolveMetricArgs(m, nonSecretArgs)
+		if err != nil {
+			return false
+		}
+		if resolvedMetric.InconclusiveLimit != nil {
+			inconclusiveLimits[resolvedMetric.Name] = int32(resolvedMetric.InconclusiveLimit.IntValue())
+		}
+	}
+	foundTerminatedInconclusive := false
+	for _, mr := range run.Status.MetricResults {
+		if mr.DryRun || mr.Phase != v1alpha1.AnalysisPhaseInconclusive {
+			continue
+		}
+		var terminatedCount int32
+		for _, measurement := range mr.Measurements {
+			if measurement.Phase == v1alpha1.AnalysisPhaseInconclusive && measurement.Message == metricTerminatedMessage {
+				terminatedCount++
+			}
+		}
+		if terminatedCount == 0 || mr.Inconclusive-terminatedCount > inconclusiveLimits[mr.Name] {
+			return false
+		}
+		foundTerminatedInconclusive = true
+	}
+	return foundTerminatedInconclusive
 }
