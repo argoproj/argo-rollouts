@@ -2,16 +2,20 @@ package istio
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tj/assert"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubetesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
@@ -245,4 +249,52 @@ func TestRun(t *testing.T) {
 	go c.DestinationRuleInformer.Run(ctx.Done())
 	go c.VirtualServiceInformer.Run(ctx.Done())
 	c.Run(ctx)
+}
+
+// TestRunRetriesAfterSyncError verifies that the workers retry a managed DestinationRule after a failed API request
+func TestRunRetriesAfterSyncError(t *testing.T) {
+	destRule := unstructuredutil.StrToUnstructuredUnsafe(`
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: istio-destrule
+  namespace: default
+  annotations:
+    argo-rollouts.argoproj.io/managed-by-rollouts: istio-rollout
+spec:
+  subsets:
+  - name: stable
+    labels:
+      app: istio-subset-split
+      rollouts-pod-template-hash: abc123
+`)
+	c := NewFakeIstioController(destRule)
+	var rolloutGets atomic.Int32
+	c.ArgoprojClientSet.(*rolloutfake.Clientset).PrependReactor("get", "rollouts", func(kubetesting.Action) (bool, runtime.Object, error) {
+		if rolloutGets.Add(1) == 1 {
+			return true, nil, k8serrors.NewInternalError(errors.New("etcdserver: leader changed"))
+		}
+		return false, nil, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.DestinationRuleInformer.Run(ctx.Done())
+	go c.VirtualServiceInformer.Run(ctx.Done())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		c.Run(ctx)
+	}()
+
+	// The Rollout doesn't exist, so the retry removes the annotation from the DestinationRule
+	assert.Eventually(t, func() bool {
+		obj, err := c.DynamicClientSet.Resource(istioutil.GetIstioDestinationRuleGVR()).Namespace(metav1.NamespaceDefault).Get(ctx, "istio-destrule", metav1.GetOptions{})
+		return err == nil && getManagingRolloutName(obj) == ""
+	}, 10*time.Second, 10*time.Millisecond)
+	assert.True(t, rolloutGets.Load() > 1)
+
+	c.destinationRuleWorkqueue.ShutDownWithDrain()
+	cancel()
+	<-stopped
 }
