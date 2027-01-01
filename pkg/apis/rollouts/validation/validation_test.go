@@ -164,14 +164,14 @@ func TestValidateRolloutStrategy(t *testing.T) {
 
 func TestValidateRolloutStrategyBlueGreenNegative(t *testing.T) {
 	negative := ptr.To[int32](-1)
-	for name, bg := range map[string]*v1alpha1.BlueGreenStrategy{
-		"previewReplicaCount":        {ActiveService: "active", PreviewService: "preview", PreviewReplicaCount: negative},
-		"autoPromotionSeconds":       {ActiveService: "active", PreviewService: "preview", AutoPromotionSeconds: *negative},
-		"scaleDownDelaySeconds":       {ActiveService: "active", PreviewService: "preview", ScaleDownDelaySeconds: negative},
-		"abortScaleDownDelaySeconds":  {ActiveService: "active", PreviewService: "preview", AbortScaleDownDelaySeconds: negative},
-		"scaleDownDelayRevisionLimit": {ActiveService: "active", PreviewService: "preview", ScaleDownDelayRevisionLimit: negative},
+	for _, tc := range []struct{name string; bg *v1alpha1.BlueGreenStrategy}{
+		{"previewReplicaCount", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", PreviewReplicaCount: negative},
+		{"autoPromotionSeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", AutoPromotionSeconds: *negative},
+		{"scaleDownDelaySeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", ScaleDownDelaySeconds: negative},
+		{"abortScaleDownDelaySeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", AbortScaleDownDelaySeconds: negative},
+		{"scaleDownDelayRevisionLimit", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", ScaleDownDelayRevisionLimit: negative},
 	} {
-		t.Run(name, func(t *testing.T) {
+		name, bg := tc.name, tc.bg; t.Run(name, func(t *testing.T) {
 			ro := &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: bg}}}
 			assert.NotEmpty(t, ValidateRolloutStrategyBlueGreen(ro, field.NewPath("spec")))
 		})
