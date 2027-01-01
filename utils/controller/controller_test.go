@@ -115,6 +115,18 @@ func TestProcessNextWorkItemSyncHandlerReturnError(t *testing.T) {
 	assert.True(t, processNextWorkItem(context.Background(), q, log.RolloutKey, syncHandler, metricServer))
 }
 
+func TestProcessNextWorkItemSyncHandlerReturnErrorWithoutMetrics(t *testing.T) {
+	q := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "DestinationRules")
+	q.Add("valid/key")
+	syncHandler := func(ctx context.Context, key string) error {
+		return fmt.Errorf("error message")
+	}
+	assert.NotPanics(t, func() {
+		assert.True(t, processNextWorkItem(context.Background(), q, "destinationrule", syncHandler, nil))
+	})
+	assert.Equal(t, 1, q.NumRequeues("valid/key"))
+}
+
 func TestEnqueue(t *testing.T) {
 	q := workqueue.NewNamedRateLimitingQueue(queue.DefaultArgoRolloutsRateLimiter(), "Rollouts")
 	r := &v1alpha1.Rollout{

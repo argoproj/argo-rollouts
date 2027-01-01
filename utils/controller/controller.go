@@ -171,7 +171,10 @@ func processNextWorkItem(ctx context.Context, workqueue workqueue.RateLimitingIn
 				return nil
 			}
 			logCtx.Errorf("%s syncHandler error: %v", objType, err)
-			metricsServer.IncError(namespace, name, objType)
+			// Workers without error metrics, such as the Istio DestinationRule workers, pass nil
+			if metricsServer != nil {
+				metricsServer.IncError(namespace, name, objType)
+			}
 			if k8serrors.IsNotFound(err) {
 				workqueue.Forget(obj)
 				return nil
