@@ -168,6 +168,9 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 	}
 
 	// Negative value checks
+	if count < 0 {
+		return fmt.Errorf("count must be >= 0")
+	}
 	if consecutiveSuccessLimit < 0 {
 		return fmt.Errorf("consecutiveSuccessLimit must be >= 0")
 	}
@@ -207,13 +210,17 @@ func ValidateMetric(metric v1alpha1.Metric) error {
 		return fmt.Errorf("interval must be specified when count > 1")
 	}
 	if metric.Interval != "" {
-		if _, err := metric.Interval.Duration(); err != nil {
+		if interval, err := metric.Interval.Duration(); err != nil {
 			return fmt.Errorf("invalid interval string: %v", err)
+		} else if interval < 0 {
+			return fmt.Errorf("interval must be >= 0")
 		}
 	}
 	if metric.InitialDelay != "" {
-		if _, err := metric.InitialDelay.Duration(); err != nil {
+		if initialDelay, err := metric.InitialDelay.Duration(); err != nil {
 			return fmt.Errorf("invalid startDelay string: %v", err)
+		} else if initialDelay < 0 {
+			return fmt.Errorf("initialDelay must be >= 0")
 		}
 	}
 

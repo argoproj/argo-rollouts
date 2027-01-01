@@ -201,6 +201,19 @@ func TestValidateMetrics(t *testing.T) {
 		err = ValidateMetrics(spec.Metrics)
 		assert.NoError(t, err)
 	})
+	t.Run("Ensure negative count is invalid", func(t *testing.T) {
+		count := intstr.FromInt(-1)
+		spec := v1alpha1.AnalysisTemplateSpec{Metrics: []v1alpha1.Metric{{Name: "negative-count", Count: &count, Provider: v1alpha1.MetricProvider{Prometheus: &v1alpha1.PrometheusMetric{}}}}}
+		assert.EqualError(t, ValidateMetrics(spec.Metrics), "metrics[0]: count must be >= 0")
+	})
+	t.Run("Ensure negative interval is invalid", func(t *testing.T) {
+		spec := v1alpha1.AnalysisTemplateSpec{Metrics: []v1alpha1.Metric{{Name: "negative-interval", Interval: "-10s", Provider: v1alpha1.MetricProvider{Prometheus: &v1alpha1.PrometheusMetric{}}}}}
+		assert.EqualError(t, ValidateMetrics(spec.Metrics), "metrics[0]: interval must be >= 0")
+	})
+	t.Run("Ensure negative initialDelay is invalid", func(t *testing.T) {
+		spec := v1alpha1.AnalysisTemplateSpec{Metrics: []v1alpha1.Metric{{Name: "negative-initial-delay", InitialDelay: "-10s", Provider: v1alpha1.MetricProvider{Prometheus: &v1alpha1.PrometheusMetric{}}}}}
+		assert.EqualError(t, ValidateMetrics(spec.Metrics), "metrics[0]: initialDelay must be >= 0")
+	})
 	t.Run("Ensure count must be >= inconclusiveLimit", func(t *testing.T) {
 		inconclusiveLimit := intstr.FromInt(2)
 		count := intstr.FromInt(1)
