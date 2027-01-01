@@ -37,7 +37,7 @@ func TestValidateRolloutStrategyCanaryExperimentTemplateWeightRange(t *testing.T
 								{
 									Experiment: &v1alpha1.RolloutExperimentStep{
 										Templates: []v1alpha1.ExperimentTemplate{
-											{Name: "experiment", Weight: &weight},
+											{Name: "experiment", Weight: &v1alpha1.TemplateWeight{Weight: &weight}},
 										},
 									},
 								},
