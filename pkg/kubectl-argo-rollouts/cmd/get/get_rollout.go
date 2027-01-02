@@ -96,6 +96,7 @@ func NewCmdGetRollout(o *options.ArgoRolloutsOptions) *cobra.Command {
 
 func Watch(stopCh <-chan struct{}, rolloutUpdates chan *rollout.RolloutInfo, callback func(*rollout.RolloutInfo)) {
 	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	var currRolloutInfo *rollout.RolloutInfo
 	// preventFlicker is used to rate-limit the updates we print to the terminal when updates occur
 	// so rapidly that it causes the terminal to flicker
