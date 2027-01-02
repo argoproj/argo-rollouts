@@ -440,7 +440,7 @@ func ValidateRolloutStrategyCanary(rollout *v1alpha1.Rollout, fldPath *field.Pat
 			for tmplIndex, template := range step.Experiment.Templates {
 				if template.Weight != nil {
 					if *template.Weight < 0 || *template.Weight > maxTrafficWeight {
-						allErrs = append(allErrs, field.Invalid(stepFldPath, *template.Weight, fmt.Sprintf(InvalidExperimentTemplateWeightMessage, maxTrafficWeight)))
+						allErrs = append(allErrs, field.Invalid(stepFldPath.Child("experiment").Child("templates").Index(tmplIndex).Child("weight"), *template.Weight, fmt.Sprintf(InvalidExperimentTemplateWeightMessage, maxTrafficWeight)))
 					}
 					if canary.TrafficRouting == nil {
 						allErrs = append(allErrs, field.Invalid(stepFldPath.Child("experiment").Child("templates").Index(tmplIndex).Child("weight"), *canary.Steps[i].Experiment.Templates[tmplIndex].Weight, InvalidCanaryExperimentTemplateWeightWithoutTrafficRouting))
