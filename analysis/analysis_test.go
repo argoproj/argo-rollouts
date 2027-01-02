@@ -2798,3 +2798,29 @@ func TestResolveArgsRejectsSharedSecretWhenNamespaceUnset(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "disabled")
 }
+
+func TestGenerateMetricTasksErrorShortInterval(t *testing.T) {
+	run := &v1alpha1.AnalysisRun{
+		Spec:   v1alpha1.AnalysisRunSpec{
+			Metrics: []v1alpha1.Metric{{
+				Name:     "success-rate",
+				Interval: "5s",
+			}},
+		},
+		Status: v1alpha1.AnalysisRunStatus{
+			Phase:         v1alpha1.AnalysisPhaseRunning,
+			MetricResults: []v1alpha1.MetricResult{{
+				Name:         "success-rate",
+				Phase:        v1alpha1.AnalysisPhaseRunning,
+				Error:        1,
+				Measurements: []v1alpha1.Measurement{{
+					Phase:      v1alpha1.AnalysisPhaseError,
+					StartedAt:  timePtr(metav1.NewTime(time.Now().Add(-7 * time.Second))),
+					FinishedAt: timePtr(metav1.NewTime(time.Now().Add(-7 * time.Second))),
+				}},
+			}},
+		},
+	}
+	tasks := generateMetricTasks(run, run.Spec.Metrics)
+	assert.Equal(t, 1, len(tasks))
+}
