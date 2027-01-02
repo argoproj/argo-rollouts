@@ -162,6 +162,30 @@ func TestValidateRolloutStrategy(t *testing.T) {
 	assert.Equal(t, InvalidStrategyMessage, allErrs[0].Detail)
 }
 
+func TestValidateRolloutStrategyBlueGreenNegative(t *testing.T) {
+	negative := ptr.To[int32](-1)
+	for _, tc := range []struct {
+		name string
+		bg   *v1alpha1.BlueGreenStrategy
+	}{
+		{"previewReplicaCount", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", PreviewReplicaCount: negative}},
+		{"autoPromotionSeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", AutoPromotionSeconds: *negative}},
+		{"scaleDownDelaySeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", ScaleDownDelaySeconds: negative}},
+		{"abortScaleDownDelaySeconds", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", AbortScaleDownDelaySeconds: negative}},
+		{"scaleDownDelayRevisionLimit", &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", ScaleDownDelayRevisionLimit: negative}},
+	} {
+		name, bg := tc.name, tc.bg
+		t.Run(name, func(t *testing.T) {
+			ro := &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: bg}}}
+			allErrs := ValidateRolloutStrategyBlueGreen(ro, field.NewPath("spec", "strategy"))
+			assert.Len(t, allErrs, 1)
+			assert.Equal(t, "spec.strategy.blueGreen."+name, allErrs[0].Field)
+		})
+	}
+	ro := &v1alpha1.Rollout{Spec: v1alpha1.RolloutSpec{Strategy: v1alpha1.RolloutStrategy{BlueGreen: &v1alpha1.BlueGreenStrategy{ActiveService: "active", PreviewService: "preview", AbortScaleDownDelaySeconds: ptr.To[int32](0)}}}}
+	assert.Empty(t, ValidateRolloutStrategyBlueGreen(ro, field.NewPath("spec", "strategy")))
+}
+
 func TestValidateRolloutStrategyBlueGreen(t *testing.T) {
 	scaleDownDelayRevisionLimit := defaults.DefaultRevisionHistoryLimit + 1
 	autoPromotionSeconds := int32(30)
