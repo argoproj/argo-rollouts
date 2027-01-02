@@ -1,17 +1,21 @@
 package metrics
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
@@ -173,6 +177,69 @@ rollout_info_replicas_updated{name="guestbook-canary",namespace="default"} 0`,
 
 	for _, combination := range combinations {
 		testRolloutDescribe(t, combination.fakeRollout, combination.fakeCondition, combination.expectedResponse)
+	}
+}
+
+func TestCollectRolloutWeight(t *testing.T) {
+	tests := []struct {
+		name                  string
+		weight                *int32
+		verified              *bool
+		maxWeight             *int32
+		withoutTrafficRouting bool
+		want                  *float64
+	}{
+		{
+			name: "uses recorded weight while verification is pending", weight: ptr.To[int32](10),
+			verified: ptr.To(false), want: ptr.To[float64](10),
+		},
+		{
+			name: "reports a recorded zero", weight: ptr.To[int32](0), want: ptr.To[float64](0),
+		},
+		{
+			name: "normalizes a custom total weight", weight: ptr.To[int32](333),
+			maxWeight: ptr.To[int32](1000), want: ptr.To(33.3),
+		},
+		{name: "omits missing status weights"},
+		{
+			name: "omits stale weights after traffic routing is removed", weight: ptr.To[int32](10),
+			withoutTrafficRouting: true,
+		},
+		{
+			name: "omits an invalid total weight", weight: ptr.To[int32](10), maxWeight: ptr.To[int32](0),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			condition := conditions.NewRolloutCondition(v1alpha1.RolloutProgressing, corev1.ConditionTrue, "Progressing", "")
+			rollout := newFakeRollout(fakeCanaryRollout, condition)
+			canary := rollout.Spec.Strategy.Canary
+			canary.Steps = []v1alpha1.CanaryStep{{SetWeight: ptr.To[int32](50)}}
+			if tt.withoutTrafficRouting {
+				canary.TrafficRouting = nil
+			} else {
+				canary.TrafficRouting.MaxTrafficWeight = tt.maxWeight
+			}
+			if tt.weight != nil {
+				rollout.Status.Canary.Weights = &v1alpha1.TrafficWeights{
+					Canary:   v1alpha1.WeightDestination{Weight: *tt.weight},
+					Verified: tt.verified,
+				}
+			}
+
+			registry := prometheus.NewRegistry()
+			config := newFakeServerConfig(rollout)
+			registry.MustRegister(NewRolloutCollector(config.RolloutLister))
+			var expected string
+			if tt.want != nil {
+				expected = fmt.Sprintf(`
+# HELP rollout_weight_info Canary traffic weight recorded in the Rollout status as a percentage.
+# TYPE rollout_weight_info gauge
+rollout_weight_info{name="guestbook-canary",namespace="default"} %g
+`, *tt.want)
+			}
+			assert.NoError(t, testutil.GatherAndCompare(registry, strings.NewReader(expected), "rollout_weight_info"))
+		})
 	}
 }
 

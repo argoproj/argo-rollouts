@@ -38,6 +38,13 @@ var (
 		nil,
 	)
 
+	MetricRolloutWeightInfo = prometheus.NewDesc(
+		"rollout_weight_info",
+		"Canary traffic weight recorded in the Rollout status as a percentage.",
+		namespaceNameLabels,
+		nil,
+	)
+
 	MetricRolloutInfoReplicasAvailable = prometheus.NewDesc(
 		"rollout_info_replicas_available",
 		"The number of available replicas per rollout.",

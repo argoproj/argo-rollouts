@@ -49,6 +49,7 @@ The Argo Rollouts controller publishes the following prometheus metrics about Ar
 | `rollout_info_replicas_available`       | The number of available replicas per rollout.                                                               |
 | `rollout_info_replicas_unavailable`     | The number of unavailable replicas per rollout.                                                             |
 | `rollout_info_replicas_desired`         | The number of desired replicas per rollout.                                                                 |
+| `rollout_weight_info`                  | Canary traffic weight recorded in the Rollout status, as a percentage. Present for traffic-routed canaries with recorded weights. |
 | `rollout_info_replicas_updated`         | The number of updated replicas per rollout.                                                                 |
 | `rollout_phase`                         | [**DEPRECATED - use rollout_info**] Information on the state of the rollout.                                |
 | `rollout_reconcile`                     | Rollout reconciliation performance.                                                                         |
