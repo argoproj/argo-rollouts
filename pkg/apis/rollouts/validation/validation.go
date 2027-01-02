@@ -259,6 +259,21 @@ func ValidateRolloutStrategy(rollout *v1alpha1.Rollout, fldPath *field.Path) fie
 func ValidateRolloutStrategyBlueGreen(rollout *v1alpha1.Rollout, fldPath *field.Path) field.ErrorList {
 	blueGreen := rollout.Spec.Strategy.BlueGreen
 	allErrs := field.ErrorList{}
+	if blueGreen.PreviewReplicaCount != nil && *blueGreen.PreviewReplicaCount < 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("blueGreen", "previewReplicaCount"), *blueGreen.PreviewReplicaCount, "must be greater than or equal to 0"))
+	}
+	if blueGreen.AutoPromotionSeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("blueGreen", "autoPromotionSeconds"), blueGreen.AutoPromotionSeconds, "must be greater than or equal to 0"))
+	}
+	if blueGreen.ScaleDownDelaySeconds != nil && *blueGreen.ScaleDownDelaySeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("blueGreen", "scaleDownDelaySeconds"), *blueGreen.ScaleDownDelaySeconds, "must be greater than or equal to 0"))
+	}
+	if blueGreen.AbortScaleDownDelaySeconds != nil && *blueGreen.AbortScaleDownDelaySeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("blueGreen", "abortScaleDownDelaySeconds"), *blueGreen.AbortScaleDownDelaySeconds, "must be greater than or equal to 0"))
+	}
+	if blueGreen.ScaleDownDelayRevisionLimit != nil && *blueGreen.ScaleDownDelayRevisionLimit < 0 {
+		allErrs = append(allErrs, field.Invalid(fldPath.Child("blueGreen", "scaleDownDelayRevisionLimit"), *blueGreen.ScaleDownDelayRevisionLimit, "must be greater than or equal to 0"))
+	}
 	if blueGreen.ActiveService == blueGreen.PreviewService {
 		allErrs = append(allErrs, field.Invalid(fldPath.Child("activeService"), blueGreen.ActiveService, DuplicatedServicesBlueGreenMessage))
 	}
