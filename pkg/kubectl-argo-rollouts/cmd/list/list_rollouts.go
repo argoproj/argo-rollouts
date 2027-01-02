@@ -116,6 +116,7 @@ func (o *ListOptions) PrintRolloutUpdates(ctx context.Context, rolloutIf argopro
 	// ticker is used to flush the tabwriter every few moments so that table is aligned when there
 	// are a flood of results in the watch channel
 	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
 
 	// prevLines remembers the most recent rollout lines we printed, so that we only print new lines
 	// when they have changed in a meaningful way

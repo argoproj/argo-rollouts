@@ -74,6 +74,7 @@ func NewCmdGetExperiment(o *options.ArgoRolloutsOptions) *cobra.Command {
 
 func (o *GetOptions) WatchExperiment(stopCh <-chan struct{}, expUpdates chan *rollout.ExperimentInfo) {
 	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	var currExpInfo *rollout.ExperimentInfo
 	// preventFlicker is used to rate-limit the updates we print to the terminal when updates occur
 	// so rapidly that it causes the terminal to flicker
