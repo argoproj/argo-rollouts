@@ -9,6 +9,7 @@ import (
 	rolloutlister "github.com/argoproj/argo-rollouts/pkg/client/listers/rollouts/v1alpha1"
 	"github.com/argoproj/argo-rollouts/utils/conditions"
 	"github.com/argoproj/argo-rollouts/utils/defaults"
+	"github.com/argoproj/argo-rollouts/utils/weightutil"
 )
 
 // RolloutPhase the phases of a reconcile can have
@@ -46,6 +47,7 @@ func NewRolloutCollector(rolloutLister rolloutlister.RolloutLister) prometheus.C
 // Describe implements the prometheus.Collector interface
 func (c *rolloutCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- MetricRolloutInfo
+	ch <- MetricRolloutWeightInfo
 }
 
 // Collect implements the prometheus.Collector interface
@@ -132,6 +134,14 @@ func collectRollouts(ch chan<- prometheus.Metric, rollout *v1alpha1.Rollout) {
 	addGauge(MetricRolloutInfoReplicasUnavailable, float64(rollout.Status.Replicas-rollout.Status.AvailableReplicas))
 	addGauge(MetricRolloutInfoReplicasDesired, float64(defaults.GetReplicasOrDefault(rollout.Spec.Replicas)))
 	addGauge(MetricRolloutInfoReplicasUpdated, float64(rollout.Status.UpdatedReplicas))
+
+	canary := rollout.Spec.Strategy.Canary
+	weights := rollout.Status.Canary.Weights
+	if canary != nil && canary.TrafficRouting != nil && weights != nil {
+		if maxWeight := weightutil.MaxTrafficWeight(rollout); maxWeight > 0 {
+			addGauge(MetricRolloutWeightInfo, 100*float64(weights.Canary.Weight)/float64(maxWeight))
+		}
+	}
 
 	// DEPRECATED
 	addGauge(MetricRolloutPhase, boolFloat64(calculatedPhase == RolloutCompleted), strategyType, string(RolloutCompleted))
