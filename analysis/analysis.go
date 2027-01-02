@@ -257,8 +257,13 @@ func generateMetricTasks(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Metric) [
 		// retrying a metric due to error.
 		interval := DefaultErrorRetryInterval
 		if lastMeasurement.Phase == v1alpha1.AnalysisPhaseError {
-			interval = DefaultErrorRetryInterval; if metric.Interval != "" { if parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval); err == nil { interval = min(parsedInterval, DefaultErrorRetryInterval) } }
-		} else if metric.Interval != "" {
+			interval = DefaultErrorRetryInterval
+				if metric.Interval != "" {
+					if parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval); err == nil {
+						interval = min(parsedInterval, DefaultErrorRetryInterval)
+					}
+				}
+			} else if metric.Interval != "" {
 			parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval)
 			if err != nil {
 				continue
@@ -778,7 +783,12 @@ func calculateNextReconcileTime(run *v1alpha1.AnalysisRun, metrics []v1alpha1.Me
 		}
 		var interval time.Duration
 		if lastMeasurement.Phase == v1alpha1.AnalysisPhaseError {
-			interval = DefaultErrorRetryInterval; if metric.Interval != "" { if parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval); err == nil { interval = min(parsedInterval, DefaultErrorRetryInterval) } }
+			interval = DefaultErrorRetryInterval
+			if metric.Interval != "" {
+				if parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval); err == nil {
+					interval = min(parsedInterval, DefaultErrorRetryInterval)
+				}
+			}
 		} else if metric.Interval != "" {
 			parsedInterval, err := parseMetricInterval(*logCtx, metric.Interval)
 			if err != nil {
